@@ -3,7 +3,9 @@
 
 # Notepad+++
 
-<img style="width: 25%; aspect-ratio: 1" src="./notepadplusplusplus.png">
+
+<img style="width: 25%; aspect-ratio: 1" src="https://github.com/user-attachments/assets/482deab5-9f21-4c34-baa5-9a45d22a4563" />
+
 </div>
 
 <br/>
