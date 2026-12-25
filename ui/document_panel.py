@@ -48,6 +48,7 @@ class DocumentPanel(QWidget):
         self._pages.setIconSize(QSize(THUMB, THUMB))
         self._pages.setSpacing(4)
         self._pages.setUniformItemSizes(True)
+        self._pages.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._pages.itemClicked.connect(lambda item: self._go(item.data(DATA)))
         self._pages.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._pages.customContextMenuRequested.connect(self._page_menu)

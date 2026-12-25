@@ -476,7 +476,8 @@ class BoardView(QGraphicsView):
             if target is not None and target is not source and not isinstance(target, ConnectorItem):
                 self._board.connect_items(source, target)
         self.update_cursor(event.position().toPoint())
-        self.viewport().update()
+        if action != "draw":  # a new stroke repaints just its own area
+            self.viewport().update()
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() != Qt.MouseButton.LeftButton or self._tools.tool not in ("select", "hand", "lens"):
@@ -527,16 +528,21 @@ class BoardView(QGraphicsView):
             end = constrain_end(item.kind, self._press_scene, point) if straight else point
             self._live = item.replace(points=[item.points[0], (end.x(), end.y())])
             changed = old.united(self._live.bounds())
-        if card:
+        self._update_area(changed, card)
+
+    def _update_area(self, area: QRectF, card: Optional[PdfCard]) -> None:
+        """Repaint part of the board, given in page coordinates if a card is involved."""
+        if card is not None:
             factor, origin = card.units_per_point(), card.mapToScene(card.page_area().topLeft())
-            changed = QRectF(origin + changed.topLeft() * factor, changed.size() * factor)
-        self.viewport().update(self.mapFromScene(changed).boundingRect().adjusted(-4, -4, 4, 4))
+            area = QRectF(origin + area.topLeft() * factor, area.size() * factor)
+        self.viewport().update(self.mapFromScene(area).boundingRect().adjusted(-4, -4, 4, 4))
 
     def _finish_drawing(self) -> None:
         item, self._live = self._live, None
         card, self._live_card = self._live_card, None
         if item is None:
             return
+        self._update_area(item.bounds(), card)
         pixel = 1 / (self.zoom * (card.units_per_point() if card else 1.0))
         rect = item.rect()
         if item.kind in PATH_KINDS:

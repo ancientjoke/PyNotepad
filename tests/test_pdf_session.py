@@ -211,3 +211,31 @@ def test_notebook_and_merge(tmp_path, make_pdf):
     create_notebook(book, pages=4, style="lined")
     merge_pdfs([book, make_pdf(pages=2)], tmp_path / "merged.pdf")
     assert len(fitz.open(str(tmp_path / "merged.pdf"))) == 6
+
+
+def test_order_is_kept_after_erasing_reordering_and_adding(manager, make_pdf, services):
+    path = make_pdf()
+    session = manager.acquire(path)
+    for y in range(100, 200, 10):
+        session.add(0, stroke(y=y))
+    session.save()
+
+    def check():
+        session.save()
+        stored = services["annotations"].load(session.document_id)[0]
+        assert [i.uid for i in stored] == [i.uid for i in session.items(0)]
+
+    items = session.items(0)
+    session.edit(0, items[:3] + items[5:], "Erase")
+    check()
+    items = session.items(0)
+    session.edit(0, items[:2] + [stroke(y=500), stroke(y=510), stroke(y=520)] + items[2:], "Insert")
+    check()
+    session.edit(0, list(reversed(session.items(0))), "Reorder")
+    check()
+    session.add(0, stroke(y=600))
+    check()
+    session.undo_stack.undo()
+    session.undo_stack.undo()
+    check()
+    manager.release(session)

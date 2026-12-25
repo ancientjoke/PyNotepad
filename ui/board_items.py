@@ -31,6 +31,7 @@ from core.filetypes import BOARD, CODE, kind_of
 from core.ink import InkItem, contrast_color
 from core.page_image import PageImage
 from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
+from services.board_store import to_json
 
 HEADER = 28.0
 HEADER_COLOR = QColor(45, 45, 45)
@@ -53,6 +54,9 @@ class BoardItem:
 
     def state(self) -> Dict[str, Any]:
         raise NotImplementedError
+
+    def to_json(self) -> str:
+        return to_json(self.state())
 
     def load(self, state: Dict[str, Any]) -> None:
         raise NotImplementedError
@@ -638,6 +642,7 @@ class InkGraphicsItem(BoardItem, QGraphicsPathItem):
     def __init__(self, ink: Optional[InkItem] = None, uid: Optional[str] = None):
         super().__init__()
         self._init_item(uid)
+        self._encoded: Optional[Tuple[tuple, str]] = None
         self.ink = ink
         if ink is not None:
             self.set_ink(ink)
@@ -658,6 +663,14 @@ class InkGraphicsItem(BoardItem, QGraphicsPathItem):
     def state(self) -> Dict[str, Any]:
         self.settle()
         return {"type": self.kind, "uid": self.uid, "z": self.zValue(), "ink": self.ink.to_dict()}
+
+    def to_json(self) -> str:
+        """Strokes rarely change once drawn, so their encoding is kept."""
+        self.settle()
+        key = (self.ink, self.zValue())
+        if self._encoded is None or self._encoded[0] != key:
+            self._encoded = (key, super().to_json())
+        return self._encoded[1]
 
     def load(self, state: Dict[str, Any]) -> None:
         self.set_ink(InkItem.from_dict(state["ink"]))

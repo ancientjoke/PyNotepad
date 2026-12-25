@@ -50,6 +50,7 @@ from ui.latex import LatexUnavailable, render_latex
 from ui.library_panel import LibraryPanel, show_in_file_manager
 from ui.tab_area import TabArea
 from ui.terminal_panel import TerminalPanel
+from ui.theme import THEMES, apply_theme
 from ui.toolbar import MainToolBar
 from ui.viewer_widget import ViewerWidget
 from ui.writer_toolbar import WriterToolBar
@@ -138,6 +139,7 @@ class MainWindow(QMainWindow):
         self._document_dock = self._add_dock("Document", self._document_panel, areas.RightDockWidgetArea)
         self._terminal_dock = self._add_dock("Terminal", self._terminal, areas.BottomDockWidgetArea)
         self._library_panel.setMinimumWidth(180)
+        self._document_panel.setMinimumWidth(215)
         self._document_dock.hide()
         self._terminal_dock.hide()
         self.resizeDocks([self._library_dock], [250], Qt.Orientation.Horizontal)
@@ -340,10 +342,9 @@ class MainWindow(QMainWindow):
         
         theme_menu = menu.addMenu("&Theme")
         self._theme_actions = {}
-        for name in ("System", "Light", "Dark"):
+        for name in THEMES:
             action = self._add_action(theme_menu, name, lambda _on, n=name: self._set_theme(n), checkable=True)
             self._theme_actions[name] = action
-        theme_menu.setEnabled(hasattr(QGuiApplication.styleHints(), "setColorScheme"))
         self._set_theme(self._settings.value("Theme", "System"))
         self._action_fullscreen = self._add_action(menu, "&Full Screen", self._on_fullscreen, "F11", checkable=True)
     
@@ -799,7 +800,7 @@ class MainWindow(QMainWindow):
         """Create a whiteboard file (whiteboards save themselves, so it exists from the start)."""
         path = unique_path(path or self._library.subfolder("Boards") / f"Whiteboard{BOARD_SUFFIX}")
         try:
-            self._services["boards"].save(path, {"items": []})
+            self._services["boards"].save(path, {})
         except OSError as error:
             QMessageBox.critical(self, "New Whiteboard", f"The whiteboard could not be created:\n{error}")
             return None
@@ -894,8 +895,8 @@ class MainWindow(QMainWindow):
         editor = widget.active_editor()
         if not widget.has_unsaved_changes():
             return True
-        if isinstance(editor, WriterWidget) and editor.file_path is not None:
-            return editor.save()  # these save themselves anyway
+        if isinstance(editor, WriterWidget) and editor.autosaves:
+            return editor.save()
         if quitting and isinstance(widget, DraftMixin) and widget.file_path is None:
             widget.write_draft()  # comes back on the next start
             return True
@@ -1356,11 +1357,7 @@ class MainWindow(QMainWindow):
         for theme, action in self._theme_actions.items():
             action.setChecked(theme == name)
         self._settings.setValue("Theme", name)
-        hints = QGuiApplication.styleHints()
-        if hasattr(hints, "setColorScheme"):
-            hints.setColorScheme({
-                "Light": Qt.ColorScheme.Light, "Dark": Qt.ColorScheme.Dark,
-            }.get(name, Qt.ColorScheme.Unknown))
+        apply_theme(name)
     
     def _on_fullscreen(self, checked: bool) -> None:
         state = Qt.WindowState.WindowFullScreen

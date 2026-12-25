@@ -7,7 +7,7 @@ with thousands of strokes.
 """
 
 from __future__ import annotations
-from typing import Dict, Iterable, List
+from typing import Dict, List
 
 from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
@@ -23,10 +23,13 @@ class AnnotationStore:
 
     def __init__(self, session: Session):
         self._session = session
+        # Stacking order as stored, by uid. Gaps are fine, so removing one
+        # drawing does not mean writing all the later ones again.
+        self._order: Dict[str, int] = {}
 
     def load(self, document_id: int) -> PageItems:
         rows = self._session.execute(
-            select(AnnotationRecord.page_number, AnnotationRecord.content_data)
+            select(AnnotationRecord.page_number, AnnotationRecord.z_index, AnnotationRecord.content_data)
             .where(
                 AnnotationRecord.document_id == document_id,
                 AnnotationRecord.is_deleted.is_(False),
@@ -34,9 +37,11 @@ class AnnotationStore:
             .order_by(AnnotationRecord.page_number, AnnotationRecord.z_index)
         )
         pages: PageItems = {}
-        for page, data in rows:
+        for page, order, data in rows:
             if isinstance(data, dict) and "kind" in data:
-                pages.setdefault(page, []).append(InkItem.from_dict(data))
+                item = InkItem.from_dict(data)
+                pages.setdefault(page, []).append(item)
+                self._order[item.uid] = order
         return pages
 
     def save_pages(self, document_id: int, pages: PageItems, saved: PageItems) -> None:
@@ -49,15 +54,19 @@ class AnnotationStore:
         removed: List[str] = []
         rows: List[dict] = []
         for page, items in pages.items():
-            before = {item.uid: (index, item) for index, item in enumerate(saved.get(page, []))}
-            now = set()
-            for index, item in enumerate(items):
-                now.add(item.uid)
+            before = {item.uid: item for item in saved.get(page, [])}
+            now = {item.uid for item in items}
+            last = -1
+            for item in items:
+                order = self._order.get(item.uid, -1)
+                if before.get(item.uid) is item and order > last:
+                    last = order
+                    continue
+                last += 1
                 if item.uid in before:
-                    if before[item.uid] == (index, item):
-                        continue
                     removed.append(item.uid)
-                rows.append(self._row(document_id, page, index, item))
+                self._order[item.uid] = last
+                rows.append(self._row(document_id, page, last, item))
             removed.extend(uid for uid in before if uid not in now)
         try:
             for start in range(0, len(removed), 500):
@@ -81,11 +90,11 @@ class AnnotationStore:
                 .where(AnnotationRecord.document_id == document_id)
                 .execution_options(synchronize_session=False)
             )
-            rows = [
-                self._row(document_id, page, index, item)
-                for page, items in pages.items()
-                for index, item in enumerate(items)
-            ]
+            rows = []
+            for page, items in pages.items():
+                for index, item in enumerate(items):
+                    self._order[item.uid] = index
+                    rows.append(self._row(document_id, page, index, item))
             if rows:
                 self._session.execute(insert(AnnotationRecord), rows)
             self._session.commit()
@@ -117,7 +126,3 @@ class AnnotationStore:
             "content_data": item.to_dict(),
         }
 
-
-def all_items(pages: PageItems) -> Iterable[InkItem]:
-    for items in pages.values():
-        yield from items

@@ -145,8 +145,9 @@ def create_main_window(services: dict):
 
 
 def handle_exception(exc_type, exc_value, exc_traceback):
-    """Global exception handler."""
+    """Global exception handler: log every error, show one dialog at a time."""
     import traceback
+    from datetime import datetime
     
     # Don't handle keyboard interrupt
     if issubclass(exc_type, KeyboardInterrupt):
@@ -157,14 +158,25 @@ def handle_exception(exc_type, exc_value, exc_traceback):
     error_msg = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
     print(f"Unhandled exception:\n{error_msg}", file=sys.stderr)
     
-    # Show error dialog if QApplication exists
-    app = QApplication.instance()
-    if app:
-        QMessageBox.critical(
-            None,
-            "Error",
-            f"An unexpected error occurred:\n\n{exc_value}\n\nPlease check the logs for details.",
-        )
+    log_path = get_app_data_dir() / "error.log"
+    try:
+        with open(log_path, "a", encoding="utf-8") as log:
+            log.write(f"--- {datetime.now():%Y-%m-%d %H:%M:%S}\n{error_msg}\n")
+    except OSError:
+        pass
+    
+    # Show error dialog if QApplication exists. An error while painting repeats
+    # many times per second, so never stack dialogs on top of each other.
+    if QApplication.instance() and not getattr(handle_exception, "dialog_open", False):
+        handle_exception.dialog_open = True
+        try:
+            QMessageBox.critical(
+                None,
+                "Error",
+                f"An unexpected error occurred:\n\n{exc_value}\n\nDetails are in:\n{log_path}",
+            )
+        finally:
+            handle_exception.dialog_open = False
 
 
 def main():

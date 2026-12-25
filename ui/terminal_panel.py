@@ -175,8 +175,8 @@ class TerminalPanel(QWidget):
         self._pending = ""
         if self._shell.is_powershell:
             self._send(
-                "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
-                "$OutputEncoding=[Console]::OutputEncoding; $ProgressPreference='SilentlyContinue'"
+                "try { [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+                "$OutputEncoding=[Console]::OutputEncoding } catch {}; $ProgressPreference='SilentlyContinue'"
             )
         return True
 

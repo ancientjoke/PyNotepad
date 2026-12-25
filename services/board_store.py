@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Dict
+from typing import Any, Dict, Iterable
 
 from PyQt6.QtCore import QBuffer, QIODevice
 from PyQt6.QtGui import QImage
@@ -18,6 +18,10 @@ from PyQt6.QtGui import QImage
 from core.pdf_session import write_atomic
 
 BOARD_VERSION = 1
+
+
+def to_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 class BoardStore:
@@ -33,8 +37,9 @@ class BoardStore:
             raise ValueError("This whiteboard was made with a newer version of Notepad+++.")
         return data
 
-    def save(self, path: Path, data: Dict) -> None:
-        payload = json.dumps({"version": BOARD_VERSION, **data}, ensure_ascii=False, separators=(",", ":"))
+    def save(self, path: Path, view: Dict, items: Iterable[str] = ()) -> None:
+        """Write a board. Items come as JSON text, so unchanged ones need no new encoding."""
+        payload = f'{{"version":{BOARD_VERSION},"view":{to_json(view)},"items":[{",".join(items)}]}}'
         write_atomic(Path(path), payload.encode("utf-8"))
 
     def add_image(self, image: QImage) -> str:

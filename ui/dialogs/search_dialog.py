@@ -154,8 +154,6 @@ class SearchDialog(QDialog):
         elif kind == NOTE:
             if path.suffix.lower() == ".npp":
                 text = html_to_text(json.loads(text).get("content", ""))
-            elif path.suffix.lower().startswith(".htm"):
-                text = html_to_text(text)
             yield 0, "Text", text
         else:
             lines: List[str] = text.split("\n")

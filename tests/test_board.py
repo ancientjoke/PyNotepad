@@ -281,6 +281,8 @@ def test_missing_and_damaged_entries_do_not_break_a_board(window, board, tmp_pat
     reopened = window.current_board()
     assert sorted(item.kind for item in reopened.items()) == ["note", "pdf"]
     assert wait_until(lambda: "not found" in of_kind(reopened, "pdf")[0].error)
+    # What cannot be read is kept, not silently thrown away by the next save
+    assert {item["uid"] for item in saved(reopened)["items"]} == {"a", "b", "c", "d"}
 
 
 def test_editing_code_inside_the_board(window, board, tmp_path):

@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from core.filetypes import IMAGE, IMAGE_FILTER, kind_of
+from core.filetypes import IMAGE, IMAGE_FILTER, NOTE_SUFFIX, kind_of
 from core.pdf_session import write_atomic
 from ui.code_widget import find_in_editor, replace_all_in_editor, replace_in_editor
 from ui.editor_base import DraftMixin, EditorBase
@@ -144,7 +144,7 @@ class WriterWidget(DraftMixin, EditorBase, QWidget):
         self._document_title = "Untitled Document"
         self._setup_ui()
 
-        # Documents with a file are saved while you write, new ones as drafts
+        # .npp documents are saved while you write, new ones as drafts
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.timeout.connect(self._autosave)
@@ -239,8 +239,17 @@ class WriterWidget(DraftMixin, EditorBase, QWidget):
     def has_unsaved_changes(self) -> bool:
         return self._editor.document().isModified()
 
+    @property
+    def autosaves(self) -> bool:
+        """
+        Only our own format is written without being asked. Markdown or HTML
+        written by hand loses details when it is saved from a rich text editor,
+        so that has to be the user's decision.
+        """
+        return self._file_path is not None and self._file_path.suffix.lower() == NOTE_SUFFIX
+
     def _autosave(self) -> None:
-        if self._file_path is not None and self.has_unsaved_changes():
+        if self.autosaves and self.has_unsaved_changes():
             self._write()
 
     def save(self) -> bool:

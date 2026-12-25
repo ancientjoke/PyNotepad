@@ -88,6 +88,20 @@ def test_autosave_writes_the_file(window, writer, tmp_path):
     assert "saved by itself" in json.loads((tmp_path / "auto.npp").read_text())["content"]
 
 
+def test_markdown_is_not_rewritten_without_being_asked(window, tmp_path):
+    path = tmp_path / "readme.md"
+    path.write_text("Title\n=====\n\n* item\n")
+    window.open_path(path)
+    writer = window.get_current_writer()
+    QTest.keyClicks(writer.editor, "x")
+    writer._autosave()
+    assert path.read_text().startswith("Title\n=====") and writer.has_unsaved_changes()
+    page = tmp_path / "page.html"
+    page.write_text("<script>keep()</script>")
+    window.open_path(page)
+    assert window.active_editor().edit.toPlainText() == "<script>keep()</script>"
+
+
 def test_unsaved_text_comes_back_after_a_crash(window, writer, services):
     QTest.keyClicks(writer.editor, "important")
     folder = services["drafts_dir"]
@@ -109,6 +123,8 @@ def test_page_grows_and_replace_all_is_one_step(writer):
 
 
 def test_text_is_dark_on_white_paper_in_dark_mode(window, writer):
+    from ui.theme import is_dark
+
     window._set_theme("Dark")
     wait()
     QTest.keyClicks(writer.editor, "MMMMMMMM")
@@ -118,8 +134,9 @@ def test_text_is_dark_on_white_paper_in_dark_mode(window, writer):
         picture.pixelColor(x, y).lightness() < 90
         for x in range(int(70 * ratio), int(200 * ratio)) for y in range(int(70 * ratio), int(100 * ratio))
     )
+    was_dark = is_dark()
     window._set_theme("System")
-    assert dark > 50
+    assert was_dark and not is_dark() and dark > 50
 
 
 def test_export_to_pdf(writer, tmp_path):

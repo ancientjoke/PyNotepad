@@ -44,6 +44,7 @@ from PyQt6.QtWidgets import (
 
 from core.filetypes import BOARD, IMAGE, IMAGE_FILTER, OPEN_FILTER, PDF, kind_of, looks_like_text
 from core.ink import INK_MIME, InkItem, color_str, contrast_color
+from services.board_store import to_json
 from ui.board_items import (
     HEADER,
     ConnectorItem,
@@ -107,6 +108,7 @@ class BoardWidget(EditorBase, QWidget):
         self._services = services
         self._tools = services["tools"]
         self._items: Dict[str, Any] = {}
+        self._unreadable: List[Dict[str, Any]] = []  # kept as they are when saving
         self._undo_stack = QUndoStack(self)
         self._undo_stack.setUndoLimit(300)
         # Ink on a PDF lives in the undo history of that PDF. This timeline
@@ -179,7 +181,8 @@ class BoardWidget(EditorBase, QWidget):
             return False
         self._loading = True
         for state in data.get("items", []):
-            self._create(state)
+            if self._create(state) is None:
+                self._unreadable.append(state)
         self._loading = False
         self.route_connectors()
         view = data.get("view", {})
@@ -193,14 +196,11 @@ class BoardWidget(EditorBase, QWidget):
         QTimer.singleShot(0, lambda: self._view.centerOn(center))
         return True
 
-    def to_dict(self) -> Dict[str, Any]:
+    def _view_state(self) -> Dict[str, Any]:
         center = self._view.visible_rect().center()
         return {
-            "view": {
-                "x": round(center.x(), 1), "y": round(center.y(), 1), "zoom": round(self._view.zoom, 4),
-                "background": self._view.background, "grid": self._view.grid, "snap": self._view.snap,
-            },
-            "items": [item.state() for item in sorted(self._items.values(), key=lambda i: i.zValue())],
+            "x": round(center.x(), 1), "y": round(center.y(), 1), "zoom": round(self._view.zoom, 4),
+            "background": self._view.background, "grid": self._view.grid, "snap": self._view.snap,
         }
 
     def _schedule_save(self) -> None:
@@ -215,7 +215,9 @@ class BoardWidget(EditorBase, QWidget):
             self._save_timer.start(AUTOSAVE_MS)  # never save half a gesture
             return True
         try:
-            self._services["boards"].save(self._file_path, self.to_dict())
+            items = sorted(self._items.values(), key=lambda item: item.zValue())
+            entries = [to_json(state) for state in self._unreadable] + [item.to_json() for item in items]
+            self._services["boards"].save(self._file_path, self._view_state(), entries)
         except OSError as error:
             self._save_error = str(error)
             self.status_message.emit(f"The whiteboard could not be saved: {error}")

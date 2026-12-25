@@ -11,11 +11,11 @@ NOTE_SUFFIX = ".npp"
 _KINDS = {
     PDF: {".pdf"},
     BOARD: {BOARD_SUFFIX},
-    NOTE: {NOTE_SUFFIX, ".md", ".markdown", ".html", ".htm"},
+    NOTE: {NOTE_SUFFIX, ".md", ".markdown"},
     CODE: {
         ".py", ".pyw", ".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".cxx",
         ".txt", ".json", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-        ".csv", ".log", ".sh", ".ps1", ".bat", ".js", ".css", ".sql", ".tex",
+        ".csv", ".log", ".sh", ".ps1", ".bat", ".js", ".css", ".sql", ".tex", ".html", ".htm",
     },
     IMAGE: {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg"},
 }
@@ -24,7 +24,7 @@ _BY_SUFFIX = {suffix: kind for kind, suffixes in _KINDS.items() for suffix in su
 OPEN_FILTER = (
     "All Supported Files (*.pdf *.npp *.nppboard *.md *.html *.htm *.txt *.py *.pyw *.c *.h *.cpp *.hpp "
     "*.json *.xml *.yaml *.yml *.toml *.ini *.csv *.log *.sh *.ps1 *.bat *.js *.css *.sql *.tex);;"
-    "PDF Files (*.pdf);;Notepad+++ Documents (*.npp *.md *.html *.htm);;Whiteboards (*.nppboard);;"
+    "PDF Files (*.pdf);;Notepad+++ Documents (*.npp *.md);;Whiteboards (*.nppboard);;"
     "Code (*.py *.pyw *.c *.h *.cpp *.hpp);;All Files (*)"
 )
 IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.svg);;All Files (*)"
