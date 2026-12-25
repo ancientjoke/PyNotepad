@@ -194,6 +194,30 @@ class PdfSession(QObject):
             self._chars.popitem(last=False)
         return chars
 
+    def char_near(self, page: int, x: float, y: float) -> Optional[int]:
+        """
+        Index of the character closest to a point: first the line, judged by its
+        middle because the boxes of tightly set lines overlap, then the place in it.
+        """
+        chars = self.chars(page)
+        lines: Dict[int, List[float]] = {}  # line: left, right, middle
+        for char in chars:
+            box = lines.get(char.line)
+            if box is None:
+                lines[char.line] = [char.x0, char.x1, (char.y0 + char.y1) / 2]
+            else:
+                box[0], box[1] = min(box[0], char.x0), max(box[1], char.x1)
+        if not lines:
+            return None
+
+        def distance(low: float, high: float) -> float:
+            return max(low - x, 0.0, x - high)
+
+        # The small horizontal part only decides between columns side by side
+        line = min(lines, key=lambda n: abs(y - lines[n][2]) + 0.02 * distance(lines[n][0], lines[n][1]))
+        members = (index for index, char in enumerate(chars) if char.line == line)
+        return min(members, key=lambda index: distance(chars[index].x0, chars[index].x1))
+
     def page_text(self, page: int) -> str:
         return self._doc[page].get_text("text")
 

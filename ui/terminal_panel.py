@@ -161,9 +161,6 @@ class TerminalPanel(QWidget):
         process.setProcessEnvironment(environment)
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         process.setWorkingDirectory(str(self._folder if self._folder.is_dir() else Path.home()))
-        if hasattr(process, "setUnixProcessParameters") and hasattr(QProcess, "UnixProcessFlag"):
-            # An own process group lets Stop end the program and its children
-            process.setUnixProcessParameters(QProcess.UnixProcessFlag.CreateNewSession)
         process.readyReadStandardOutput.connect(self._read)
         process.finished.connect(self._on_finished)
         process.start(self._shell.program, self._shell.arguments)

@@ -193,3 +193,24 @@ def test_large_file_stays_responsive(window, tmp_path):
     QTest.keyClicks(edit, "function_name_x")
     typed = time.monotonic() - start
     assert opened < 6 and typed / 15 < 0.15, (opened, typed)
+
+
+def test_colors_follow_the_theme(window, tmp_path):
+    from ui.code_widget import DARK, LIGHT
+
+    path = tmp_path / "a.py"
+    path.write_text("return 1\n")
+    window.open_path(path)
+    first = window.active_editor().edit
+    window._set_theme("Dark")
+    window.new_code(".py")
+    second = window.active_editor().edit
+    wait()
+    for edit in (first, second):
+        assert edit.colors is DARK
+        picture = edit.grab().toImage()
+        assert picture.pixelColor(picture.width() - 30, picture.height() - 10).lightness() < 60
+    assert color_at(first, 0, 0) == DARK["keyword"][0]
+    window._set_theme("System")
+    wait()
+    assert first.colors is LIGHT and color_at(first, 0, 0) == LIGHT["keyword"][0]

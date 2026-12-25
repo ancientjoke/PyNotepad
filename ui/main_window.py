@@ -50,7 +50,7 @@ from ui.latex import LatexUnavailable, render_latex
 from ui.library_panel import LibraryPanel, show_in_file_manager
 from ui.tab_area import TabArea
 from ui.terminal_panel import TerminalPanel
-from ui.theme import THEMES, apply_theme
+from ui.theme import THEMES, apply_theme, bold_label
 from ui.toolbar import MainToolBar
 from ui.viewer_widget import ViewerWidget
 from ui.writer_toolbar import WriterToolBar
@@ -160,9 +160,9 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title = QLabel("Drop PDFs, documents or folders here")
+        title = bold_label("Drop PDFs, documents or folders here", 14)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet("font-size: 18px; padding: 12px;")
+        title.setMargin(12)
         layout.addWidget(title)
         for text, slot in (
             ("Open Files...", self._on_open), ("Open Folder...", self._on_open_folder),
@@ -1461,6 +1461,17 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Window events
     # ------------------------------------------------------------------
+    
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == event.Type.PaletteChange and hasattr(self, "_statusbar"):
+            # Also when the operating system switches between light and dark
+            QTimer.singleShot(0, self._update_code_theme)
+    
+    def _update_code_theme(self) -> None:
+        if not self._shutting_down:
+            for editor in self._code_editors():
+                editor.edit.update_theme()
     
     def dragEnterEvent(self, event) -> None:
         if any(url.isLocalFile() for url in event.mimeData().urls()):

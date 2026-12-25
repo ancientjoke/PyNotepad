@@ -78,6 +78,7 @@ def test_simplify_keeps_both_ends():
 
 def test_vector_pdf_has_page_size(app):
     data = ink_to_pdf(QSizeF(600, 800), [InkItem("line", [(0, 0), (600, 800)])])
-    page = fitz.open(stream=data, filetype="pdf")[0]
+    document = fitz.open(stream=data, filetype="pdf")
+    page = document[0]
     assert (round(page.rect.width), round(page.rect.height)) == (600, 800)
     assert page.get_drawings()

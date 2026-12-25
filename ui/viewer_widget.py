@@ -57,6 +57,7 @@ from core.ink import (
 )
 from core.page_image import PageImage, PageImageCache
 from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
+from ui.clipboard import clipboard_data
 from ui.editor_base import EditorBase
 from ui.tool_state import SHAPES
 
@@ -1370,18 +1371,13 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
     # Text selection ------------------------------------------------------------
 
     def _char_at(self, page: int, point: QPointF, strict: bool) -> Optional[int]:
-        """Index of the character under (or, if not strict, nearest to) a point."""
-        best, best_distance = None, float("inf")
-        x, y = point.x(), point.y()
-        for index, char in enumerate(self._session.chars(page)):
-            dx = char.x0 - x if x < char.x0 else x - char.x1 if x > char.x1 else 0.0
-            dy = char.y0 - y if y < char.y0 else y - char.y1 if y > char.y1 else 0.0
-            if dx == 0 and dy == 0:
-                return index
-            distance = dx + dy * 6  # prefer the same line
-            if distance < best_distance:
-                best, best_distance = index, distance
-        return None if strict else best
+        """Index of the character nearest to a point; if strict, only one directly under it."""
+        index = self._session.char_near(page, point.x(), point.y())
+        if index is None or not strict:
+            return index
+        char = self._session.chars(page)[index]
+        inside = char.x0 <= point.x() <= char.x1 and char.y0 <= point.y() <= char.y1
+        return index if inside else None
 
     def _set_text_range(self, value: Optional[Tuple[int, int, int]]) -> None:
         if value != self._text_range:
@@ -1560,7 +1556,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if self._editor is not None:
             self._editor.paste()
             return
-        mime = QGuiApplication.clipboard().mimeData()
+        mime = clipboard_data()
         page = self._page
         if mime.hasFormat(INK_MIME):
             items = [InkItem.from_dict(d, new_uid=True) for d in json.loads(bytes(mime.data(INK_MIME)))]
@@ -1829,7 +1825,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             else:
                 menu.addAction("Add Note Here", lambda: self._new_text(page, point, "note"))
                 menu.addAction("Add Text Here", lambda: self._new_text(page, point, "text"))
-        mime = QGuiApplication.clipboard().mimeData()
+        mime = clipboard_data()
         paste = menu.addAction("Paste", self.paste)
         paste.setEnabled(mime.hasFormat(INK_MIME) or mime.hasText())
         menu.addAction("Select All", self.select_all)

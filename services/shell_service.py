@@ -180,10 +180,17 @@ def kill_tree(pid: int) -> None:
         return
     import signal
 
-    try:
-        if os.getpgid(pid) == pid:  # it leads its own group, see TerminalPanel
-            os.killpg(pid, signal.SIGKILL)
-        else:
-            os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    # Programs outlive a killed shell, so find the whole family first
+    listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout
+    children: Dict[int, List[int]] = {}
+    for line in listing.splitlines():
+        child, parent = map(int, line.split())
+        children.setdefault(parent, []).append(child)
+    family = [pid]
+    for member in family:
+        family.extend(children.get(member, ()))
+    for member in family:
+        try:
+            os.kill(member, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass

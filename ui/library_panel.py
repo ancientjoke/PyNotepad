@@ -43,6 +43,8 @@ from PyQt6.QtWidgets import (
 from core.filetypes import OPEN_FILTER, PDF, kind_of
 from core.pdf_session import merge_pdfs
 from services.library_service import LibraryService, top_level, unique_path, valid_name
+from ui.clipboard import clipboard_data
+from ui.theme import bold_label
 
 DATA = Qt.ItemDataRole.UserRole
 MAX_RESULTS = 300
@@ -270,9 +272,7 @@ class LibraryPanel(QWidget):
         header.setFrameShape(QFrame.Shape.StyledPanel)
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(8, 4, 8, 4)
-        label = QLabel(title)
-        label.setStyleSheet("font-weight: bold;")
-        header_layout.addWidget(label)
+        header_layout.addWidget(bold_label(title))
         header_layout.addStretch()
         if button is not None:
             header_layout.addWidget(button)
@@ -781,10 +781,10 @@ class LibraryPanel(QWidget):
     
     @staticmethod
     def _can_paste() -> bool:
-        return QGuiApplication.clipboard().mimeData().hasUrls()
+        return clipboard_data().hasUrls()
     
     def _paste_into(self, folder: Path) -> None:
-        paths = [Path(u.toLocalFile()) for u in QGuiApplication.clipboard().mimeData().urls() if u.isLocalFile()]
+        paths = [Path(u.toLocalFile()) for u in clipboard_data().urls() if u.isLocalFile()]
         if not paths:
             return
         moving = bool(self._cut) and set(paths) == set(self._cut)

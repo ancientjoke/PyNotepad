@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QGuiApplication, QPalette
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 THEMES = ("System", "Light", "Dark")
 
@@ -25,6 +25,17 @@ def _dark_palette() -> QPalette:
     for role in (roles.Text, roles.ButtonText, roles.WindowText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#7a7a7a"))
     return palette
+
+
+def bold_label(text: str = "", points: int = 0) -> QLabel:
+    """Bold through the font, because a style sheet would freeze the text color of the theme."""
+    label = QLabel(text)
+    font = label.font()
+    font.setBold(True)
+    if points:
+        font.setPointSize(points)
+    label.setFont(font)
+    return label
 
 
 def is_dark() -> bool:

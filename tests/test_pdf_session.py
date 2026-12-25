@@ -192,6 +192,25 @@ def test_adding_paints_only_the_new_item_and_undo_repaints(manager, make_pdf):
     manager.release(session)
 
 
+def test_text_selection_with_tight_lines_and_columns(manager, tmp_path):
+    document = fitz.open()
+    page = document.new_page(width=600, height=800)
+    page.insert_text((50, 100), "a long first line of text", fontsize=14)
+    page.insert_text((50, 109), "short", fontsize=14)  # overlaps the line above
+    page.insert_text((400, 100), "column", fontsize=14)
+    document.save(str(tmp_path / "tight.pdf"))
+    session = manager.acquire(tmp_path / "tight.pdf")
+
+    def char(x, y):
+        return session.chars(0)[session.char_near(0, x, y)].text
+
+    assert char(300, 107) == "t"  # far right of the short line, but on its height
+    assert char(52, 107) == "s"
+    assert char(395, 96) == "c"
+    assert char(0, 0) == "a"
+    manager.release(session)
+
+
 def test_password(manager, make_pdf, tmp_path):
     locked = tmp_path / "locked.pdf"
     fitz.open(str(make_pdf())).save(str(locked), encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="abc", owner_pw="abc")

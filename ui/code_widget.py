@@ -17,7 +17,6 @@ from PyQt6.QtGui import (
     QFont,
     QFontMetricsF,
     QPainter,
-    QPalette,
     QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
@@ -38,6 +37,7 @@ from PyQt6.QtWidgets import (
 
 from core.pdf_session import write_atomic
 from ui.editor_base import DraftMixin, EditorBase
+from ui.theme import is_dark
 
 LANGUAGES = {
     ".py": "python", ".pyw": "python",
@@ -198,7 +198,7 @@ class CodeEdit(QPlainTextEdit):
         self.setFont(font)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setCursorWidth(2)
-        self.colors = DARK if self.palette().color(QPalette.ColorRole.Window).lightness() < 128 else LIGHT
+        self.colors = DARK if is_dark() else LIGHT
         self._highlighter = CodeHighlighter(self.document(), language, self.colors)
         self._apply_colors()
 
@@ -228,15 +228,15 @@ class CodeEdit(QPlainTextEdit):
         self._highlighter.language = language
         self._highlighter.rehighlight()
 
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == event.Type.PaletteChange and hasattr(self, "_highlighter"):
-            colors = DARK if self.window().palette().color(QPalette.ColorRole.Window).lightness() < 128 else LIGHT
-            if colors is not self.colors:
-                self.colors = colors
-                self._highlighter.set_colors(colors)
-                self._apply_colors()
-                self._highlighter.rehighlight()
+    def update_theme(self) -> None:
+        """Use the colors that fit the current theme."""
+        colors = DARK if is_dark() else LIGHT
+        if colors is not self.colors:
+            self.colors = colors
+            self._highlighter.set_colors(colors)
+            self._apply_colors()
+            self._highlighter.rehighlight()
+            self._mark_cursor()
 
     def canInsertFromMimeData(self, source) -> bool:
         # Dropped files should be opened, not pasted as a path

@@ -16,3 +16,5 @@ SQLAlchemy>=2.0.0
 # Performance
 numpy>=1.24.0
 
+# LaTeX equations (optional)
+matplotlib>=3.7

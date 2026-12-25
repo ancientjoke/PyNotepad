@@ -33,7 +33,6 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
-    QLabel,
     QMenu,
     QMessageBox,
     QStackedWidget,
@@ -58,8 +57,10 @@ from ui.board_items import (
     united_rect,
 )
 from ui.board_view import BoardScene, BoardView
+from ui.clipboard import clipboard_data
 from ui.editor_base import EditorBase
 from ui.rich_text import RichTextCommands
+from ui.theme import bold_label
 
 BOARD_MIME = "application/x-notepadppp-board"
 AUTOSAVE_MS = 800
@@ -157,8 +158,7 @@ class BoardWidget(EditorBase, QWidget):
         back.setText("\u2190 Back to Board")
         back.setToolTip("Return to the whiteboard; all changes are kept (Esc)")
         back.clicked.connect(self.show_board)
-        self._editor_label = QLabel()
-        self._editor_label.setStyleSheet("font-weight: bold;")
+        self._editor_label = bold_label()
         own_tab = QToolButton()
         own_tab.setText("Open in Own Tab")
         own_tab.clicked.connect(self._move_editor_to_tab)
@@ -568,7 +568,7 @@ class BoardWidget(EditorBase, QWidget):
             return True
         if event.matches(QKeySequence.StandardKey.Paste):
             image = QGuiApplication.clipboard().image()
-            if not image.isNull() and not QGuiApplication.clipboard().mimeData().hasText():
+            if not image.isNull() and not clipboard_data().hasText():
                 commands.insert_picture(image, int(self._editing.rect().width()) - 20)
                 return True
         if key == Qt.Key.Key_Space and not event.modifiers():
@@ -885,7 +885,7 @@ class BoardWidget(EditorBase, QWidget):
         viewport = self._view.viewport()
         cursor = viewport.mapFromGlobal(QCursor.pos())
         pos = self._view.mapToScene(cursor) if viewport.rect().contains(cursor) else self._center()
-        self.insert_mime(QGuiApplication.clipboard().mimeData(), pos)
+        self.insert_mime(clipboard_data(), pos)
 
     def _send_key(self, standard: QKeySequence.StandardKey) -> None:
         """Menu commands on text being edited: hand them to the text item."""
@@ -1218,7 +1218,7 @@ class BoardWidget(EditorBase, QWidget):
             menu.addAction("Add Folder...", self.add_folder_dialog)
             menu.addAction("Add Frame...", self.add_frame)
             menu.addSeparator()
-            menu.addAction("Paste", lambda: self.insert_mime(QGuiApplication.clipboard().mimeData(), pos))
+            menu.addAction("Paste", lambda: self.insert_mime(clipboard_data(), pos))
             menu.addAction("Select All", self.select_all)
             menu.addAction("Zoom to Fit", self.fit_page)
         else:

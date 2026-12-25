@@ -12,7 +12,43 @@
 <br/>
 <br/>
 
-.pdf annotation app built with Python + PyQt6.
+PDF annotation, whiteboards, notes and a small code editor in one app, built with Python + PyQt6.
+
+## What it does
+
+**Whiteboards** (`Ctrl+Shift+N`)
+- Infinite canvas. Drop PDFs, whole folders, pictures, notes and code files on it.
+- Double-click a PDF (or press *Edit*) to open it in the full editor. *Back to Board* or `Esc` returns, and every change is kept.
+- Draw directly on a PDF on the board: the ink belongs to that PDF page and also shows up in its own tab.
+- Sticky notes, text, checklists, shapes, frames, arrows between cards, *Spread All Pages*, export to PDF or PNG.
+
+**PDFs**
+- Pen, text marker, shapes, text boxes, sticky notes, eraser (whole drawing or only what it touches), lens.
+- Select text to copy, highlight, underline or strike it out. Search, outline, thumbnails, list of all notes.
+- Insert empty, lined or grid pages, or start an empty notebook.
+- Annotations save themselves. The PDF file stays clean; *Export* writes a copy with everything drawn in.
+
+**Library**
+- Link any folder on your computer, or import files and folders into collections.
+- Select many files or whole folders to open, move, copy, rename, tag, favorite, merge, trash or put on a whiteboard.
+- Annotations follow a file when it is moved or renamed.
+- Search by name, by `#tag`, or inside all files (`Ctrl+Shift+F`).
+
+**Documents**
+- Headings, lists, checklists, tables, pictures, links, code blocks, LaTeX equations. Markdown-style typing (`# `, `- `, `1. `, `[] `).
+- Unsaved text comes back after a crash.
+
+**Code** (Python, C, C++)
+- Syntax colors, line numbers, auto-indent, brackets, completion, comments, line commands, find and replace.
+- `F5` saves and runs the file in a PowerShell panel, `Ctrl+F5` in its own PowerShell window. C files are compiled first.
+- Double-click an error message to jump to the line.
+- C and C++ need a compiler such as [MinGW-w64](https://www.mingw-w64.org/) (gcc) or LLVM (clang). Without PowerShell (macOS, Linux) the system shell is used.
+
+**Layout**
+- Drag, float, tab or hide every panel and toolbar. *View > Layout* has presets and saves your own.
+- Two documents side by side with `Ctrl+Alt+M`. Light and dark theme.
+
+`Ctrl+K` opens any file or command by name. `F1` lists all shortcuts.
 
 ## Windowns Installation 1/2
 
@@ -52,7 +88,7 @@
 2. **Build the executable app**
 
 	```powershell
-	pyinstaller --noconfirm --onefile --windowed --name "Notepad+++" --icon notepadplusplusplus.ico main.py
+	pyinstaller --noconfirm --onefile --windowed --name "Notepad+++" --icon notepadplusplusplus.ico --add-data "notepadplusplusplus.png;." main.py
 	```
 
 	- Output: `dist\Notepad+++.exe`
@@ -102,7 +138,7 @@
 2. **Build the app bundle**
 
 	```bash
-	pyinstaller --noconfirm --onefile --windowed --name "Notepad+++" --icon notepadplusplusplus.icns main.py
+	pyinstaller --noconfirm --onefile --windowed --name "Notepad+++" --icon notepadplusplusplus.icns --add-data "notepadplusplusplus.png:." main.py
 	```
 	- For a proper Mac icon, use a `.icns` file. Convert your icon if needed with `iconutil` or online tools
 	- `--windowed` removes the terminal window , omit for debug output
@@ -132,10 +168,15 @@ mac preview
 
 ---
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -n auto
+```
+
+---
+
 ## todo:
-	- allow for inapp modifications to app layout
-	- add written notes + coding indentations options
-	- latex implementations
-	- ide ? of notepad++ into
 	- ...
 	- etc etc.

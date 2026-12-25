@@ -144,7 +144,8 @@ def test_export_to_pdf(writer, tmp_path):
 
     QTest.keyClicks(writer.editor, "exported words")
     assert writer.export_to(tmp_path / "out.pdf")
-    assert "exported words" in fitz.open(str(tmp_path / "out.pdf"))[0].get_text()
+    with fitz.open(str(tmp_path / "out.pdf")) as document:
+        assert "exported words" in document[0].get_text()
 
 
 def test_code_block_link_and_date(writer):
