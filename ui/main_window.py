@@ -1,48 +1,87 @@
 """
 Main Window
 
-The primary application window containing all major UI components.
+Brings the editors, side panels, toolbars and menus together. Every tab is an
+EditorBase; commands go to the active one. Panels are docks, so the layout can
+be rearranged freely, saved under a name and reset.
 """
 
 from __future__ import annotations
+import json
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from PyQt6.QtCore import QSettings, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence
 from PyQt6.QtWidgets import (
-    QMainWindow,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QSplitter,
-    QTabWidget,
-    QMenuBar,
-    QMenu,
-    QToolBar,
-    QStatusBar,
-    QFileDialog,
-    QMessageBox,
-    QLabel,
-    QDockWidget,
     QApplication,
+    QDialog,
+    QDockWidget,
+    QFileDialog,
     QInputDialog,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QStatusBar,
+    QTextBrowser,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QSettings, QSize, pyqtSignal
-from PyQt6.QtGui import QAction, QKeySequence, QIcon, QColor
 
-from ui.viewer_widget import ViewerWidget
-from ui.writer_widget import WriterWidget
-from ui.library_panel import LibraryPanel
-from ui.toolbar import MainToolBar
+from core.filetypes import BOARD, BOARD_SUFFIX, IMAGE, NOTE, OPEN_FILTER, PDF, kind_of, looks_like_text
+from core.pdf_session import create_notebook
+from services.library_service import remap_path, unique_path, valid_name
+from services.shell_service import RUNNABLE, RunError, open_external, run_command
 from ui.annotation_toolbar import AnnotationToolBar
-from ui.writer_toolbar import WriterToolBar
+from ui.board_toolbar import BoardToolBar
+from ui.board_widget import BoardWidget
+from ui.code_widget import CodeWidget
 from ui.dialogs.equation_dialog import EquationDialog
+from ui.dialogs.quick_open import QuickOpenDialog
+from ui.dialogs.replace_dialog import ReplaceDialog
+from ui.dialogs.search_dialog import SearchDialog
+from ui.document_panel import DocumentPanel
+from ui.editor_base import DraftMixin
+from ui.latex import LatexUnavailable, render_latex
+from ui.library_panel import LibraryPanel, show_in_file_manager
+from ui.tab_area import TabArea
+from ui.terminal_panel import TerminalPanel
+from ui.toolbar import MainToolBar
+from ui.viewer_widget import ViewerWidget
+from ui.writer_toolbar import WriterToolBar
+from ui.writer_widget import WriterWidget, insert_link_dialog
+
+# Raised when panels or toolbars change, so an old saved layout is not applied
+LAYOUT_VERSION = 3
+PAPER_STYLES = ("Lined", "Grid", "Dots", "Blank")
+CODE_TEMPLATES = {
+    ".py": "",
+    ".c": "#include <stdio.h>\n\nint main(void)\n{\n    printf(\"Hello, world!\\n\");\n    return 0;\n}\n",
+}
+SHORTCUT_HINTS = (
+    ("Mouse", (
+        ("Ctrl + wheel", "Zoom"), ("Shift + wheel", "Scroll sideways"),
+        ("Middle button or Space + drag", "Move the view"), ("Double-click a note", "Edit it"),
+        ("Double-click a PDF on a whiteboard", "Edit it; Esc goes back"),
+        ("Double-click empty whiteboard", "New note"), ("Alt + drag", "Move a card without what lies on it"),
+        ("Shift while drawing", "Straight lines, squares and circles"),
+        ("Middle-click a tab", "Close it"), ("Double-click an error in the terminal", "Go to that line"),
+    )),
+    ("Writing", (
+        ("# or ## and Space", "Heading"), ("- and Space", "Bullet list"), ("1. and Space", "Numbered list"),
+        ("[] and Space", "Checklist"), ("Tab / Shift+Tab in lists", "Change the level"),
+        ("Ctrl + click a link", "Open it"),
+    )),
+)
 
 
 class MainWindow(QMainWindow):
     """
     Main application window.
-    
-    Contains the PDF viewer, document writer, library panel, annotation tools, and menu bar.
     
     Signals:
         document_opened: Emitted when a document is opened (path)
@@ -54,1106 +93,1401 @@ class MainWindow(QMainWindow):
     
     def __init__(self, services: Dict[str, Any], parent: Optional[QWidget] = None):
         super().__init__(parent)
-        
         self._services = services
+        self._services["create_editor"] = self._create_hosted_editor
+        self._library = services["library"]
+        self._tools = services["tools"]
         self._settings = QSettings()
-        self._current_document: Optional[Path] = None
+        self._closed: List[str] = []
+        self._run_arguments: Dict[str, str] = {}
+        self._replace_dialog: Optional[ReplaceDialog] = None
+        self._search_dialog: Optional[SearchDialog] = None
+        self._shutting_down = False
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.timeout.connect(self._sync_ui)
         
+        self.setAcceptDrops(True)
+        self.setDockNestingEnabled(True)
+        self.setAnimated(False)
         self._setup_ui()
-        self._create_menus()
         self._create_toolbars()
+        self._create_menus()
         self._create_statusbar()
         self._connect_signals()
+        self._default_layout = self.saveState(LAYOUT_VERSION)
         self._restore_state()
+        self._sync_ui()
+    
+    # ------------------------------------------------------------------
+    # Construction
+    # ------------------------------------------------------------------
     
     def _setup_ui(self) -> None:
-        """Set up the main UI layout."""
-        # Central widget with splitter
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
+        self._tabs = TabArea()
+        self._center = QStackedWidget()
+        self._center.addWidget(self._build_start_page())
+        self._center.addWidget(self._tabs)
+        self.setCentralWidget(self._center)
         
-        main_layout = QHBoxLayout(central_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-        
-        # Main splitter for library panel and viewer
-        self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
-        main_layout.addWidget(self._main_splitter)
-        
-        # Library panel (left side)
         self._library_panel = LibraryPanel(self._services)
-        self._main_splitter.addWidget(self._library_panel)
-        
-        # Tab widget for multiple documents (center)
-        self._tab_widget = QTabWidget()
-        self._tab_widget.setTabsClosable(True)
-        self._tab_widget.setMovable(True)
-        self._tab_widget.setDocumentMode(True)
-        self._main_splitter.addWidget(self._tab_widget)
-        
-        # Set splitter sizes
-        self._main_splitter.setSizes([250, 1150])
-        
-        # Minimum sizes
-        self._library_panel.setMinimumWidth(200)
-        self._tab_widget.setMinimumWidth(400)
+        self._document_panel = DocumentPanel()
+        self._terminal = TerminalPanel()
+        areas = Qt.DockWidgetArea
+        self._library_dock = self._add_dock("Library", self._library_panel, areas.LeftDockWidgetArea)
+        self._document_dock = self._add_dock("Document", self._document_panel, areas.RightDockWidgetArea)
+        self._terminal_dock = self._add_dock("Terminal", self._terminal, areas.BottomDockWidgetArea)
+        self._library_panel.setMinimumWidth(180)
+        self._document_dock.hide()
+        self._terminal_dock.hide()
+        self.resizeDocks([self._library_dock], [250], Qt.Orientation.Horizontal)
+        self.resizeDocks([self._terminal_dock], [240], Qt.Orientation.Vertical)
+        # The terminal goes under the documents, not under the side panels
+        self.setCorner(Qt.Corner.BottomLeftCorner, areas.LeftDockWidgetArea)
+        self.setCorner(Qt.Corner.BottomRightCorner, areas.RightDockWidgetArea)
+    
+    def _add_dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea) -> QDockWidget:
+        dock = QDockWidget(title, self)
+        dock.setObjectName(f"{title}Dock")
+        dock.setWidget(widget)
+        self.addDockWidget(area, dock)
+        return dock
+    
+    def _build_start_page(self) -> QWidget:
+        """Shown while nothing is open."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title = QLabel("Drop PDFs, documents or folders here")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet("font-size: 18px; padding: 12px;")
+        layout.addWidget(title)
+        for text, slot in (
+            ("Open Files...", self._on_open), ("Open Folder...", self._on_open_folder),
+            ("New Whiteboard", lambda: self.new_board()), ("New Document", lambda: self.new_document()),
+            ("New Python File", lambda: self.new_code(".py")), ("New C File", lambda: self.new_code(".c")),
+        ):
+            button = QPushButton(text)
+            button.setMinimumWidth(220)
+            button.clicked.connect(lambda _=False, s=slot: s())
+            layout.addWidget(button)
+        return page
+    
+    def _add_action(
+        self, menu: QMenu, text: str, slot: Callable, shortcut: Any = None,
+        checkable: bool = False, enabled_for: str = "",
+    ) -> QAction:
+        """
+        Add a menu entry. `enabled_for` names when it is available: any, pdf,
+        board, code, text (documents and code), zoom, find or print.
+        """
+        action = QAction(text, self)
+        if shortcut is not None:
+            action.setShortcuts(shortcut if isinstance(shortcut, list) else QKeySequence.keyBindings(shortcut)
+                                if isinstance(shortcut, QKeySequence.StandardKey) else [QKeySequence(shortcut)])
+        action.setCheckable(checkable)
+        if checkable:
+            action.triggered.connect(lambda checked: slot(checked))
+        else:
+            action.triggered.connect(lambda: slot())
+        menu.addAction(action)
+        if enabled_for:
+            self._conditional.append((action, enabled_for))
+        return action
     
     def _create_menus(self) -> None:
-        """Create the menu bar and menus."""
-        menubar = self.menuBar()
+        self._conditional: List[Tuple[QAction, str]] = []
+        bar = self.menuBar()
+        self._create_file_menu(bar.addMenu("&File"))
+        self._create_edit_menu(bar.addMenu("&Edit"))
+        self._create_view_menu(bar.addMenu("&View"))
+        self._create_document_menu(bar.addMenu("&Document"))
+        self._create_tools_menu(bar.addMenu("&Tools"))
+        self._create_run_menu(bar.addMenu("&Run"))
+        help_menu = bar.addMenu("&Help")
+        self._add_action(help_menu, "&Keyboard Shortcuts", self._on_shortcuts, "F1")
+        self._add_action(help_menu, "&About", self._on_about)
+        self._add_action(help_menu, "About &Qt", QApplication.aboutQt)
+    
+    def _create_file_menu(self, menu: QMenu) -> None:
+        keys = QKeySequence.StandardKey
+        new_menu = menu.addMenu("&New")
+        self._add_action(new_menu, "&Document", self.new_document, "Ctrl+N")
+        self._add_action(new_menu, "&Whiteboard", self.new_board, "Ctrl+Shift+N")
+        notebook_menu = new_menu.addMenu("&Notebook (PDF)")
+        for style in PAPER_STYLES:
+            self._add_action(notebook_menu, f"{style} Paper...", lambda s=style: self.new_notebook(s.lower()))
+        new_menu.addSeparator()
+        self._add_action(new_menu, "&Python File", lambda: self.new_code(".py"), "Ctrl+Alt+P")
+        self._add_action(new_menu, "&C File", lambda: self.new_code(".c"), "Ctrl+Alt+C")
+        self._add_action(new_menu, "&Text File", lambda: self.new_code(".txt"))
+        menu.addSeparator()
+        self._add_action(menu, "&Open...", self._on_open, keys.Open)
+        self._add_action(menu, "Open &Folder...", self._on_open_folder, "Ctrl+Shift+O")
+        self._add_action(menu, "&Quick Open...", self._on_quick_open, "Ctrl+K")
+        self._recent_menu = menu.addMenu("Open &Recent")
+        self._recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        self._action_reopen = self._add_action(menu, "Reopen Closed &Tab", self._on_reopen_closed, "Ctrl+Shift+T")
+        menu.addSeparator()
+        self._action_save = self._add_action(menu, "&Save", self._on_save, keys.Save, enabled_for="any")
+        self._add_action(menu, "Save &As...", self._on_save_as, "Ctrl+Shift+S", enabled_for="any")
+        self._add_action(menu, "Save A&ll", self._on_save_all, "Ctrl+Alt+S", enabled_for="any")
+        menu.addSeparator()
+        self._add_action(menu, "Add to &Collection...", self._on_add_to_collection, "Ctrl+Shift+C", enabled_for="file")
+        self._add_action(menu, "Add to W&hiteboard", self._on_add_to_board, "Ctrl+Shift+B", enabled_for="file")
+        self._add_action(menu, "Show in Fol&der", self._on_show_in_folder, enabled_for="file")
+        menu.addSeparator()
+        self._add_action(menu, "&Export...", self._on_export, "Ctrl+E", enabled_for="any")
+        self._add_action(menu, "&Print...", self._on_print, keys.Print, enabled_for="print")
+        menu.addSeparator()
+        restore = self._add_action(
+            menu, "Reopen Tabs on Start", lambda on: self._settings.setValue("Session/restore", on), checkable=True
+        )
+        restore.setChecked(self._flag("Session/restore", True))
+        menu.addSeparator()
+        self._add_action(menu, "&Close", self._on_close_tab, keys.Close, enabled_for="any")
+        self._add_action(menu, "Close All", self._on_close_all, enabled_for="any")
+        self._add_action(menu, "E&xit", self.close, keys.Quit)
+    
+    def _create_edit_menu(self, menu: QMenu) -> None:
+        keys = QKeySequence.StandardKey
+        self._action_undo = self._add_action(menu, "&Undo", lambda: self._call("undo"), keys.Undo)
+        self._action_redo = self._add_action(menu, "&Redo", lambda: self._call("redo"), keys.Redo)
+        menu.addSeparator()
+        self._add_action(menu, "Cu&t", lambda: self._call("cut"), keys.Cut, enabled_for="any")
+        self._add_action(menu, "&Copy", lambda: self._call("copy"), keys.Copy, enabled_for="any")
+        self._add_action(menu, "&Paste", lambda: self._call("paste"), keys.Paste, enabled_for="any")
+        self._add_action(menu, "Select &All", lambda: self._call("select_all"), keys.SelectAll, enabled_for="any")
+        self._add_action(menu, "&Duplicate", self._on_duplicate, "Ctrl+D", enabled_for="board code")
+        menu.addSeparator()
+        self._add_action(menu, "&Find...", self._on_find, keys.Find, enabled_for="find")
+        self._add_action(menu, "Find &Next", lambda: self._main_toolbar.find_again(), "F3", enabled_for="find")
+        self._add_action(
+            menu, "Find Pre&vious", lambda: self._main_toolbar.find_again(True), "Shift+F3", enabled_for="find"
+        )
+        self._add_action(menu, "R&eplace...", self._on_replace, "Ctrl+H", enabled_for="text")
+        self._add_action(menu, "Search in All F&iles...", lambda: self.search_files(), "Ctrl+Shift+F")
+        menu.addSeparator()
         
-        # File menu
-        file_menu = menubar.addMenu("&File")
+        code = menu.addMenu("C&ode")
+        for text, method, shortcut in (
+            ("Toggle Comment", lambda e: e.toggle_comment(), "Ctrl+/"),
+            ("Indent", lambda e: e.shift_lines(1), "Ctrl+]"),
+            ("Unindent", lambda e: e.shift_lines(-1), "Ctrl+["),
+            ("Move Lines Up", lambda e: e.move_lines(-1), "Ctrl+Shift+Up"),
+            ("Move Lines Down", lambda e: e.move_lines(1), "Ctrl+Shift+Down"),
+            ("Delete Lines", lambda e: e.delete_lines(), "Ctrl+Shift+K"),
+            ("Upper Case", lambda e: e.change_case(True), "Ctrl+Shift+U"),
+            ("Lower Case", lambda e: e.change_case(False), "Ctrl+Alt+U"),
+            ("Remove Trailing Spaces", lambda e: e.trim_trailing_spaces(), None),
+        ):
+            self._add_action(code, text, lambda m=method: self._code_command(m), shortcut, enabled_for="code")
+        code.addSeparator()
+        indentation = code.addMenu("Indentation")
+        for text, width, tabs in (
+            ("2 Spaces", 2, False), ("4 Spaces", 4, False), ("8 Spaces", 8, False),
+            ("Tabs (4 wide)", 4, True), ("Tabs (8 wide)", 8, True),
+        ):
+            self._add_action(indentation, text, lambda w=width, t=tabs: self._set_indentation(w, t))
+        self._action_wrap = self._add_action(code, "Word Wrap", self._set_word_wrap, "Alt+Z", checkable=True)
+        self._action_wrap.setChecked(self._flag("Code/word_wrap", False))
+        self._action_whitespace = self._add_action(code, "Show Spaces and Tabs", self._set_whitespace, checkable=True)
+        self._action_whitespace.setChecked(self._flag("Code/whitespace", False))
+    
+    def _create_view_menu(self, menu: QMenu) -> None:
+        keys = QKeySequence.StandardKey
+        zoom_in = QKeySequence.keyBindings(keys.ZoomIn) + [QKeySequence("Ctrl+=")]
+        self._add_action(menu, "Zoom &In", lambda: self._call("zoom_in"), zoom_in, enabled_for="zoom")
+        self._add_action(menu, "Zoom &Out", lambda: self._call("zoom_out"), keys.ZoomOut, enabled_for="zoom")
+        self._add_action(menu, "&Reset Zoom", lambda: self._call("zoom_reset"), "Ctrl+0", enabled_for="zoom")
+        self._add_action(menu, "Fit &Width", lambda: self._call("fit_width"), "Ctrl+Shift+W", enabled_for="pdf board")
+        self._add_action(menu, "Fit &Page", lambda: self._call("fit_page"), "Ctrl+Shift+P", enabled_for="pdf board")
+        menu.addSeparator()
+        self._add_action(menu, "Rotate &Left", lambda: self._viewer_call("rotate", -90), "Ctrl+L", enabled_for="pdf")
+        self._add_action(menu, "Rotate &Right", lambda: self._viewer_call("rotate", 90), "Ctrl+R", enabled_for="pdf")
+        self._action_single_page = self._add_action(
+            menu, "&Single Page View", self._on_single_page, "Ctrl+1", checkable=True, enabled_for="pdf"
+        )
+        menu.addSeparator()
         
-        # New submenu
-        new_menu = QMenu("&New", self)
-        file_menu.addMenu(new_menu)
+        panels = menu.addMenu("&Panels")
+        for dock, shortcut in (
+            (self._library_dock, "F9"), (self._document_dock, "F10"), (self._terminal_dock, "Ctrl+`"),
+        ):
+            action = dock.toggleViewAction()
+            action.setShortcut(shortcut)
+            panels.addAction(action)
+        panels.addSeparator()
+        self._toolbar_actions: Dict[QToolBar, QAction] = {}
+        for toolbar in (self._main_toolbar, self._annotation_toolbar, self._board_toolbar, self._writer_toolbar):
+            action = self._add_action(
+                panels, toolbar.windowTitle(), lambda on, t=toolbar: self._set_toolbar_wanted(t, on), checkable=True
+            )
+            action.setChecked(self._flag(f"Toolbars/{toolbar.objectName()}", True))
+            self._toolbar_actions[toolbar] = action
         
-        self._action_new_document = QAction("&Document", self)
-        self._action_new_document.setShortcut(QKeySequence("Ctrl+N"))
-        self._action_new_document.triggered.connect(self._on_new_document)
-        new_menu.addAction(self._action_new_document)
+        self._layout_menu = menu.addMenu("La&yout")
+        self._layout_menu.aboutToShow.connect(self._fill_layout_menu)
+        self._add_action(menu, "&Move to Other View", self._on_move_to_other_view, "Ctrl+Alt+M", enabled_for="any")
+        self._action_stacked = self._add_action(
+            menu, "Stack Views on Top of Each Other", self._on_stack_views, checkable=True
+        )
+        self._action_stacked.setChecked(self._flag("Layout/stacked", False))
+        self._on_stack_views(self._action_stacked.isChecked())
+        self._add_action(menu, "Next Tab", lambda: self._tabs.step(1), "Ctrl+Tab", enabled_for="any")
+        self._add_action(menu, "Previous Tab", lambda: self._tabs.step(-1), "Ctrl+Shift+Tab", enabled_for="any")
+        menu.addSeparator()
         
-        file_menu.addSeparator()
-        
-        self._action_open = QAction("&Open...", self)
-        self._action_open.setShortcut(QKeySequence.StandardKey.Open)
-        self._action_open.triggered.connect(self._on_open)
-        file_menu.addAction(self._action_open)
-        
-        self._action_open_recent = QMenu("Open &Recent", self)
-        file_menu.addMenu(self._action_open_recent)
-        
-        file_menu.addSeparator()
-        
-        self._action_save = QAction("&Save", self)
-        self._action_save.setShortcut(QKeySequence.StandardKey.Save)
-        self._action_save.triggered.connect(self._on_save)
-        self._action_save.setEnabled(False)
-        file_menu.addAction(self._action_save)
-        
-        self._action_save_as = QAction("Save &As...", self)
-        self._action_save_as.setShortcut(QKeySequence.StandardKey.SaveAs)
-        self._action_save_as.triggered.connect(self._on_save_as)
-        self._action_save_as.setEnabled(False)
-        file_menu.addAction(self._action_save_as)
-        
-        file_menu.addSeparator()
-        
-        self._action_add_to_collection = QAction("Add to &Collection...", self)
-        self._action_add_to_collection.setShortcut(QKeySequence("Ctrl+Shift+C"))
-        self._action_add_to_collection.triggered.connect(self._on_add_to_collection)
-        self._action_add_to_collection.setEnabled(False)
-        file_menu.addAction(self._action_add_to_collection)
-        
-        file_menu.addSeparator()
-        
-        self._action_export = QAction("&Export...", self)
-        self._action_export.setShortcut(QKeySequence("Ctrl+E"))
-        self._action_export.triggered.connect(self._on_export)
-        self._action_export.setEnabled(False)
-        file_menu.addAction(self._action_export)
-        
-        self._action_print = QAction("&Print...", self)
-        self._action_print.setShortcut(QKeySequence.StandardKey.Print)
-        self._action_print.triggered.connect(self._on_print)
-        self._action_print.setEnabled(False)
-        file_menu.addAction(self._action_print)
-        
-        file_menu.addSeparator()
-        
-        self._action_close = QAction("&Close", self)
-        self._action_close.setShortcut(QKeySequence.StandardKey.Close)
-        self._action_close.triggered.connect(self._on_close_document)
-        self._action_close.setEnabled(False)
-        file_menu.addAction(self._action_close)
-        
-        self._action_exit = QAction("E&xit", self)
-        self._action_exit.setShortcut(QKeySequence.StandardKey.Quit)
-        self._action_exit.triggered.connect(self.close)
-        file_menu.addAction(self._action_exit)
-        
-        # Edit menu
-        edit_menu = menubar.addMenu("&Edit")
-        
-        self._action_undo = QAction("&Undo", self)
-        self._action_undo.setShortcut(QKeySequence.StandardKey.Undo)
-        self._action_undo.triggered.connect(self._on_undo)
-        self._action_undo.setEnabled(False)
-        edit_menu.addAction(self._action_undo)
-        
-        self._action_redo = QAction("&Redo", self)
-        self._action_redo.setShortcut(QKeySequence.StandardKey.Redo)
-        self._action_redo.triggered.connect(self._on_redo)
-        self._action_redo.setEnabled(False)
-        edit_menu.addAction(self._action_redo)
-        
-        edit_menu.addSeparator()
-        
-        self._action_copy = QAction("&Copy", self)
-        self._action_copy.setShortcut(QKeySequence.StandardKey.Copy)
-        self._action_copy.triggered.connect(self._on_copy)
-        edit_menu.addAction(self._action_copy)
-        
-        self._action_select_all = QAction("Select &All", self)
-        self._action_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
-        self._action_select_all.triggered.connect(self._on_select_all)
-        edit_menu.addAction(self._action_select_all)
-        
-        edit_menu.addSeparator()
-        
-        self._action_find = QAction("&Find...", self)
-        self._action_find.setShortcut(QKeySequence.StandardKey.Find)
-        self._action_find.triggered.connect(self._on_find)
-        edit_menu.addAction(self._action_find)
-        
-        self._action_find_next = QAction("Find &Next", self)
-        self._action_find_next.setShortcut(QKeySequence.StandardKey.FindNext)
-        self._action_find_next.triggered.connect(self._on_find_next)
-        edit_menu.addAction(self._action_find_next)
-        
-        # View menu
-        view_menu = menubar.addMenu("&View")
-        
-        self._action_zoom_in = QAction("Zoom &In", self)
-        self._action_zoom_in.setShortcut(QKeySequence.StandardKey.ZoomIn)
-        self._action_zoom_in.triggered.connect(self._on_zoom_in)
-        view_menu.addAction(self._action_zoom_in)
-        
-        self._action_zoom_out = QAction("Zoom &Out", self)
-        self._action_zoom_out.setShortcut(QKeySequence.StandardKey.ZoomOut)
-        self._action_zoom_out.triggered.connect(self._on_zoom_out)
-        view_menu.addAction(self._action_zoom_out)
-        
-        self._action_zoom_reset = QAction("&Reset Zoom", self)
-        self._action_zoom_reset.setShortcut(QKeySequence("Ctrl+0"))
-        self._action_zoom_reset.triggered.connect(self._on_zoom_reset)
-        view_menu.addAction(self._action_zoom_reset)
-        
-        view_menu.addSeparator()
-        
-        self._action_fit_width = QAction("Fit &Width", self)
-        self._action_fit_width.setShortcut(QKeySequence("Ctrl+Shift+W"))
-        self._action_fit_width.triggered.connect(self._on_fit_width)
-        view_menu.addAction(self._action_fit_width)
-        
-        self._action_fit_page = QAction("Fit &Page", self)
-        self._action_fit_page.setShortcut(QKeySequence("Ctrl+Shift+P"))
-        self._action_fit_page.triggered.connect(self._on_fit_page)
-        view_menu.addAction(self._action_fit_page)
-        
-        view_menu.addSeparator()
-        
-        self._action_rotate_left = QAction("Rotate &Left", self)
-        self._action_rotate_left.setShortcut(QKeySequence("Ctrl+L"))
-        self._action_rotate_left.triggered.connect(self._on_rotate_left)
-        view_menu.addAction(self._action_rotate_left)
-        
-        self._action_rotate_right = QAction("Rotate &Right", self)
-        self._action_rotate_right.setShortcut(QKeySequence("Ctrl+R"))
-        self._action_rotate_right.triggered.connect(self._on_rotate_right)
-        view_menu.addAction(self._action_rotate_right)
-        
-        view_menu.addSeparator()
-        
-        self._action_single_page = QAction("&Single Page View", self)
-        self._action_single_page.setCheckable(True)
-        self._action_single_page.setChecked(True)  # Default to single page
-        self._action_single_page.triggered.connect(self._on_toggle_single_page)
-        view_menu.addAction(self._action_single_page)
-        
-        self._action_fullscreen = QAction("&Full Screen", self)
-        self._action_fullscreen.setShortcut(QKeySequence.StandardKey.FullScreen)
-        self._action_fullscreen.setCheckable(True)
-        self._action_fullscreen.triggered.connect(self._on_fullscreen)
-        view_menu.addAction(self._action_fullscreen)
-        
-        view_menu.addSeparator()
-        
-        self._action_show_library = QAction("Show &Library Panel", self)
-        self._action_show_library.setCheckable(True)
-        self._action_show_library.setChecked(True)
-        self._action_show_library.triggered.connect(self._on_toggle_library)
-        view_menu.addAction(self._action_show_library)
-        
-        # Document menu
-        document_menu = menubar.addMenu("&Document")
-        
-        self._action_go_first = QAction("&First Page", self)
-        self._action_go_first.setShortcut(QKeySequence.StandardKey.MoveToStartOfDocument)
-        self._action_go_first.triggered.connect(self._on_go_first)
-        document_menu.addAction(self._action_go_first)
-        
-        self._action_go_previous = QAction("&Previous Page", self)
-        self._action_go_previous.setShortcut(QKeySequence("PgUp"))
-        self._action_go_previous.triggered.connect(self._on_go_previous)
-        document_menu.addAction(self._action_go_previous)
-        
-        self._action_go_next = QAction("&Next Page", self)
-        self._action_go_next.setShortcut(QKeySequence("PgDown"))
-        self._action_go_next.triggered.connect(self._on_go_next)
-        document_menu.addAction(self._action_go_next)
-        
-        self._action_go_last = QAction("&Last Page", self)
-        self._action_go_last.setShortcut(QKeySequence.StandardKey.MoveToEndOfDocument)
-        self._action_go_last.triggered.connect(self._on_go_last)
-        document_menu.addAction(self._action_go_last)
-        
-        document_menu.addSeparator()
-        
-        self._action_go_to_page = QAction("&Go to Page...", self)
-        self._action_go_to_page.setShortcut(QKeySequence("Ctrl+G"))
-        self._action_go_to_page.triggered.connect(self._on_go_to_page)
-        document_menu.addAction(self._action_go_to_page)
-        
-        # Tools menu
-        tools_menu = menubar.addMenu("&Tools")
-        
-        self._action_draw_tool = QAction("&Draw", self)
-        self._action_draw_tool.setShortcut(QKeySequence("D"))
-        self._action_draw_tool.setCheckable(True)
-        self._action_draw_tool.setChecked(True)
-        self._action_draw_tool.triggered.connect(lambda: self._on_tool_selected("draw"))
-        tools_menu.addAction(self._action_draw_tool)
-        
-        self._action_shape_tool = QAction("S&hape", self)
-        self._action_shape_tool.setCheckable(True)
-        self._action_shape_tool.triggered.connect(lambda: self._on_tool_selected("rectangle"))
-        tools_menu.addAction(self._action_shape_tool)
-        
-        self._action_eraser_tool = QAction("&Eraser", self)
-        self._action_eraser_tool.setShortcut(QKeySequence("E"))
-        self._action_eraser_tool.setCheckable(True)
-        self._action_eraser_tool.triggered.connect(lambda: self._on_tool_selected("eraser"))
-        tools_menu.addAction(self._action_eraser_tool)
-        
-        tools_menu.addSeparator()
-        
-        self._action_clear_drawings = QAction("&Clear All Drawings", self)
-        self._action_clear_drawings.triggered.connect(self._on_clear_all_drawings)
-        tools_menu.addAction(self._action_clear_drawings)
-        
-        # Help menu
-        help_menu = menubar.addMenu("&Help")
-        
-        self._action_about = QAction("&About", self)
-        self._action_about.triggered.connect(self._on_about)
-        help_menu.addAction(self._action_about)
-        
-        self._action_about_qt = QAction("About &Qt", self)
-        self._action_about_qt.triggered.connect(QApplication.aboutQt)
-        help_menu.addAction(self._action_about_qt)
+        theme_menu = menu.addMenu("&Theme")
+        self._theme_actions = {}
+        for name in ("System", "Light", "Dark"):
+            action = self._add_action(theme_menu, name, lambda _on, n=name: self._set_theme(n), checkable=True)
+            self._theme_actions[name] = action
+        theme_menu.setEnabled(hasattr(QGuiApplication.styleHints(), "setColorScheme"))
+        self._set_theme(self._settings.value("Theme", "System"))
+        self._action_fullscreen = self._add_action(menu, "&Full Screen", self._on_fullscreen, "F11", checkable=True)
+    
+    def _create_document_menu(self, menu: QMenu) -> None:
+        for text, method, shortcut in (
+            ("&First Page", "go_to_first_page", QKeySequence.StandardKey.MoveToStartOfDocument),
+            ("&Previous Page", "go_to_previous_page", "PgUp"), ("&Next Page", "go_to_next_page", "PgDown"),
+            ("&Last Page", "go_to_last_page", QKeySequence.StandardKey.MoveToEndOfDocument),
+        ):
+            self._add_action(menu, text, lambda m=method: self._viewer_call(m), shortcut, enabled_for="pdf")
+        menu.addSeparator()
+        self._add_action(menu, "&Go to Page or Line...", self._on_go_to, "Ctrl+G", enabled_for="pdf code")
+        menu.addSeparator()
+        insert = menu.addMenu("&Insert Page")
+        for style in ("Blank", "Lined", "Grid", "Dots"):
+            self._add_action(insert, style, lambda s=style.lower(): self._viewer_call("insert_page", s), enabled_for="pdf")
+        self._add_action(menu, "&Delete Page...", lambda: self._viewer_call("delete_page"), enabled_for="pdf")
+        self._add_action(menu, "&Copy Notes as Text", self._on_copy_notes, enabled_for="pdf")
+    
+    def _create_tools_menu(self, menu: QMenu) -> None:
+        self._tool_actions: Dict[str, QAction] = {}
+        for text, tool, key in (
+            ("&Select", "select", "V"), ("&Hand", "hand", "H"), ("&Draw", "draw", "D"),
+            ("High&lighter", "highlighter", "M"), ("&Rectangle", "rectangle", "R"), ("Ell&ipse", "ellipse", "O"),
+            ("Li&ne", "line", "L"), ("&Arrow", "arrow", "A"), ("&Text", "text", "T"), ("N&ote", "note", "N"),
+            ("&Connect", "connector", "C"), ("&Eraser", "eraser", "E"), ("Lens", "lens", "Z"),
+        ):
+            action = self._add_action(menu, text, lambda _on, t=tool: self._select_tool(t), key, checkable=True)
+            # Plain letters must only work on documents, never in lists or input fields
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self._tabs.addAction(action)
+            self._tool_actions[tool] = action
+        menu.addSeparator()
+        self._add_action(menu, "&Clear All Drawings", self._on_clear_drawings, enabled_for="pdf board")
+    
+    def _create_run_menu(self, menu: QMenu) -> None:
+        self._add_action(menu, "&Run", self.run_file, "F5", enabled_for="code")
+        self._add_action(menu, "Run in &Own Window", self.run_external, "Ctrl+F5", enabled_for="code")
+        self._add_action(menu, "Run with &Arguments...", self._on_run_arguments, "Shift+F5", enabled_for="code")
+        self._action_stop = self._add_action(menu, "&Stop", self._terminal.stop, "Ctrl+Pause")
+        self._action_stop.setEnabled(False)
+        menu.addSeparator()
+        self._add_action(menu, "&Terminal in This Folder", self._on_terminal_here, "Ctrl+Alt+T")
+        menu.addSeparator()
+        self._add_action(menu, "&Python Interpreter...", lambda: self._choose_program("Code/python", "Python"))
+        self._add_action(menu, "&C Compiler...", lambda: self._choose_program("Code/compiler", "C Compiler"))
     
     def _create_toolbars(self) -> None:
-        """Create the application toolbars."""
-        # Main toolbar
         self._main_toolbar = MainToolBar(self)
         self.addToolBar(self._main_toolbar)
-        
-        # Annotation toolbar (for PDF viewer)
-        self._annotation_toolbar = AnnotationToolBar(self)
+        # The drawing tools get their own row, so that nothing hides behind the ">>" button
+        self.addToolBarBreak()
+        self._annotation_toolbar = AnnotationToolBar(self._tools, self)
         self.addToolBar(self._annotation_toolbar)
-        
-        # Writer toolbar (for document writer)
         self._writer_toolbar = WriterToolBar(self)
-        self._writer_toolbar.setVisible(False)  # Hidden by default
         self.addToolBar(self._writer_toolbar)
+        self.addToolBarBreak()
+        self._board_toolbar = BoardToolBar(self.current_board, self)
+        self.addToolBar(self._board_toolbar)
     
     def _create_statusbar(self) -> None:
-        """Create the status bar."""
         self._statusbar = QStatusBar()
         self.setStatusBar(self._statusbar)
-        
-        # Page indicator
-        self._page_label = QLabel("No document")
-        self._statusbar.addWidget(self._page_label)
-        
-        # Zoom indicator
-        self._zoom_label = QLabel("100%")
+        self._status_label = QLabel()
+        self._statusbar.addWidget(self._status_label)
+        self._save_label = QLabel()
+        self._statusbar.addPermanentWidget(self._save_label)
+        self._zoom_label = QLabel()
         self._statusbar.addPermanentWidget(self._zoom_label)
     
     def _connect_signals(self) -> None:
-        """Connect signals and slots."""
-        # Tab widget signals
-        self._tab_widget.tabCloseRequested.connect(self._on_tab_close_requested)
-        self._tab_widget.currentChanged.connect(self._on_tab_changed)
+        self._tabs.current_changed.connect(self._on_tab_changed)
+        self._tabs.close_requested.connect(self.close_tab)
+        self._tabs.menu_requested.connect(self._show_tab_menu)
         
-        # Library panel signals
-        self._library_panel.document_selected.connect(self._on_library_document_selected)
+        panel = self._library_panel
+        panel.open_requested.connect(lambda paths: [self.open_path(path) for path in paths])
+        panel.board_requested.connect(self._put_on_board)
+        panel.create_requested.connect(self._create_in_folder)
+        panel.content_search_requested.connect(self.search_files)
+        self._library.paths_moved.connect(self._on_paths_moved)
+        self._library.paths_removed.connect(self._on_paths_removed)
         
-        # Main toolbar signals
-        self._main_toolbar.open_clicked.connect(self._on_open)
-        self._main_toolbar.save_clicked.connect(self._on_save)
-        self._main_toolbar.page_changed.connect(self._on_toolbar_page_changed)
-        self._main_toolbar.zoom_changed.connect(self._on_toolbar_zoom_changed)
+        bar = self._main_toolbar
+        bar.open_clicked.connect(self._on_open)
+        bar.save_clicked.connect(self._on_save)
+        bar.page_changed.connect(lambda page: self._viewer_call("go_to_page", page))
+        bar.zoom_changed.connect(self._on_toolbar_zoom)
+        bar.find_requested.connect(self._find)
+        bar.find_closed.connect(self._close_find)
+        for action, method, arguments in (
+            (bar.get_first_action(), "go_to_first_page", ()), (bar.get_prev_action(), "go_to_previous_page", ()),
+            (bar.get_next_action(), "go_to_next_page", ()), (bar.get_last_action(), "go_to_last_page", ()),
+            (bar.get_rotate_left_action(), "rotate", (-90,)), (bar.get_rotate_right_action(), "rotate", (90,)),
+        ):
+            action.triggered.connect(lambda _=False, m=method, a=arguments: self._viewer_call(m, *a))
+        bar.get_zoom_in_action().triggered.connect(lambda: self._call("zoom_in"))
+        bar.get_zoom_out_action().triggered.connect(lambda: self._call("zoom_out"))
         
-        # Toolbar navigation actions
-        self._main_toolbar.get_first_action().triggered.connect(self._on_go_first)
-        self._main_toolbar.get_prev_action().triggered.connect(self._on_go_previous)
-        self._main_toolbar.get_next_action().triggered.connect(self._on_go_next)
-        self._main_toolbar.get_last_action().triggered.connect(self._on_go_last)
+        self._annotation_toolbar.clear_all_requested.connect(self._on_clear_drawings)
+        self._annotation_toolbar.drawings_visibility_toggled.connect(self._on_drawings_visibility)
+        self._annotation_toolbar.view_refresh_requested.connect(self._refresh_viewers)
+        self._tools.tool_changed.connect(self._show_tool)
+        self._show_tool(self._tools.tool)
+        self._writer_toolbar.command.connect(self._format)
+        self._writer_toolbar.insert_requested.connect(self._insert)
         
-        # Toolbar zoom actions
-        self._main_toolbar.get_zoom_in_action().triggered.connect(self._on_zoom_in)
-        self._main_toolbar.get_zoom_out_action().triggered.connect(self._on_zoom_out)
+        self._terminal.run_requested.connect(self.run_file)
+        self._terminal.running_changed.connect(self._action_stop.setEnabled)
+        self._terminal.location_activated.connect(self._go_to_source)
+        QApplication.instance().applicationStateChanged.connect(self._on_application_state)
+    
+    def _flag(self, key: str, default: bool) -> bool:
+        return self._settings.value(key, default) in (True, "true", 1)
+    
+    # ------------------------------------------------------------------
+    # Active editor
+    # ------------------------------------------------------------------
+    
+    def current_widget(self) -> Any:
+        """The current tab, or None."""
+        return self._tabs.current()
+    
+    def active_editor(self) -> Any:
+        """What commands go to: the tab, or the editor open inside a whiteboard."""
+        widget = self._tabs.current()
+        return widget.active_editor() if widget is not None else None
+    
+    def get_current_viewer(self) -> Optional[ViewerWidget]:
+        editor = self.active_editor()
+        return editor if isinstance(editor, ViewerWidget) else None
+    
+    def get_current_writer(self) -> Optional[WriterWidget]:
+        editor = self.active_editor()
+        return editor if isinstance(editor, WriterWidget) else None
+    
+    def current_board(self) -> Optional[BoardWidget]:
+        """The whiteboard, if one is in front and shows its canvas."""
+        editor = self.active_editor()
+        return editor if isinstance(editor, BoardWidget) else None
+    
+    def _call(self, method: str) -> None:
+        editor = self.active_editor()
+        if editor is not None:
+            getattr(editor, method)()
+    
+    def _viewer_call(self, method: str, *arguments) -> None:
+        viewer = self.get_current_viewer()
+        if viewer is not None:
+            getattr(viewer, method)(*arguments)
+    
+    def _code_command(self, command: Callable) -> None:
+        editor = self.active_editor()
+        if isinstance(editor, CodeWidget):
+            command(editor.edit)
+    
+    def _format_target(self) -> Any:
+        widget = self._tabs.current()
+        return getattr(widget, "format_target", lambda: None)() if widget is not None else None
+    
+    # ------------------------------------------------------------------
+    # Keeping the window in step with the active editor
+    # ------------------------------------------------------------------
+    
+    def _on_tab_changed(self) -> None:
+        if self._shutting_down:
+            return
+        widget = self.current_widget()
+        if isinstance(widget, BoardWidget):
+            widget.refresh_documents()
+        self._sync_ui()
+        editor = self.active_editor()
+        if isinstance(editor, CodeWidget):
+            QTimer.singleShot(0, lambda: self._check_external(editor))
+    
+    def _check_external(self, editor: CodeWidget) -> None:
+        if not self._shutting_down and editor is self.active_editor():
+            editor.check_external_change()
+    
+    def _on_application_state(self, state: Qt.ApplicationState) -> None:
+        editor = self.active_editor()
+        if state == Qt.ApplicationState.ApplicationActive and isinstance(editor, CodeWidget):
+            self._check_external(editor)
+    
+    def _queue_sync(self) -> None:
+        if not self._shutting_down and not self._sync_timer.isActive():
+            self._sync_timer.start(0)
+    
+    def _sync_ui(self) -> None:
+        """Update toolbars, menus, tab titles and status bar in one place."""
+        widget, editor = self.current_widget(), self.active_editor()
+        self._center.setCurrentIndex(1 if self._tabs.widgets() else 0)
+        is_pdf = isinstance(editor, ViewerWidget)
+        is_board = isinstance(editor, BoardWidget)
+        is_code = isinstance(editor, CodeWidget)
+        formatting = self._format_target()
         
-        # Toolbar rotation actions
-        self._main_toolbar.get_rotate_left_action().triggered.connect(self._on_rotate_left)
-        self._main_toolbar.get_rotate_right_action().triggered.connect(self._on_rotate_right)
+        states = {
+            "any": editor is not None, "file": editor is not None and editor.file_path is not None,
+            "pdf": is_pdf, "board": is_board, "code": is_code,
+            "text": editor is not None and editor.can_replace, "zoom": editor is not None and editor.can_zoom,
+            "find": editor is not None and editor.can_find, "print": editor is not None and (editor.can_print or is_board),
+        }
+        for action, conditions in self._conditional:
+            action.setEnabled(any(states[condition] for condition in conditions.split()))
+        self._action_undo.setEnabled(editor is not None and widget.can_undo())
+        self._action_redo.setEnabled(editor is not None and widget.can_redo())
+        self._action_reopen.setEnabled(bool(self._closed))
+        drawing = (is_pdf or is_board) and formatting is None
+        for action in self._tool_actions.values():
+            action.setEnabled(drawing)
+        self._tool_actions["connector"].setEnabled(is_board and drawing)
+        self._tool_actions["lens"].setEnabled(is_pdf)
         
-        # Annotation toolbar signals
-        self._annotation_toolbar.tool_selected.connect(self._on_tool_selected)
-        self._annotation_toolbar.stroke_color_changed.connect(self._on_stroke_color_changed)
-        self._annotation_toolbar.fill_color_changed.connect(self._on_fill_color_changed)
-        self._annotation_toolbar.stroke_width_changed.connect(self._on_stroke_width_changed)
-        self._annotation_toolbar.clear_all_requested.connect(self._on_clear_all_drawings)
-        self._annotation_toolbar.drawings_visibility_toggled.connect(self._on_drawings_visibility_toggled)
-        self._annotation_toolbar.lens_zoom_changed.connect(self._on_lens_zoom_changed)
+        self._show_toolbar(self._main_toolbar, True)
+        self._show_toolbar(self._annotation_toolbar, formatting is None and not is_code)
+        self._show_toolbar(self._writer_toolbar, formatting is not None)
+        self._show_toolbar(self._board_toolbar, is_board)
+        self._annotation_toolbar.set_board_mode(is_board)
+        if formatting is not None:
+            self._writer_toolbar.update_format_state(**formatting.get_current_format())
+        if is_board:
+            self._board_toolbar.sync()
         
-        # Writer toolbar signals
-        self._writer_toolbar.font_family_changed.connect(self._on_writer_font_family_changed)
-        self._writer_toolbar.font_size_changed.connect(self._on_writer_font_size_changed)
-        self._writer_toolbar.bold_toggled.connect(self._on_writer_bold_toggled)
-        self._writer_toolbar.italic_toggled.connect(self._on_writer_italic_toggled)
-        self._writer_toolbar.underline_toggled.connect(self._on_writer_underline_toggled)
-        self._writer_toolbar.strikethrough_toggled.connect(self._on_writer_strikethrough_toggled)
-        self._writer_toolbar.text_color_changed.connect(self._on_writer_text_color_changed)
-        self._writer_toolbar.highlight_color_changed.connect(self._on_writer_highlight_color_changed)
-        self._writer_toolbar.align_left_clicked.connect(self._on_writer_align_left)
-        self._writer_toolbar.align_center_clicked.connect(self._on_writer_align_center)
-        self._writer_toolbar.align_right_clicked.connect(self._on_writer_align_right)
-        self._writer_toolbar.align_justify_clicked.connect(self._on_writer_align_justify)
-        self._writer_toolbar.bullet_list_clicked.connect(self._on_writer_bullet_list)
-        self._writer_toolbar.numbered_list_clicked.connect(self._on_writer_numbered_list)
-        self._writer_toolbar.indent_increase_clicked.connect(self._on_writer_indent_increase)
-        self._writer_toolbar.indent_decrease_clicked.connect(self._on_writer_indent_decrease)
-        self._writer_toolbar.insert_image_clicked.connect(self._on_writer_insert_image)
-        self._writer_toolbar.insert_table_clicked.connect(self._on_writer_insert_table)
-        self._writer_toolbar.insert_equation_clicked.connect(self._on_writer_insert_equation)
-        self._writer_toolbar.insert_hr_clicked.connect(self._on_writer_insert_hr)
+        self._main_toolbar.set_pages_enabled(is_pdf)
+        self._main_toolbar.set_zoom_enabled(states["zoom"])
+        self._main_toolbar.set_find_enabled(states["find"])
+        if is_pdf:
+            self._main_toolbar.set_pages(editor.current_page, editor.page_count)
+            self._action_single_page.setChecked(editor.view_mode == "single")
+        if states["zoom"]:
+            self._main_toolbar.set_zoom_level(editor.zoom_level)
+        self._document_panel.set_viewer(editor if is_pdf else None)
+        if is_pdf:
+            self._document_panel.set_page(editor.current_page)
+        
+        for tab in self._tabs.widgets():
+            star = " *" if self._needs_saving(tab) else ""
+            self._tabs.set_title(tab, tab.title() + star, str(tab.file_path or ""))
+        self._status_label.setText(widget.status_text() if widget is not None else "No document")
+        self._save_label.setText(self._save_state(widget))
+        self._zoom_label.setText(f"{round(editor.zoom_level * 100)}%" if states["zoom"] else "")
+    
+    @staticmethod
+    def _needs_saving(widget: Any) -> bool:
+        """Whether the user has to save; PDFs and whiteboards do that on their own."""
+        return isinstance(widget, (CodeWidget, WriterWidget)) and widget.has_unsaved_changes()
+    
+    def _save_state(self, widget: Any) -> str:
+        if widget is None:
+            return ""
+        editor = widget.active_editor()
+        if self._needs_saving(editor):
+            return "Not saved"
+        if isinstance(editor, ViewerWidget) and editor.session is not None and editor.session.save_error:
+            return "Annotations could not be saved!"
+        return "Saved"
+    
+    def _show_toolbar(self, toolbar: QToolBar, useful: bool) -> None:
+        visible = useful and self._toolbar_actions[toolbar].isChecked()
+        if toolbar.isVisibleTo(self) != visible:
+            toolbar.setVisible(visible)
+    
+    def _set_toolbar_wanted(self, toolbar: QToolBar, wanted: bool) -> None:
+        self._settings.setValue(f"Toolbars/{toolbar.objectName()}", wanted)
+        self._sync_ui()
+    
+    def _show_tool(self, tool: str) -> None:
+        for name, action in self._tool_actions.items():
+            action.setChecked(name == tool)
+    
+    def _select_tool(self, tool: str) -> None:
+        self._tools.set_tool(tool)
+        self._show_tool(tool)
+    
+    def _message(self, text: str) -> None:
+        self._statusbar.showMessage(text, 5000)
+    
+    # ------------------------------------------------------------------
+    # Opening
+    # ------------------------------------------------------------------
+    
+    def open_document(self, file_path: Path | str) -> bool:
+        """Open a document (kept for callers that do not need the options of open_path)."""
+        return self.open_path(file_path)
+    
+    def open_path(self, path: Path | str, page: Optional[int] = None, view: Optional[int] = None) -> bool:
+        """Open any supported file in a tab, or show the tab that already has it. Folders go to the library."""
+        path = Path(path).resolve()
+        if path.is_dir():
+            self._library_dock.show()
+            self._library_panel.link_folder(path)
+            return True
+        if not path.exists():
+            QMessageBox.warning(self, "File Not Found", f"The file does not exist:\n{path}")
+            return False
+        existing = self._find_open(path)
+        if existing is not None:
+            self._tabs.show_widget(existing)
+            if page is not None and isinstance(existing.active_editor(), ViewerWidget):
+                existing.active_editor().go_to_page(page)
+            return True
+        if kind_of(path) == IMAGE:
+            self._put_on_board([str(path)], False)
+            return True
+        editor = self._create_editor(path, page)
+        if editor is None:
+            return False
+        self._add_tab(editor, view)
+        self._library.mark_opened(path)
+        self._library_panel.refresh_recent()
+        self.document_opened.emit(str(path))
+        return True
+    
+    def _find_open(self, path: Path) -> Any:
+        """Tab showing a file. Text files open inside a whiteboard count too, so nobody edits two copies."""
+        for widget in self._tabs.widgets():
+            if widget.file_path is not None and widget.file_path == path:
+                return widget
+            if isinstance(widget, BoardWidget) and widget.hosted_editor is not None:
+                hosted = widget.hosted_editor
+                if hosted.file_path == path and not isinstance(hosted, ViewerWidget):
+                    return widget
+        return None
+    
+    def _create_editor(self, path: Path, page: Optional[int] = None) -> Any:
+        kind = kind_of(path)
+        if not kind and not looks_like_text(path):
+            QMessageBox.warning(self, "Open", f"'{path.name}' is not a type of file that can be opened.")
+            return None
+        if kind == PDF:
+            editor: Any = ViewerWidget(path, self._services)
+            opened = editor.open_document(page)
+        else:
+            editor = {NOTE: WriterWidget, BOARD: BoardWidget}.get(kind, CodeWidget)(path, self._services)
+            opened = editor.open_document()
+        if not opened:
+            editor.deleteLater()
+            return None
+        if isinstance(editor, CodeWidget):
+            self._apply_code_settings(editor)
+        return editor
+    
+    def _create_hosted_editor(self, path: Path, page: Optional[int]) -> Any:
+        """Editor for a card on a whiteboard."""
+        path = Path(path).resolve()
+        existing = self._find_open(path) if kind_of(path) != PDF else None
+        if existing is not None:
+            self._tabs.show_widget(existing)
+            self._message(f"{path.name} is already open in this tab")
+            return None
+        editor = self._create_editor(path, page)
+        if editor is not None:
+            self._library.mark_opened(path)
+            self._library_panel.refresh_recent()
+        return editor
+    
+    def _add_tab(self, editor: Any, view: Optional[int] = None) -> None:
+        editor.state_changed.connect(self._queue_sync)
+        editor.status_message.connect(self._message)
+        if hasattr(editor, "cursor_position_changed"):
+            editor.cursor_position_changed.connect(self._queue_sync)
+        if isinstance(editor, BoardWidget):
+            editor.open_requested.connect(self.open_path)
+        self._tabs.add(editor, editor.title(), view)
+        self._sync_ui()
+    
+    def _on_open(self) -> None:
+        start = self._settings.value("Open/last_folder", "")
+        names, _ = QFileDialog.getOpenFileNames(self, "Open", start, OPEN_FILTER)
+        if names:
+            self._settings.setValue("Open/last_folder", str(Path(names[0]).parent))
+        for name in names:
+            self.open_path(name)
+    
+    def _on_open_folder(self) -> None:
+        name = QFileDialog.getExistingDirectory(self, "Open Folder", self._settings.value("Open/last_folder", ""))
+        if name:
+            self._settings.setValue("Open/last_folder", name)
+            self.open_path(name)
+    
+    def _on_quick_open(self) -> None:
+        recent = self._library.recent(30)
+        files = list(dict.fromkeys(recent + self._library.all_files()))
+        actions = []
+        for menu_action in self.menuBar().actions():
+            actions += self._collect_actions(menu_action.menu(), "")
+        dialog = QuickOpenDialog(files, actions, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            if dialog.chosen is not None:
+                self.open_path(dialog.chosen)
+            elif dialog.action is not None:
+                dialog.action.trigger()
+    
+    def _collect_actions(self, menu: Optional[QMenu], prefix: str) -> List[Tuple[str, QAction]]:
+        result = []
+        for action in menu.actions() if menu is not None else ():
+            text = action.text().replace("&", "").rstrip(".")
+            if action.menu() is not None:
+                result += self._collect_actions(action.menu(), f"{prefix}{text}: ")
+            elif text and action.isEnabled():
+                result.append((prefix + text, action))
+        return result
+    
+    def _fill_recent_menu(self) -> None:
+        self._recent_menu.clear()
+        recent = self._library.recent(15)
+        for path in recent:
+            self._recent_menu.addAction(path.name, lambda p=path: self.open_path(p)).setToolTip(str(path))
+        if recent:
+            self._recent_menu.addSeparator()
+        clear = self._recent_menu.addAction("Clear Recent Documents", self._clear_recent)
+        clear.setEnabled(bool(recent))
+    
+    def _clear_recent(self) -> None:
+        self._library.forget_recent()
+        self._library_panel.refresh_recent()
+    
+    def search_files(self, text: str = "") -> None:
+        if self._search_dialog is None:
+            self._search_dialog = SearchDialog(self._services, self)
+            self._search_dialog.result_activated.connect(self._open_search_result)
+        self._search_dialog.search(text)
+    
+    def _open_search_result(self, path: str, place: int, term: str) -> None:
+        if not self.open_path(path, page=place if kind_of(path) == PDF else None):
+            return
+        editor = self.active_editor()
+        if isinstance(editor, CodeWidget):
+            editor.edit.go_to_line(place + 1)
+        self._main_toolbar.focus_search(term)
+        editor.find(term)
+        editor.setFocus()
+    
+    # ------------------------------------------------------------------
+    # Creating
+    # ------------------------------------------------------------------
+    
+    def new_document(self) -> None:
+        writer = WriterWidget(None, self._services)
+        self._add_tab(writer)
+    
+    def new_code(self, suffix: str = ".py") -> None:
+        editor = CodeWidget(None, self._services, suffix=suffix)
+        template = CODE_TEMPLATES.get(suffix)
+        if template:
+            editor.edit.setPlainText(template)
+            editor.edit.document().setModified(False)
+        self._apply_code_settings(editor)
+        self._add_tab(editor)
+    
+    def new_board(self, path: Optional[Path] = None) -> Optional[BoardWidget]:
+        """Create a whiteboard file (whiteboards save themselves, so it exists from the start)."""
+        path = unique_path(path or self._library.subfolder("Boards") / f"Whiteboard{BOARD_SUFFIX}")
+        try:
+            self._services["boards"].save(path, {"items": []})
+        except OSError as error:
+            QMessageBox.critical(self, "New Whiteboard", f"The whiteboard could not be created:\n{error}")
+            return None
+        self._library.changed.emit()
+        self.open_path(path)
+        return self.current_board()
+    
+    def new_notebook(self, style: str = "lined", folder: Optional[Path] = None) -> None:
+        name, ok = QInputDialog.getText(self, "New Notebook", "Name:", text="Notebook")
+        if not ok or not name.strip():
+            return
+        if not valid_name(name):
+            QMessageBox.warning(self, "New Notebook", "This name contains characters that are not allowed.")
+            return
+        path = unique_path((folder or self._library.subfolder("Notebooks")) / f"{name.strip()}.pdf")
+        try:
+            create_notebook(path, style=style)
+        except OSError as error:
+            QMessageBox.critical(self, "New Notebook", f"The notebook could not be created:\n{error}")
+            return
+        self._library.changed.emit()
+        self.open_path(path)
+    
+    def _create_in_folder(self, kind: str, folder: str) -> None:
+        if kind == "notebook":
+            self.new_notebook(folder=Path(folder))
+            return
+        label = "Whiteboard" if kind == "board" else "Document"
+        name, ok = QInputDialog.getText(self, f"New {label}", "Name:", text=label)
+        if not ok:
+            return
+        if not valid_name(name):
+            QMessageBox.warning(self, f"New {label}", "This name is empty or contains characters that are not allowed.")
+            return
+        if kind == "board":
+            self.new_board(Path(folder) / f"{name.strip()}{BOARD_SUFFIX}")
+            return
+        path = unique_path(Path(folder) / f"{name.strip()}.npp")
+        path.write_text(json.dumps({"title": path.stem, "content": "", "version": "1.0"}), encoding="utf-8")
+        self._library.changed.emit()
+        self.open_path(path)
+    
+    # ------------------------------------------------------------------
+    # Whiteboards
+    # ------------------------------------------------------------------
+    
+    def _put_on_board(self, paths: List[str], new_board: bool) -> None:
+        """Add files to the whiteboard in front, the last used one, or a new one."""
+        board = None
+        if not new_board:
+            boards = [w for w in self._tabs.widgets() if isinstance(w, BoardWidget)]
+            current = self.current_widget()
+            board = current if current in boards else boards[-1] if boards else None
+        if board is None:
+            board = self.new_board()
+        if board is None:
+            return
+        self._tabs.show_widget(board)
+        if board.hosted_editor is not None:
+            board.show_board()
+        board.add_paths([Path(path) for path in paths])
+    
+    def _on_add_to_board(self) -> None:
+        editor = self.active_editor()
+        if editor is not None and editor.file_path is not None and not isinstance(editor, BoardWidget):
+            self._put_on_board([str(editor.file_path)], False)
+    
+    # ------------------------------------------------------------------
+    # Saving and closing
+    # ------------------------------------------------------------------
+    
+    def _on_save(self) -> None:
+        widget = self.current_widget()
+        if widget is not None:
+            widget.save()
+            self._sync_ui()
+    
+    def _on_save_as(self) -> None:
+        widget = self.current_widget()
+        if widget is not None:
+            widget.save_as()
+            self._sync_ui()
+    
+    def _on_save_all(self) -> None:
+        for widget in self._tabs.widgets():
+            if widget.has_unsaved_changes() and not widget.save():
+                break
+        self._sync_ui()
+    
+    def _may_close(self, widget: Any, quitting: bool = False) -> bool:
+        """Save or ask about unsaved changes. False means: keep it open."""
+        editor = widget.active_editor()
+        if not widget.has_unsaved_changes():
+            return True
+        if isinstance(editor, WriterWidget) and editor.file_path is not None:
+            return editor.save()  # these save themselves anyway
+        if quitting and isinstance(widget, DraftMixin) and widget.file_path is None:
+            widget.write_draft()  # comes back on the next start
+            return True
+        self._tabs.show_widget(widget)
+        buttons = QMessageBox.StandardButton
+        reply = QMessageBox.question(
+            self, "Unsaved Changes", f"Save changes to {editor.title()}?",
+            buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save,
+        )
+        if reply == buttons.Save:
+            return widget.save()
+        if reply == buttons.Discard:
+            if isinstance(editor, DraftMixin):
+                editor.discard_draft()
+            if isinstance(editor, (CodeWidget, WriterWidget)):
+                (editor.edit if isinstance(editor, CodeWidget) else editor.editor).document().setModified(False)
+            return True
+        return False
+    
+    def close_tab(self, widget: Any) -> bool:
+        if not self._may_close(widget):
+            return False
+        path = widget.file_path
+        if path is not None:
+            self._closed = [entry for entry in self._closed if entry != str(path)] + [str(path)]
+        widget.shutdown()
+        self._tabs.remove(widget)
+        widget.hide()
+        widget.deleteLater()
+        self._sync_ui()
+        if path is not None:
+            self.document_closed.emit(str(path))
+        return True
+    
+    def _on_close_tab(self) -> None:
+        widget = self.current_widget()
+        if widget is not None:
+            self.close_tab(widget)
+    
+    def _on_close_all(self) -> None:
+        for widget in self._tabs.widgets():
+            if not self.close_tab(widget):
+                break
+    
+    def _on_reopen_closed(self) -> None:
+        while self._closed:
+            path = Path(self._closed.pop())
+            if path.exists():
+                self.open_path(path)
+                break
+        self._sync_ui()
+    
+    def _show_tab_menu(self, widget: Any, position) -> None:
+        menu = QMenu(self)
+        menu.addAction("Close", lambda: self.close_tab(widget))
+        others = [tab for tab in self._tabs.widgets() if tab is not widget]
+        menu.addAction("Close Others", lambda: all(self.close_tab(tab) for tab in others)).setEnabled(bool(others))
+        menu.addSeparator()
+        move = menu.addAction("Move to Other View", lambda: self._tabs.move_to_other_view(widget))
+        move.setEnabled(bool(others))
+        path = widget.file_path
+        if path is not None:
+            menu.addSeparator()
+            menu.addAction("Rename...", lambda: self._library_panel.rename(path))
+            menu.addAction("Copy Path", lambda: QGuiApplication.clipboard().setText(str(path)))
+            menu.addAction("Show in Folder", lambda: show_in_file_manager(path))
+            menu.addAction("Select in Library", lambda: self._library_panel.reveal(path))
+            if not isinstance(widget, BoardWidget):
+                menu.addAction("Add to Whiteboard", lambda: self._put_on_board([str(path)], False))
+        menu.exec(position)
+    
+    def _on_paths_moved(self, mapping: Dict[str, str]) -> None:
+        for widget in self._tabs.widgets():
+            for editor in {widget, widget.active_editor()}:
+                # PDFs follow their session, which has been told already
+                if editor.file_path is not None and not isinstance(editor, ViewerWidget):
+                    moved = remap_path(editor.file_path, mapping)
+                    if moved is not None:
+                        editor.set_file_path(moved)
+            if isinstance(widget, BoardWidget):
+                widget.on_paths_moved()
+        self._queue_sync()
+    
+    def _on_paths_removed(self, paths: List[str]) -> None:
+        """Close tabs of files that were deleted in the library."""
+        gone = {path: path for path in paths}
+        for widget in self._tabs.widgets():
+            if widget.file_path is not None and remap_path(widget.file_path, gone) is not None:
+                if isinstance(widget, BoardWidget):
+                    widget.forget_file()
+                elif isinstance(widget, (CodeWidget, WriterWidget)):
+                    (widget.edit if isinstance(widget, CodeWidget) else widget.editor).document().setModified(False)
+                self.close_tab(widget)
+        self._library_panel.refresh_recent()
+    
+    # ------------------------------------------------------------------
+    # Simple commands
+    # ------------------------------------------------------------------
+    
+    def _on_add_to_collection(self) -> None:
+        editor = self.active_editor()
+        if editor is not None and editor.file_path is not None:
+            self._library_panel.add_to_collection([editor.file_path])
+    
+    def _on_show_in_folder(self) -> None:
+        editor = self.active_editor()
+        if editor is not None and editor.file_path is not None:
+            show_in_file_manager(editor.file_path)
+    
+    def _on_export(self) -> None:
+        self._call("export")
+    
+    def _on_print(self) -> None:
+        self._call("print_document")
+    
+    def _on_duplicate(self) -> None:
+        editor = self.active_editor()
+        if isinstance(editor, BoardWidget):
+            editor.duplicate()
+        elif isinstance(editor, CodeWidget):
+            editor.edit.duplicate_lines()
+    
+    def _on_find(self) -> None:
+        editor = self.active_editor()
+        text = ""
+        if isinstance(editor, ViewerWidget):
+            text = editor.selected_text()
+        elif isinstance(editor, CodeWidget):
+            text = editor.edit.textCursor().selectedText()
+        elif isinstance(editor, WriterWidget):
+            text = editor.editor.textCursor().selectedText()
+        self._main_toolbar.setVisible(True)
+        self._main_toolbar.focus_search(text if "\u2029" not in text and "\n" not in text else "")
+    
+    def _find(self, text: str, backward: bool) -> None:
+        editor = self.active_editor()
+        if editor is not None and editor.can_find:
+            editor.find(text, backward)
+    
+    def _close_find(self) -> None:
+        editor = self.active_editor()
+        if editor is not None:
+            editor.clear_find()
+            editor.setFocus()
+    
+    def _on_replace(self) -> None:
+        if self._replace_dialog is None:
+            self._replace_dialog = ReplaceDialog(self.active_editor, self)
+        editor = self.active_editor()
+        text_edit = editor.edit if isinstance(editor, CodeWidget) else editor.editor
+        self._replace_dialog.show_for(text_edit.textCursor().selectedText())
+    
+    def _on_toolbar_zoom(self, zoom: float) -> None:
+        editor = self.active_editor()
+        if editor is None:
+            return
+        if zoom == -1:
+            editor.fit_width()
+        elif zoom == -2:
+            editor.fit_page()
+        else:
+            editor.set_zoom(zoom)
+        editor.setFocus()
+        self._queue_sync()
+    
+    def _on_single_page(self, checked: bool) -> None:
+        self._viewer_call("set_view_mode", "single" if checked else "continuous")
+    
+    def _on_go_to(self) -> None:
+        editor = self.active_editor()
+        if isinstance(editor, (ViewerWidget, CodeWidget)):
+            editor.show_go_to_page_dialog()
+    
+    def _on_copy_notes(self) -> None:
+        viewer = self.get_current_viewer()
+        if viewer is not None:
+            QGuiApplication.clipboard().setText(viewer.notes_as_markdown())
+            self._message("Notes and highlights copied")
+    
+    def _on_clear_drawings(self) -> None:
+        editor = self.active_editor()
+        if isinstance(editor, ViewerWidget):
+            question, action = "Clear all drawings on the current page?", editor.clear_page
+        elif isinstance(editor, BoardWidget):
+            question, action = "Clear everything drawn on this whiteboard? Cards and notes stay.", editor.clear_ink
+        else:
+            return
+        if QMessageBox.question(self, "Clear Drawings", question) == QMessageBox.StandardButton.Yes:
+            action()
+    
+    def _on_drawings_visibility(self, visible: bool) -> None:
+        for widget in self._tabs.widgets():
+            if isinstance(widget, BoardWidget):
+                widget.set_drawings_visible(visible)
+        self._refresh_viewers()
+        self._message("Drawings visible" if visible else "Drawings hidden")
+    
+    def _refresh_viewers(self) -> None:
+        for widget in self._tabs.widgets():
+            editor = widget.active_editor()
+            if isinstance(editor, ViewerWidget):
+                editor.viewport().update()
+    
+    # Text formatting ----------------------------------------------------------
+    
+    def _format(self, command: str, value: Any) -> None:
+        target = self._format_target()
+        if target is not None:
+            method = getattr(target, command)
+            method() if value is None else method(value)
+            target.host.setFocus()
+            self._queue_sync()
+    
+    def _insert(self, what: str) -> None:
+        target = self._format_target()
+        if target is None:
+            return
+        writer = self.get_current_writer()
+        if what == "table":
+            rows, ok = QInputDialog.getInt(self, "Insert Table", "Number of rows:", 3, 1, 100)
+            if ok:
+                columns, ok = QInputDialog.getInt(self, "Insert Table", "Number of columns:", 3, 1, 20)
+            if ok:
+                target.insert_table(rows, columns)
+        elif what == "link":
+            insert_link_dialog(self, target)
+        elif what == "equation":
+            dialog = EquationDialog(self)
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.get_latex():
+                try:
+                    image = render_latex(dialog.get_latex(), dpi=200)
+                except (LatexUnavailable, ValueError) as error:
+                    QMessageBox.warning(self, "LaTeX", str(error))
+                    return
+                # Rendered at twice the size, so it stays sharp in print
+                target.insert_picture(image, max(20, image.width() // 2))
+        elif what == "image" and writer is not None:
+            writer.insert_image()
+        elif what == "image":
+            self.current_widget().add_image_dialog()
+    
+    # ------------------------------------------------------------------
+    # Code
+    # ------------------------------------------------------------------
+    
+    def _apply_code_settings(self, editor: CodeWidget) -> None:
+        modes = editor.edit.LineWrapMode
+        editor.edit.setLineWrapMode(modes.WidgetWidth if self._flag("Code/word_wrap", False) else modes.NoWrap)
+        editor.edit.set_show_whitespace(self._flag("Code/whitespace", False))
+    
+    def _code_editors(self) -> List[CodeWidget]:
+        editors = [widget.active_editor() for widget in self._tabs.widgets()]
+        return [editor for editor in editors if isinstance(editor, CodeWidget)]
+    
+    def _set_word_wrap(self, enabled: bool) -> None:
+        self._settings.setValue("Code/word_wrap", enabled)
+        for editor in self._code_editors():
+            self._apply_code_settings(editor)
+    
+    def _set_whitespace(self, visible: bool) -> None:
+        self._settings.setValue("Code/whitespace", visible)
+        for editor in self._code_editors():
+            self._apply_code_settings(editor)
+    
+    def _set_indentation(self, width: int, use_tabs: bool) -> None:
+        """Default for new files, and applied to the current one."""
+        self._settings.setValue("Code/indent_width", width)
+        self._settings.setValue("Code/use_tabs", use_tabs)
+        editor = self.active_editor()
+        if isinstance(editor, CodeWidget):
+            editor.set_indent(width, use_tabs)
+    
+    def _runnable(self) -> Optional[Path]:
+        """Save the current code file and return its path if it can be run."""
+        editor = self.active_editor()
+        if not isinstance(editor, CodeWidget):
+            self._message("Open a Python or C file to run it")
+            return None
+        if editor.suffix not in RUNNABLE:
+            self._message(f"Files of type '{editor.suffix}' cannot be run")
+            return None
+        if (editor.file_path is None or editor.has_unsaved_changes()) and not editor.save():
+            return None
+        self._sync_ui()
+        return editor.file_path
+    
+    def _command_for(self, path: Path, powershell: bool) -> Optional[str]:
+        build_dir = Path(self._services["build_dir"])
+        build_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            return run_command(path, build_dir, powershell, self._run_arguments.get(str(path), ""))
+        except RunError as error:
+            QMessageBox.warning(self, "Run", str(error))
+            return None
+    
+    def run_file(self) -> None:
+        """Save and run the current file in the terminal panel."""
+        path = self._runnable()
+        if path is None:
+            return
+        command = self._command_for(path, self._terminal.shell.is_powershell)
+        if command is None:
+            return
+        self._terminal_dock.show()
+        self._terminal_dock.raise_()
+        arguments = self._run_arguments.get(str(path), "")
+        self._terminal.execute(
+            command, folder=path.parent, shown=f"run {path.name} {arguments}".rstrip(), literal=command.isascii()
+        )
+        self._terminal.setFocus()  # ready to type input for the program
+    
+    def run_external(self) -> None:
+        """Run in a separate PowerShell window, which behaves exactly like a normal console."""
+        path = self._runnable()
+        command = self._command_for(path, self._terminal.shell.is_powershell) if path is not None else None
+        if command is None:
+            return
+        try:
+            open_external(command, path.parent, self._terminal.shell)
+        except (RunError, OSError) as error:
+            QMessageBox.warning(self, "Run", str(error))
+    
+    def _on_run_arguments(self) -> None:
+        editor = self.active_editor()
+        if not isinstance(editor, CodeWidget) or (editor.file_path is None and not editor.save()):
+            return
+        key = str(editor.file_path)
+        text, ok = QInputDialog.getText(
+            self, "Run with Arguments", "Arguments (kept for this file):", text=self._run_arguments.get(key, "")
+        )
+        if ok:
+            self._run_arguments[key] = text
+            self.run_file()
+    
+    def _on_terminal_here(self) -> None:
+        editor = self.active_editor()
+        folder = editor.file_path.parent if editor is not None and editor.file_path else self._library.root
+        self._terminal_dock.show()
+        self._terminal.open_folder(folder)
+        self._terminal.setFocus()
+    
+    def _choose_program(self, key: str, title: str) -> None:
+        current = self._settings.value(key, "")
+        name, _ = QFileDialog.getOpenFileName(self, f"Choose {title}", current)
+        if name:
+            self._settings.setValue(key, name)
+            self._message(f"{title}: {name}")
+        elif current and QMessageBox.question(
+            self, title, f"Go back to finding the {title} automatically?"
+        ) == QMessageBox.StandardButton.Yes:
+            self._settings.remove(key)
+    
+    def _go_to_source(self, path: str, line: int, column: int) -> None:
+        if self.open_path(path):
+            editor = self.active_editor()
+            if isinstance(editor, CodeWidget):
+                editor.edit.go_to_line(line, column)
+    
+    # ------------------------------------------------------------------
+    # Layout
+    # ------------------------------------------------------------------
+    
+    def _fill_layout_menu(self) -> None:
+        menu = self._layout_menu
+        menu.clear()
+        for name, visible in (
+            ("Default", (True, False, False)), ("Reading", (False, True, False)),
+            ("Coding", (True, False, True)), ("Focus", (False, False, False)),
+        ):
+            menu.addAction(name, lambda v=visible: self._apply_preset(v))
+        saved = self._saved_layouts()
+        if saved:
+            menu.addSeparator()
+            for name in saved:
+                menu.addAction(name, lambda n=name: self._apply_layout(self._saved_layouts()[n]))
+        menu.addSeparator()
+        menu.addAction("Save Current Layout As...", self._save_layout)
+        if saved:
+            delete = menu.addMenu("Delete Layout")
+            for name in saved:
+                delete.addAction(name, lambda n=name: self._delete_layout(n))
+        lock = menu.addAction("Lock Layout", lambda: self._set_locked(not self._flag("Layout/locked", False)))
+        lock.setCheckable(True)
+        lock.setChecked(self._flag("Layout/locked", False))
+        menu.addAction("Reset Layout", self._reset_layout)
+    
+    def _apply_preset(self, visible: Tuple[bool, bool, bool]) -> None:
+        self._apply_layout(self._default_layout)
+        for dock, show in zip((self._library_dock, self._document_dock, self._terminal_dock), visible):
+            dock.setVisible(show)
+    
+    def _apply_layout(self, state) -> None:
+        self.restoreState(state, LAYOUT_VERSION)
+        self._sync_ui()  # which toolbars are useful depends on the open document
+    
+    def _reset_layout(self) -> None:
+        for toolbar, action in self._toolbar_actions.items():
+            action.setChecked(True)
+            self._settings.setValue(f"Toolbars/{toolbar.objectName()}", True)
+        self._apply_preset((True, False, False))
+        self.resizeDocks([self._library_dock], [250], Qt.Orientation.Horizontal)
+    
+    def _saved_layouts(self) -> Dict[str, Any]:
+        saved = self._settings.value("Layout/saved")
+        return saved if isinstance(saved, dict) else {}
+    
+    def _save_layout(self) -> None:
+        name, ok = QInputDialog.getText(self, "Save Layout", "Name:")
+        if ok and name.strip():
+            layouts = self._saved_layouts()
+            layouts[name.strip()] = self.saveState(LAYOUT_VERSION)
+            self._settings.setValue("Layout/saved", layouts)
+    
+    def _delete_layout(self, name: str) -> None:
+        layouts = self._saved_layouts()
+        layouts.pop(name, None)
+        self._settings.setValue("Layout/saved", layouts)
+    
+    def _set_locked(self, locked: bool) -> None:
+        """A locked layout cannot be changed by accident while dragging."""
+        self._settings.setValue("Layout/locked", locked)
+        features = QDockWidget.DockWidgetFeature
+        for dock in (self._library_dock, self._document_dock, self._terminal_dock):
+            dock.setFeatures(
+                features.DockWidgetClosable if locked else
+                features.DockWidgetClosable | features.DockWidgetMovable | features.DockWidgetFloatable
+            )
+        for toolbar in self._toolbar_actions:
+            toolbar.setMovable(not locked)
+    
+    def createPopupMenu(self) -> QMenu:
+        """Right-click on a toolbar or panel title."""
+        menu = QMenu(self)
+        for dock in (self._library_dock, self._document_dock, self._terminal_dock):
+            menu.addAction(dock.toggleViewAction())
+        menu.addSeparator()
+        for action in self._toolbar_actions.values():
+            menu.addAction(action)
+        menu.addSeparator()
+        menu.addAction("Reset Layout", self._reset_layout)
+        return menu
+    
+    def _on_move_to_other_view(self) -> None:
+        widget = self.current_widget()
+        if widget is None:
+            return
+        if len(self._tabs.widgets()) < 2:
+            self._message("Open a second document to show both side by side")
+        else:
+            self._tabs.move_to_other_view(widget)
+    
+    def _on_stack_views(self, stacked: bool) -> None:
+        self._settings.setValue("Layout/stacked", stacked)
+        self._tabs.setOrientation(Qt.Orientation.Vertical if stacked else Qt.Orientation.Horizontal)
+    
+    def _set_theme(self, name: str) -> None:
+        name = name if name in self._theme_actions else "System"
+        for theme, action in self._theme_actions.items():
+            action.setChecked(theme == name)
+        self._settings.setValue("Theme", name)
+        hints = QGuiApplication.styleHints()
+        if hasattr(hints, "setColorScheme"):
+            hints.setColorScheme({
+                "Light": Qt.ColorScheme.Light, "Dark": Qt.ColorScheme.Dark,
+            }.get(name, Qt.ColorScheme.Unknown))
+    
+    def _on_fullscreen(self, checked: bool) -> None:
+        state = Qt.WindowState.WindowFullScreen
+        self.setWindowState(self.windowState() | state if checked else self.windowState() & ~state)
     
     def _restore_state(self) -> None:
-        """Restore window state from settings."""
         geometry = self._settings.value("MainWindow/geometry")
         if geometry:
             self.restoreGeometry(geometry)
-        
         state = self._settings.value("MainWindow/state")
         if state:
-            self.restoreState(state)
-        
-        splitter_state = self._settings.value("MainWindow/splitter")
-        if splitter_state:
-            self._main_splitter.restoreState(splitter_state)
+            self.restoreState(state, LAYOUT_VERSION)
+        self._set_locked(self._flag("Layout/locked", False))
     
-    def _save_state(self) -> None:
-        """Save window state to settings."""
+    def _store_session(self) -> None:
         self._settings.setValue("MainWindow/geometry", self.saveGeometry())
-        self._settings.setValue("MainWindow/state", self.saveState())
-        self._settings.setValue("MainWindow/splitter", self._main_splitter.saveState())
+        self._settings.setValue("MainWindow/state", self.saveState(LAYOUT_VERSION))
+        self._library_panel.save_state()
+        self._tools.save()
+        tabs = [[str(w.file_path), self._tabs.view_index(w)] for w in self._tabs.widgets() if w.file_path is not None]
+        current = self.current_widget()
+        self._settings.setValue("Session/tabs", json.dumps(tabs))
+        self._settings.setValue("Session/current", str(current.file_path) if current and current.file_path else "")
     
-    # Public methods
-    def open_document(self, file_path: Path | str) -> bool:
-        """
-        Open a PDF document.
-        
-        Args:
-            file_path: Path to the PDF file.
-        
-        Returns:
-            True if document was opened successfully.
-        """
-        file_path = Path(file_path)
-        
-        if not file_path.exists():
-            QMessageBox.warning(
-                self,
-                "File Not Found",
-                f"The file does not exist:\n{file_path}",
-            )
-            return False
-        
-        # Check if already open
-        for i in range(self._tab_widget.count()):
-            viewer = self._tab_widget.widget(i)
-            if hasattr(viewer, "file_path") and viewer.file_path == file_path:
-                self._tab_widget.setCurrentIndex(i)
-                return True
-        
-        # Create new viewer widget
-        viewer = ViewerWidget(file_path, self._services)
-        
-        # Connect viewer signals BEFORE opening document
-        viewer.page_changed.connect(self._on_page_changed)
-        viewer.zoom_changed.connect(self._on_zoom_changed)
-        
-        # Open document
-        if not viewer.open_document():
-            QMessageBox.critical(
-                self,
-                "Error",
-                f"Failed to open document:\n{file_path}",
-            )
-            return False
-        
-        # Add tab
-        tab_index = self._tab_widget.addTab(viewer, file_path.name)
-        self._tab_widget.setCurrentIndex(tab_index)
-        
-        # Manually update toolbar with page info (in case signal was missed)
-        self._main_toolbar.set_page_count(viewer.page_count)
-        self._main_toolbar.set_current_page(viewer.current_page)
-        self._main_toolbar.set_zoom_level(viewer.zoom_level)
-        self._update_page_label(viewer.current_page + 1, viewer.page_count)
-        self._update_zoom_label(viewer.zoom_level)
-        
-        # Update state
-        self._current_document = file_path
-        self._update_actions_state()
-        
-        self.document_opened.emit(str(file_path))
-        
-        return True
+    def restore_session(self) -> None:
+        """Reopen the tabs of the last session, and unsaved drafts in any case."""
+        if self._flag("Session/restore", True):
+            try:
+                tabs = json.loads(self._settings.value("Session/tabs", "[]"))
+            except (TypeError, ValueError):
+                tabs = []
+            current = self._settings.value("Session/current", "")
+            for path, view in tabs:
+                if Path(path).exists():
+                    self.open_path(path, view=view)
+            if current and Path(current).exists():
+                self.open_path(current)
+        self._restore_drafts()
     
-    def get_current_viewer(self) -> Optional[ViewerWidget]:
-        """Get the currently active viewer widget."""
-        widget = self._tab_widget.currentWidget()
-        if isinstance(widget, ViewerWidget):
-            return widget
-        return None
+    def _restore_drafts(self) -> None:
+        folder = Path(self._services["drafts_dir"])
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else ():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if data.get("kind") == "code":
+                editor: Any = CodeWidget(None, self._services, suffix=data.get("suffix", ".txt"))
+                self._apply_code_settings(editor)
+            else:
+                editor = WriterWidget(None, self._services)
+            editor.adopt_draft(path, data)
+            self._add_tab(editor)
     
-    # Slots
-    def _on_open(self) -> None:
-        """Handle File > Open action."""
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open PDF",
-            "",
-            "PDF Files (*.pdf);;All Files (*)",
-        )
-        
-        if file_path:
-            self.open_document(file_path)
+    # ------------------------------------------------------------------
+    # Help
+    # ------------------------------------------------------------------
     
-    def _on_save(self) -> None:
-        """Handle File > Save action."""
-        current_widget = self._tab_widget.currentWidget()
-        
-        # Check if it's a WriterWidget
-        if isinstance(current_widget, WriterWidget):
-            current_widget.save_document()
-            return
-        
-        # Otherwise treat as ViewerWidget
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.save_annotations()
+    def _on_shortcuts(self) -> None:
+        """Lists the shortcuts from the menus themselves, so the list is always right."""
+        rows = []
+        for title, entries in SHORTCUT_HINTS:
+            rows.append(f"<tr><td colspan=2><h3>{title}</h3></td></tr>")
+            rows += [f"<tr><td><b>{keys}</b>&nbsp;&nbsp;</td><td>{text}</td></tr>" for keys, text in entries]
+        for menu_action in self.menuBar().actions():
+            entries = []
+            for name, action in self._all_shortcuts(menu_action.menu(), ""):
+                keys = " / ".join(k.toString(QKeySequence.SequenceFormat.NativeText) for k in action.shortcuts())
+                entries.append(f"<tr><td><b>{keys}</b>&nbsp;&nbsp;</td><td>{name}</td></tr>")
+            if entries:
+                title = menu_action.text().replace("&", "")
+                rows += [f"<tr><td colspan=2><h3>{title}</h3></td></tr>", *entries]
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Keyboard Shortcuts")
+        dialog.resize(560, 640)
+        browser = QTextBrowser()
+        browser.setHtml(f"<table cellpadding=3>{''.join(rows)}</table>")
+        QVBoxLayout(dialog).addWidget(browser)
+        dialog.exec()
     
-    def _on_save_as(self) -> None:
-        """Handle File > Save As action."""
-        current_widget = self._tab_widget.currentWidget()
-        
-        # Check if it's a WriterWidget
-        if isinstance(current_widget, WriterWidget):
-            current_widget.save_document_as()
-            return
-        
-        # Otherwise treat as ViewerWidget
-        viewer = self.get_current_viewer()
-        if not viewer:
-            return
-        
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save PDF As",
-            "",
-            "PDF Files (*.pdf)",
-        )
-        
-        if file_path:
-            viewer.save_as(file_path)
-    
-    def _on_add_to_collection(self) -> None:
-        """Handle File > Add to Collection action."""
-        import shutil
-        from ui.library_panel import AddToCollectionDialog
-        
-        viewer = self.get_current_viewer()
-        if not viewer:
-            return
-        
-        collections = self._library_panel.get_collections()
-        if not collections:
-            QMessageBox.information(
-                self,
-                "No Collections",
-                "Please create a collection first using the Library panel.",
-            )
-            return
-        
-        dialog = AddToCollectionDialog(collections, self)
-        if dialog.exec():
-            data = dialog.get_data()
-            collection_name = data["collection"]
-            
-            collection_path = self._library_panel.get_collection_path(collection_name)
-            if collection_path:
-                source = viewer.file_path
-                dest = Path(collection_path) / source.name
-                
-                try:
-                    if data["copy_file"]:
-                        shutil.copy2(source, dest)
-                    self._library_panel.refresh()
-                    QMessageBox.information(
-                        self,
-                        "Success",
-                        f"Added '{source.name}' to '{collection_name}'.",
-                    )
-                except Exception as e:
-                    QMessageBox.critical(self, "Error", f"Failed to add:\\n{e}")
-    
-    def _on_export(self) -> None:
-        """Handle File > Export action."""
-        current_widget = self._tab_widget.currentWidget()
-        
-        # Check if it's a WriterWidget
-        if isinstance(current_widget, WriterWidget):
-            current_widget.export_to_pdf()
-            return
-        
-        # Otherwise treat as ViewerWidget
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.show_export_dialog()
-    
-    def _on_print(self) -> None:
-        """Handle File > Print action."""
-        current_widget = self._tab_widget.currentWidget()
-        
-        # Check if it's a WriterWidget
-        if isinstance(current_widget, WriterWidget):
-            current_widget.print_document()
-            return
-        
-        # Otherwise treat as ViewerWidget
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.print_document()
-    
-    def _on_close_document(self) -> None:
-        """Handle File > Close action."""
-        current_index = self._tab_widget.currentIndex()
-        if current_index >= 0:
-            self._on_tab_close_requested(current_index)
-    
-    def _on_undo(self) -> None:
-        """Handle Edit > Undo action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.undo()
-    
-    def _on_redo(self) -> None:
-        """Handle Edit > Redo action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.redo()
-    
-    def _on_copy(self) -> None:
-        """Handle Edit > Copy action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.copy_selection()
-    
-    def _on_select_all(self) -> None:
-        """Handle Edit > Select All action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.select_all()
-    
-    def _on_find(self) -> None:
-        """Handle Edit > Find action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.show_find_dialog()
-    
-    def _on_find_next(self) -> None:
-        """Handle Edit > Find Next action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.find_next()
-    
-    def _on_zoom_in(self) -> None:
-        """Handle View > Zoom In action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.zoom_in()
-    
-    def _on_zoom_out(self) -> None:
-        """Handle View > Zoom Out action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.zoom_out()
-    
-    def _on_zoom_reset(self) -> None:
-        """Handle View > Reset Zoom action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.zoom_reset()
-    
-    def _on_fit_width(self) -> None:
-        """Handle View > Fit Width action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.fit_width()
-    
-    def _on_fit_page(self) -> None:
-        """Handle View > Fit Page action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.fit_page()
-    
-    def _on_rotate_left(self) -> None:
-        """Handle View > Rotate Left action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.rotate_left()
-    
-    def _on_rotate_right(self) -> None:
-        """Handle View > Rotate Right action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.rotate_right()
-    
-    def _on_fullscreen(self, checked: bool) -> None:
-        """Handle View > Full Screen action."""
-        if checked:
-            self.showFullScreen()
-        else:
-            self.showNormal()
-    
-    def _on_toggle_library(self, checked: bool) -> None:
-        """Handle View > Show Library Panel action."""
-        self._library_panel.setVisible(checked)
-    
-    def _on_toggle_single_page(self, checked: bool) -> None:
-        """Handle View > Single Page View action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_view_mode('single' if checked else 'continuous')
-    
-    def _on_go_first(self) -> None:
-        """Handle Document > First Page action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.go_to_first_page()
-    
-    def _on_go_previous(self) -> None:
-        """Handle Document > Previous Page action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.go_to_previous_page()
-    
-    def _on_go_next(self) -> None:
-        """Handle Document > Next Page action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.go_to_next_page()
-    
-    def _on_go_last(self) -> None:
-        """Handle Document > Last Page action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.go_to_last_page()
-    
-    def _on_go_to_page(self) -> None:
-        """Handle Document > Go to Page action."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.show_go_to_page_dialog()
-    
-    def _on_tool_selected(self, tool_name: str) -> None:
-        """Handle tool selection."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_current_tool(tool_name)
-    
-    def _on_stroke_color_changed(self, color) -> None:
-        """Handle stroke color change."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_stroke_color(color)
-    
-    def _on_fill_color_changed(self, color) -> None:
-        """Handle fill color change."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_fill_color(color)
-    
-    def _on_stroke_width_changed(self, width: int) -> None:
-        """Handle stroke width change."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_stroke_width(width)
-    
-    def _on_clear_all_drawings(self) -> None:
-        """Handle clear all drawings request."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            reply = QMessageBox.question(
-                self,
-                "Clear Drawings",
-                "Clear all drawings on the current page?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if reply == QMessageBox.StandardButton.Yes:
-                viewer.clear_all_drawings()
-    
-    def _on_drawings_visibility_toggled(self, visible: bool) -> None:
-        """Handle drawings visibility toggle."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_drawings_visible(visible)
-        # Update status bar
-        if visible:
-            self._statusbar.showMessage("Drawings visible", 2000)
-        else:
-            self._statusbar.showMessage("Drawings hidden", 2000)
-    
-    def _on_lens_zoom_changed(self, zoom: float) -> None:
-        """Handle lens zoom level change."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.set_lens_zoom(zoom)
-        self._statusbar.showMessage(f"Lens zoom: {zoom:.0f}x", 2000)
+    def _all_shortcuts(self, menu: Optional[QMenu], prefix: str) -> List[Tuple[str, QAction]]:
+        result = []
+        for action in menu.actions() if menu is not None else ():
+            text = action.text().replace("&", "").rstrip(".")
+            if action.menu() is not None:
+                result += self._all_shortcuts(action.menu(), f"{prefix}{text}: ")
+            elif action.shortcuts():
+                result.append((prefix + text, action))
+        return result
     
     def _on_about(self) -> None:
-        """Handle Help > About action."""
         QMessageBox.about(
             self,
             "About Notepad+++",
             "<h2>Notepad+++</h2>"
-            "<p>Version 1.0.0</p>"
-            "<p>A professional PDF viewer and annotation application.</p>"
+            f"<p>Version {QApplication.applicationVersion()}</p>"
+            "<p>PDF annotation, whiteboards, notes and a small code editor.</p>"
             "<p>Built with Python and PyQt6.</p>",
         )
     
-    def _on_tab_close_requested(self, index: int) -> None:
-        """Handle tab close request."""
-        viewer = self._tab_widget.widget(index)
-        
-        if isinstance(viewer, ViewerWidget):
-            if viewer.has_unsaved_changes():
-                reply = QMessageBox.question(
-                    self,
-                    "Unsaved Changes",
-                    f"Save changes to {viewer.file_path.name}?",
-                    QMessageBox.StandardButton.Save |
-                    QMessageBox.StandardButton.Discard |
-                    QMessageBox.StandardButton.Cancel,
-                )
-                
-                if reply == QMessageBox.StandardButton.Save:
-                    viewer.save_annotations()
-                elif reply == QMessageBox.StandardButton.Cancel:
-                    return
-            
-            file_path = str(viewer.file_path)
-            viewer.close_document()
-            self.document_closed.emit(file_path)
-        
-        self._tab_widget.removeTab(index)
-        self._update_actions_state()
+    # ------------------------------------------------------------------
+    # Window events
+    # ------------------------------------------------------------------
     
-    def _on_tab_changed(self, index: int) -> None:
-        """Handle tab change."""
-        widget = self._tab_widget.widget(index)
-        
-        if isinstance(widget, ViewerWidget):
-            self._current_document = widget.file_path
-            self._update_page_label(widget.current_page + 1, widget.page_count)
-            self._update_zoom_label(widget.zoom_level)
-            # Show annotation toolbar, hide writer toolbar
-            self._annotation_toolbar.setVisible(True)
-            self._writer_toolbar.setVisible(False)
-        elif isinstance(widget, WriterWidget):
-            self._current_document = None
-            self._page_label.setText(widget.get_title())
-            self._zoom_label.setText("")
-            # Show writer toolbar, hide annotation toolbar
-            self._annotation_toolbar.setVisible(False)
-            self._writer_toolbar.setVisible(True)
-            # Update toolbar state
-            fmt = widget.get_current_format()
-            self._writer_toolbar.update_format_state(**fmt)
-        else:
-            self._current_document = None
-            self._page_label.setText("No document")
-            self._zoom_label.setText("100%")
-            self._annotation_toolbar.setVisible(True)
-            self._writer_toolbar.setVisible(False)
-        
-        self._update_actions_state()
+    def dragEnterEvent(self, event) -> None:
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
     
-    def _on_library_document_selected(self, file_path: str) -> None:
-        """Handle document selection from library."""
-        self.open_document(file_path)
-    
-    def _on_page_changed(self, page: int, total: int) -> None:
-        """Handle page change from viewer."""
-        self._update_page_label(page + 1, total)
-        # Update toolbar page spinner
-        self._main_toolbar.set_current_page(page)
-        self._main_toolbar.set_page_count(total)
-    
-    def _on_zoom_changed(self, zoom: float) -> None:
-        """Handle zoom change from viewer."""
-        self._update_zoom_label(zoom)
-        self._main_toolbar.set_zoom_level(zoom)
-    
-    def _on_toolbar_page_changed(self, page: int) -> None:
-        """Handle page change from toolbar spinner."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            viewer.go_to_page(page)
-    
-    def _on_toolbar_zoom_changed(self, zoom: float) -> None:
-        """Handle zoom change from toolbar."""
-        viewer = self.get_current_viewer()
-        if viewer:
-            if zoom == -1:  # Fit Width
-                viewer.fit_width()
-            elif zoom == -2:  # Fit Page
-                viewer.fit_page()
-            else:
-                viewer.set_zoom(zoom)
-    
-    def _update_page_label(self, page: int, total: int) -> None:
-        """Update the page indicator in status bar."""
-        self._page_label.setText(f"Page {page} of {total}")
-    
-    def _update_zoom_label(self, zoom: float) -> None:
-        """Update the zoom indicator in status bar."""
-        self._zoom_label.setText(f"{int(zoom * 100)}%")
-    
-    def _update_actions_state(self) -> None:
-        """Update the enabled state of actions based on current state."""
-        has_document = self._tab_widget.count() > 0
-        viewer = self.get_current_viewer()
-        
-        self._action_save.setEnabled(has_document)
-        self._action_save_as.setEnabled(has_document)
-        self._action_add_to_collection.setEnabled(has_document)
-        self._action_export.setEnabled(has_document)
-        self._action_print.setEnabled(has_document)
-        self._action_close.setEnabled(has_document)
-        
-        # Undo/redo state
-        if viewer:
-            self._action_undo.setEnabled(viewer.can_undo())
-            self._action_redo.setEnabled(viewer.can_redo())
-        else:
-            self._action_undo.setEnabled(False)
-            self._action_redo.setEnabled(False)
-    
-    # Event handlers
-    def closeEvent(self, event) -> None:
-        """Handle window close event."""
-        # Check for unsaved changes
-        for i in range(self._tab_widget.count()):
-            widget = self._tab_widget.widget(i)
-            if isinstance(widget, ViewerWidget) and widget.has_unsaved_changes():
-                reply = QMessageBox.question(
-                    self,
-                    "Unsaved Changes",
-                    "You have unsaved changes. Exit anyway?",
-                    QMessageBox.StandardButton.Yes |
-                    QMessageBox.StandardButton.No,
-                )
-                
-                if reply == QMessageBox.StandardButton.No:
-                    event.ignore()
-                    return
-                break
-            elif isinstance(widget, WriterWidget) and widget.has_changes():
-                reply = QMessageBox.question(
-                    self,
-                    "Unsaved Changes",
-                    f"Document '{widget.get_title()}' has unsaved changes. Exit anyway?",
-                    QMessageBox.StandardButton.Yes |
-                    QMessageBox.StandardButton.No,
-                )
-                
-                if reply == QMessageBox.StandardButton.No:
-                    event.ignore()
-                    return
-        
-        # Close all documents
-        for i in range(self._tab_widget.count() - 1, -1, -1):
-            widget = self._tab_widget.widget(i)
-            if isinstance(widget, ViewerWidget):
-                widget.close_document()
-        
-        # Save state
-        self._save_state()
-        
+    def dropEvent(self, event) -> None:
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
+        QTimer.singleShot(0, lambda: [self.open_path(path) for path in paths])
     
-    # =========================================================================
-    # Document Writer Methods
-    # =========================================================================
-    
-    def _on_new_document(self) -> None:
-        """Create a new document writer tab."""
-        writer = WriterWidget(services=self._services, parent=self)
-        writer.document_modified.connect(self._on_writer_document_modified)
-        writer.cursor_position_changed.connect(self._on_writer_cursor_changed)
-        writer.title_changed.connect(self._on_writer_title_changed)
-        
-        tab_index = self._tab_widget.addTab(writer, "Untitled Document")
-        self._tab_widget.setCurrentIndex(tab_index)
-        
-        # Show writer toolbar, hide annotation toolbar
-        self._annotation_toolbar.setVisible(False)
-        self._writer_toolbar.setVisible(True)
-        
-        writer.focus_editor()
-        self._statusbar.showMessage("New document created", 3000)
-    
-    def get_current_writer(self) -> Optional[WriterWidget]:
-        """Get the current writer widget if one is active."""
-        widget = self._tab_widget.currentWidget()
-        if isinstance(widget, WriterWidget):
-            return widget
-        return None
-    
-    def _on_writer_document_modified(self, modified: bool) -> None:
-        """Handle writer document modification."""
-        writer = self.get_current_writer()
-        if writer:
-            index = self._tab_widget.indexOf(writer)
-            title = writer.get_title()
-            if modified:
-                self._tab_widget.setTabText(index, f"{title} *")
-            else:
-                self._tab_widget.setTabText(index, title)
-    
-    def _on_writer_cursor_changed(self) -> None:
-        """Handle writer cursor position change - update toolbar state."""
-        writer = self.get_current_writer()
-        if writer:
-            fmt = writer.get_current_format()
-            self._writer_toolbar.update_format_state(**fmt)
-    
-    def _on_writer_title_changed(self, title: str) -> None:
-        """Handle writer title change."""
-        writer = self.get_current_writer()
-        if writer:
-            index = self._tab_widget.indexOf(writer)
-            self._tab_widget.setTabText(index, title)
-    
-    # Writer formatting handlers
-    def _on_writer_font_family_changed(self, family: str) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_font_family(family)
-    
-    def _on_writer_font_size_changed(self, size: int) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_font_size(size)
-    
-    def _on_writer_bold_toggled(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.toggle_bold()
-    
-    def _on_writer_italic_toggled(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.toggle_italic()
-    
-    def _on_writer_underline_toggled(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.toggle_underline()
-    
-    def _on_writer_strikethrough_toggled(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.toggle_strikethrough()
-    
-    def _on_writer_text_color_changed(self, color: QColor) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_text_color(color)
-    
-    def _on_writer_highlight_color_changed(self, color: QColor) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_highlight_color(color)
-    
-    def _on_writer_align_left(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_alignment(Qt.AlignmentFlag.AlignLeft)
-    
-    def _on_writer_align_center(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_alignment(Qt.AlignmentFlag.AlignCenter)
-    
-    def _on_writer_align_right(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_alignment(Qt.AlignmentFlag.AlignRight)
-    
-    def _on_writer_align_justify(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.set_alignment(Qt.AlignmentFlag.AlignJustify)
-    
-    def _on_writer_bullet_list(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.toggle_bullet_list()
-    
-    def _on_writer_numbered_list(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.toggle_numbered_list()
-    
-    def _on_writer_indent_increase(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.increase_indent()
-    
-    def _on_writer_indent_decrease(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.decrease_indent()
-    
-    def _on_writer_insert_image(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.insert_image()
-    
-    def _on_writer_insert_table(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.insert_table()
-    
-    def _on_writer_insert_equation(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            dialog = EquationDialog(self)
-            if dialog.exec() == dialog.DialogCode.Accepted:
-                latex = dialog.get_latex()
-                if latex:
-                    writer.insert_latex_equation(latex)
-    
-    def _on_writer_insert_hr(self) -> None:
-        writer = self.get_current_writer()
-        if writer:
-            writer.insert_horizontal_rule()
-
+    def closeEvent(self, event) -> None:
+        for widget in self._tabs.widgets():
+            if not self._may_close(widget, quitting=True):
+                event.ignore()
+                return
+        self._store_session()
+        self._shutting_down = True
+        self._sync_timer.stop()
+        self._document_panel.set_viewer(None)
+        for widget in self._tabs.widgets():
+            widget.shutdown()
+        self._terminal.shutdown()
+        self._tabs.shutdown()
+        QApplication.instance().applicationStateChanged.disconnect(self._on_application_state)
+        event.accept()

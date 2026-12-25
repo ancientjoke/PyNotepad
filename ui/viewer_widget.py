@@ -1,1235 +1,1861 @@
 """
 Viewer Widget
 
-The main PDF viewing widget with annotation support.
+PDF viewing and annotating: drawing, highlighting, text boxes, sticky notes,
+text selection, search, lens, printing and export. Drawings live in a shared
+PdfSession, so they also show up on every whiteboard that holds the same PDF.
 """
 
 from __future__ import annotations
+import bisect
+import json
+from collections import deque
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QScrollArea,
-    QLabel,
-    QApplication,
-    QInputDialog,
-    QMessageBox,
-)
-from PyQt6.QtCore import Qt, QPoint, QPointF, QRect, QSize, pyqtSignal, QTimer
+from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
-    QImage,
-    QPixmap,
-    QPainter,
-    QPen,
     QBrush,
     QColor,
     QCursor,
-    QWheelEvent,
-    QMouseEvent,
-    QKeyEvent,
-    QPaintEvent,
-    QResizeEvent,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QPainter,
+    QPen,
+    QPixmap,
+    QTransform,
+)
+from PyQt6.QtWidgets import (
+    QAbstractScrollArea,
+    QApplication,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressDialog,
+    QToolButton,
+    QWidget,
 )
 
-from core.pdf_engine import PDFEngine
-from core.render_engine import RenderEngine
-from models.annotation import AnnotationBase, AnnotationType
+from core.ink import (
+    BOX_KINDS,
+    INK_MIME,
+    LINE_KINDS,
+    NOTE_PAD,
+    PATH_KINDS,
+    TEXT_KINDS,
+    InkItem,
+    color_str,
+    constrain_end,
+    erase_items,
+    simplify_points,
+)
+from core.page_image import PageImage, PageImageCache
+from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
+from ui.editor_base import EditorBase
+from ui.tool_state import SHAPES
+
+CANVAS_COLOR = QColor(64, 64, 64)
+SELECTION_COLOR = QColor(0, 120, 212)
+MARGIN = 20
+PAGE_GAP = 14
+MAX_PAGE_PIXELS = 9_000_000
+ERASER_RADIUS = 10
 
 
-class ViewerWidget(QWidget):
+def eraser_cursor(radius: int = ERASER_RADIUS) -> QCursor:
+    size = radius * 2 + 3
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(255, 255, 255), 2.5))
+    painter.drawEllipse(QRectF(1.5, 1.5, radius * 2, radius * 2))
+    painter.setPen(QPen(QColor(30, 30, 30), 1.2))
+    painter.drawEllipse(QRectF(1.5, 1.5, radius * 2, radius * 2))
+    painter.end()
+    return QCursor(pixmap)
+
+
+class InlineTextEditor(QPlainTextEdit):
+    """Edits a text box or sticky note right on the page."""
+
+    finished = pyqtSignal(str)
+
+    def __init__(self, parent: QWidget, item: InkItem, zoom: float):
+        super().__init__(parent)
+        self._done = False
+        self.setPlainText(item.text)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTabChangesFocus(False)
+        self.document().setDocumentMargin(max(0.0, NOTE_PAD * zoom - 2) if item.kind == "note" else 2)
+        font = QFont("Arial")
+        font.setPixelSize(max(6, round(item.font_size * zoom)))
+        self.setFont(font)
+        background = QColor(item.fill).name() if item.kind == "note" else "#ffffff"
+        self.setStyleSheet(
+            f"QPlainTextEdit {{ background: {background}; color: {item.text_color().name()};"
+            f" border: 1px solid {SELECTION_COLOR.name()}; padding: 0; }}"
+        )
+
+    def finish(self) -> None:
+        if not self._done:
+            self._done = True
+            self.finished.emit(self.toPlainText())
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape or (
+            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            self.finish()
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if event.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):
+            self.finish()
+
+
+class ViewerWidget(EditorBase, QAbstractScrollArea):
     """
     PDF viewer widget with annotation support.
-    
+
     Signals:
-        page_changed: Emitted when page changes (current_page, total_pages)
-        zoom_changed: Emitted when zoom level changes (zoom_level)
-        annotation_added: Emitted when annotation is added
-        annotation_removed: Emitted when annotation is removed
-        selection_changed: Emitted when text/area selection changes
+        page_changed: Current page changed (page, total)
+        zoom_changed: Zoom level changed
+        state_changed / status_message: see EditorBase
     """
-    
+
     page_changed = pyqtSignal(int, int)
     zoom_changed = pyqtSignal(float)
-    annotation_added = pyqtSignal(object)
-    annotation_removed = pyqtSignal(object)
-    selection_changed = pyqtSignal()
-    
-    # Zoom levels
+    state_changed = pyqtSignal()
+    status_message = pyqtSignal(str)
+
+    can_find = True
+    can_zoom = True
+    can_print = True
+
     MIN_ZOOM = 0.1
-    MAX_ZOOM = 5.0
-    ZOOM_STEP = 0.1
-    
-    def __init__(
-        self,
-        file_path: Path,
-        services: Dict[str, Any],
-        parent: Optional[QWidget] = None,
-    ):
+    MAX_ZOOM = 8.0
+
+    def __init__(self, file_path: Path, services: Dict[str, Any], parent: Optional[QWidget] = None):
         super().__init__(parent)
-        
-        self._file_path = file_path
+        self._file_path = Path(file_path)
         self._services = services
-        
-        # PDF engine and document
-        self._pdf_engine = PDFEngine()
-        self._render_engine = RenderEngine()
-        self._document = None
-        
-        # View state
-        self._current_page = 0
-        self._page_count = 0
-        self._zoom_level = 1.0
+        self._tools = services["tools"]
+        self._session: Optional[PdfSession] = None
+
+        # View
+        self._page = 0
+        self._zoom = 1.0
         self._rotation = 0
-        
-        # Page cache
-        self._page_pixmaps: Dict[int, QPixmap] = {}
-        self._page_zoom_levels: Dict[int, float] = {}
-        self._page_sizes: Dict[int, QSize] = {}
-        
-        # Scroll position
-        self._scroll_offset = QPoint(0, 0)
-        self._is_dragging = False
-        self._drag_start_pos = QPoint()
-        self._drag_start_scroll = QPoint()
-        
-        # Current tool
-        self._current_tool = "draw"
-        
-        # Drawing settings
-        self._stroke_color = QColor(255, 0, 0)
-        self._fill_color = QColor(255, 255, 0, 128)
-        self._stroke_width = 2
-        
-        # Lens tool settings
-        self._lens_zoom = 3.0
-        self._lens_mouse_pos = QPoint(0, 0)
-        self._lens_active = False
-        self._lens_view_pos = QPointF(0.5, 0.5)  # Normalized position (0-1) on page
-        self._lens_dragging = False
-        
-        # Annotations
-        self._annotations: List[AnnotationBase] = []
-        self._current_annotation: Optional[AnnotationBase] = None
-        self._selected_annotation: Optional[AnnotationBase] = None
-        
-        # Drawing state
-        self._is_drawing = False
-        self._drawings_visible = True  # Toggle to show/hide drawings
-        self._draw_points: List[QPoint] = []
-        self._draw_start_pos: Optional[QPoint] = None
-        self._draw_end_pos: Optional[QPoint] = None
-        
-        # Page drawings - Dict[page_num, List[drawing_data]]
-        self._page_drawings: Dict[int, List[dict]] = {}
-        
-        # Undo/redo stacks
-        self._undo_stack: List[dict] = []
-        self._redo_stack: List[dict] = []
-        
-        # Changes tracking
-        self._has_changes = False
-        
-        self._setup_ui()
-    
-    def _setup_ui(self) -> None:
-        """Set up the viewer UI."""
+        self._mode = "single"
+        self._tops: List[float] = []
+        self._content = QSizeF()
+        self._images = PageImageCache(320 * 1024 * 1024)
+        self._detail: Optional[Tuple[tuple, QRectF, PageImage]] = None
+        self._queue: List[int] = []
+        self._overscroll = 0
+
+        # Interaction
+        self._action = ""  # pan, draw, erase, move, resize, text, band, lens, click
+        self._press = QPoint()
+        self._press_page = 0
+        self._press_point = QPointF()
+        self._last_mouse = QPoint()
+        self._space_held = False
+        self._live: Optional[InkItem] = None
+        self._selected: List[str] = []  # uids on self._selection_page
+        self._selection_page = 0
+        self._preview: Dict[str, InkItem] = {}
+        self._handle = ""
+        self._band = QRectF()
+        self._text_range: Optional[Tuple[int, int, int]] = None  # page, first, last character
+        self._editor: Optional[InlineTextEditor] = None
+        self._editing: Optional[Tuple[int, InkItem, bool]] = None
+        self._link = None
+        self._last_click_ms = 0
+
+        # Lens
+        self._lens_pos = QPointF(0.5, 0.5)
+        self._lens_image: Optional[Tuple[tuple, PageImage]] = None
+
+        # Find
+        self._find_term = ""
+        self._hits: Dict[int, List[QRectF]] = {}
+        self._hit: Optional[Tuple[int, int]] = None
+        self._find_queue: deque = deque()
+        self._find_step = 0
+
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMouseTracking(True)
-        
-        # Set background color
-        self.setAutoFillBackground(True)
-        palette = self.palette()
-        palette.setColor(self.backgroundRole(), QColor(64, 64, 64))
-        self.setPalette(palette)
-    
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.viewport().setMouseTracking(True)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.verticalScrollBar().valueChanged.connect(self._on_scrolled)
+        self.horizontalScrollBar().valueChanged.connect(lambda _: self._place_editor())
+
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.timeout.connect(self._render_next)
+        self._find_timer = QTimer(self)
+        self._find_timer.timeout.connect(self._scan_for_matches)
+
+        self.page_changed.connect(lambda _page, _total: self.state_changed.emit())
+        self.zoom_changed.connect(lambda _zoom: self.state_changed.emit())
+        self._selection_bar = self._build_selection_bar()
+        self._tools.tool_changed.connect(self._on_tool_changed)
+        self._tools.style_changed.connect(self._on_style_changed)
+        self._on_tool_changed(self._tools.tool)
+
+    def _build_selection_bar(self) -> QFrame:
+        """Small bar shown under selected text."""
+        bar = QFrame(self.viewport())
+        bar.setObjectName("SelectionBar")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(2)
+        for text, slot in (
+            ("Copy", self.copy),
+            ("Highlight", lambda: self.mark_selection("highlight")),
+            ("Underline", lambda: self.mark_selection("underline")),
+            ("Strikeout", lambda: self.mark_selection("strikeout")),
+            ("Note", self.note_from_selection),
+        ):
+            button = QToolButton()
+            button.setText(text)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.ArrowCursor)
+            button.clicked.connect(slot)
+            layout.addWidget(button)
+        bar.setAutoFillBackground(True)
+        bar.setFrameShape(QFrame.Shape.StyledPanel)
+        bar.hide()
+        return bar
+
+    # ------------------------------------------------------------------
+    # Document
+    # ------------------------------------------------------------------
+
     @property
-    def file_path(self) -> Path:
-        """Get the file path of the document."""
-        return self._file_path
-    
+    def session(self) -> Optional[PdfSession]:
+        return self._session
+
     @property
     def current_page(self) -> int:
-        """Get the current page number (0-based)."""
-        return self._current_page
-    
+        return self._page
+
     @property
     def page_count(self) -> int:
-        """Get the total number of pages."""
-        return self._page_count
-    
+        return self._session.page_count if self._session else 0
+
     @property
     def zoom_level(self) -> float:
-        """Get the current zoom level."""
-        return self._zoom_level
-    
-    def open_document(self) -> bool:
-        """
-        Open the PDF document.
-        
-        Returns:
-            True if document was opened successfully.
-        """
-        result = self._pdf_engine.load_document(self._file_path)
-        if result.is_failure():
-            return False
-        
-        self._document = result.unwrap()
-        
-        # Get page count directly from document
-        self._page_count = self._document.page_count
-        
-        # Load page sizes
-        for i in range(self._page_count):
-            page_info_result = self._document.get_page_info(i)
-            if page_info_result.is_success():
-                page_info = page_info_result.unwrap()
-                self._page_sizes[i] = QSize(int(page_info.width), int(page_info.height))
-        
-        # Render first page
-        self._render_current_page()
-        
-        # Emit signals
-        self.page_changed.emit(self._current_page, self._page_count)
-        
+        return self._zoom
+
+    @property
+    def view_mode(self) -> str:
+        return self._mode
+
+    def open_document(self, page: Optional[int] = None) -> bool:
+        """Open the PDF, asking for a password if it needs one."""
+        password = None
+        while self._session is None:
+            try:
+                self._session = self._services["sessions"].acquire(self._file_path, password)
+            except PdfPasswordError as error:
+                password, ok = QInputDialog.getText(
+                    self, "Password", f"{error}\nPassword:", QLineEdit.EchoMode.Password
+                )
+                if not ok:
+                    return False
+            except PdfOpenError as error:
+                QMessageBox.critical(self, "Error", str(error))
+                return False
+        self._session.page_changed.connect(self._on_page_edited)
+        self._session.structure_changed.connect(self._on_structure_changed)
+        self._session.pending_changed.connect(self._on_pending_changed)
+        self._session.path_changed.connect(self._on_path_changed)
+        self._session.undo_stack.indexChanged.connect(self._on_undo_index_changed)
+
+        state = self._services["library"].view_state(self._session.path)
+        self._zoom = min(max(state.get("zoom") or 1.0, self.MIN_ZOOM), self.MAX_ZOOM)
+        self._rotation = state.get("rotation", 0)
+        self._mode = state.get("mode") or "single"
+        wanted = page if page is not None else state.get("page", 0)
+        self._page = max(0, min(wanted, self.page_count - 1))
+        self._relayout()
+        restore_scroll = page is None and bool(state)
+        if restore_scroll:
+            self.verticalScrollBar().setValue(int(state["scroll_y"]))
+            self.horizontalScrollBar().setValue(int(state["scroll_x"]))
+        elif self._mode == "continuous":
+            self.verticalScrollBar().setValue(int(self._tops[self._page]) - MARGIN)
+        # The final size is known only once the tab is shown
+        QTimer.singleShot(0, lambda: self._restore_scroll(state if restore_scroll else None))
+        self.page_changed.emit(self._page, self.page_count)
+        self.zoom_changed.emit(self._zoom)
         return True
-    
-    def close_document(self) -> None:
-        """Close the current document."""
-        if self._document:
-            self._document.close()
-            self._document = None
-        
-        self._page_pixmaps.clear()
-        self._page_sizes.clear()
-        self._annotations.clear()
-        self._undo_stack.clear()
-        self._redo_stack.clear()
-        self._has_changes = False
-    
-    def _render_current_page(self) -> None:
-        """Render the current page."""
-        if not self._document:
+
+    def _restore_scroll(self, state: Optional[Dict]) -> None:
+        if self._session is None:
             return
-        
-        # Check cache first
-        if self._current_page in self._page_pixmaps:
-            cache_zoom = self._page_zoom_levels.get(self._current_page, 0)
-            if cache_zoom == self._zoom_level:
-                self.update()
-                return
-        
-        # Render page
-        result = self._pdf_engine.render_page_to_pixmap(
-            self._document,
-            self._current_page,
-            scale=self._zoom_level,
+        if state:
+            self.verticalScrollBar().setValue(int(state["scroll_y"]))
+            self.horizontalScrollBar().setValue(int(state["scroll_x"]))
+        elif self._mode == "continuous":
+            self.verticalScrollBar().setValue(int(self._tops[self._page]) - MARGIN)
+
+    def shutdown(self) -> None:
+        if self._session is None:
+            return
+        self._finish_editor()
+        self._render_timer.stop()
+        self._find_timer.stop()
+        session, self._session = self._session, None
+        session.last_page = self._page
+        self._services["library"].save_view_state(session.path, {
+            "page": self._page, "zoom": self._zoom, "rotation": self._rotation, "mode": self._mode,
+            "scroll_x": self.horizontalScrollBar().value(), "scroll_y": self.verticalScrollBar().value(),
+        })
+        session.page_changed.disconnect(self._on_page_edited)
+        session.structure_changed.disconnect(self._on_structure_changed)
+        session.pending_changed.disconnect(self._on_pending_changed)
+        session.path_changed.disconnect(self._on_path_changed)
+        session.undo_stack.indexChanged.disconnect(self._on_undo_index_changed)
+        self._tools.tool_changed.disconnect(self._on_tool_changed)
+        self._tools.style_changed.disconnect(self._on_style_changed)
+        self._images.clear()
+        self._services["sessions"].release(session)
+
+    def status_text(self) -> str:
+        return f"Page {self._page + 1} of {self.page_count}"
+
+    def _on_path_changed(self) -> None:
+        if self._session:
+            self._file_path = self._session.path
+            self.state_changed.emit()
+
+    def _on_pending_changed(self, _pending: bool) -> None:
+        self.state_changed.emit()
+
+    def _on_structure_changed(self) -> None:
+        self._images.clear()
+        self._detail = None
+        self._lens_image = None
+        self._text_range = None
+        self._hits.clear()
+        self._find_term = ""
+        self._clear_selection()
+        self._page = min(self._page, self.page_count - 1)
+        self._relayout()
+        self.page_changed.emit(self._page, self.page_count)
+
+    # ------------------------------------------------------------------
+    # Saving, exporting, printing
+    # ------------------------------------------------------------------
+
+    def has_unsaved_changes(self) -> bool:
+        # Everything is saved automatically; only a failed save leaves something behind
+        return bool(self._session and self._session.has_pending and not self._session.save())
+
+    def save(self) -> bool:
+        self._finish_editor()
+        if self._session.save():
+            self.status_message.emit("Annotations saved")
+            return True
+        QMessageBox.critical(self, "Error", f"Annotations could not be saved:\n{self._session.save_error}")
+        return False
+
+    def save_as(self) -> bool:
+        return self._export_to("PDF with annotations (*.pdf)", ".pdf")
+
+    def export(self) -> None:
+        self._export_to(
+            "PDF with annotations (*.pdf);;Current page as image (*.png);;"
+            "All pages as images (*.png);;Notes and highlights (*.md);;Text (*.txt)", ""
         )
-        
-        if result.is_failure():
-            return
-        
-        pixmap = result.unwrap()
-        
-        # Convert to QImage
-        if pixmap.alpha:
-            qimage = QImage(
-                pixmap.samples,
-                pixmap.width,
-                pixmap.height,
-                pixmap.stride,
-                QImage.Format.Format_RGBA8888,
+
+    def _export_to(self, filters: str, suffix: str) -> bool:
+        self._finish_editor()
+        path = self._session.path
+        name, chosen = QFileDialog.getSaveFileName(
+            self, "Export", str(path.with_name(f"{path.stem} annotated.pdf")), filters
+        )
+        if not name:
+            return False
+        wanted = suffix or "." + chosen.rsplit("*.", 1)[-1].rstrip(")")
+        target = Path(name)
+        if target.suffix.lower() != wanted:
+            target = target.with_suffix(wanted)
+        if target.resolve() == path:
+            QMessageBox.warning(
+                self, "Export", "Please choose another name.\n\nThe original PDF is kept clean, "
+                "so that your annotations stay editable."
             )
+            return False
+        try:
+            if wanted == ".pdf":
+                self._session.export_pdf(target)
+            elif chosen.startswith("Current page"):
+                self._page_picture(self._page).save(str(target))
+            elif chosen.startswith("All pages"):
+                for page in self._with_progress("Exporting pages...", list(range(self.page_count))):
+                    self._page_picture(page).save(str(target.with_name(f"{target.stem}-{page + 1:03d}.png")))
+            elif wanted == ".md":
+                target.write_text(self.notes_as_markdown(), encoding="utf-8")
+            else:
+                pages = (self._session.page_text(page) for page in range(self.page_count))
+                target.write_text("\n\f\n".join(pages), encoding="utf-8")
+        except Exception as error:
+            QMessageBox.critical(self, "Export", f"Export failed:\n{error}")
+            return False
+        self.status_message.emit(f"Exported to {target}")
+        return True
+
+    def _page_picture(self, page: int, dpi: int = 200) -> QPixmap:
+        return PageImage(self._session, page, dpi / 72, self._rotation).pixmap()
+
+    def _with_progress(self, text: str, values: list):
+        progress = QProgressDialog(text, "Cancel", 0, len(values), self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        for index, value in enumerate(values):
+            progress.setValue(index)
+            if progress.wasCanceled():
+                break
+            yield value
+        progress.setValue(len(values))
+
+    def notes_as_markdown(self) -> str:
+        """All notes, text boxes and marked text as a Markdown summary."""
+        lines = [f"# {self._session.path.stem}", ""]
+        for page in self._session.annotated_pages():
+            entries = [item for item in self._session.items(page) if item.text]
+            if not entries:
+                continue
+            lines += [f"## Page {page + 1}", ""]
+            for item in sorted(entries, key=lambda i: (i.rect().top(), i.rect().left())):
+                if item.kind == "markup":
+                    lines += ["> " + " ".join(item.text.split()), ""]
+                else:
+                    lines += ["- " + item.text.strip().replace("\n", "\n  "), ""]
+        return "\n".join(lines)
+
+    def print_document(self) -> None:
+        from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
+
+        self._finish_editor()
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        dialog = QPrintDialog(printer, self)
+        dialog.setMinMax(1, self.page_count)
+        dialog.setOption(QPrintDialog.PrintDialogOption.PrintPageRange, True)
+        if dialog.exec() != QPrintDialog.DialogCode.Accepted:
+            return
+        first, last = printer.fromPage() or 1, printer.toPage() or self.page_count
+        painter = QPainter(printer)
+        for index, page in enumerate(self._with_progress("Printing...", list(range(first - 1, last)))):
+            if index:
+                printer.newPage()
+            area = QRectF(painter.viewport())
+            picture = PageImage(self._session, page, min(printer.resolution(), 300) / 72, self._rotation).pixmap()
+            size = QSizeF(picture.size()).scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            painter.drawPixmap(
+                QRectF((area.width() - size.width()) / 2, 0, size.width(), size.height()),
+                picture, QRectF(picture.rect()),
+            )
+        painter.end()
+
+    # ------------------------------------------------------------------
+    # Layout and coordinates
+    # ------------------------------------------------------------------
+
+    def _view_size(self, page: int) -> QSizeF:
+        size = self._session.page_sizes[page]
+        if self._rotation % 180:
+            size = QSizeF(size.height(), size.width())
+        return size * self._zoom
+
+    def _relayout(self) -> None:
+        """Recompute page positions and scroll ranges."""
+        if self._session is None:
+            return
+        view = self.viewport().size()
+        if self._mode == "continuous":
+            tops, y, width = [], float(MARGIN), 0.0
+            for page in range(self.page_count):
+                size = self._view_size(page)
+                tops.append(y)
+                y += size.height() + PAGE_GAP
+                width = max(width, size.width())
+            self._tops = tops
+            self._content = QSizeF(width + 2 * MARGIN, y - PAGE_GAP + MARGIN)
         else:
-            qimage = QImage(
-                pixmap.samples,
-                pixmap.width,
-                pixmap.height,
-                pixmap.stride,
-                QImage.Format.Format_RGB888,
-            )
-        
-        # Store in cache
-        self._page_pixmaps[self._current_page] = QPixmap.fromImage(qimage)
-        self._page_zoom_levels[self._current_page] = self._zoom_level
-        
-        self.update()
-    
-    # Navigation methods
-    def go_to_page(self, page: int) -> None:
-        """Go to a specific page."""
-        if not self._document:
+            size = self._view_size(self._page)
+            self._content = QSizeF(size.width() + 2 * MARGIN, size.height() + 2 * MARGIN)
+        for bar, content, visible in (
+            (self.horizontalScrollBar(), self._content.width(), view.width()),
+            (self.verticalScrollBar(), self._content.height(), view.height()),
+        ):
+            bar.setPageStep(visible)
+            bar.setSingleStep(40)
+            bar.setRange(0, max(0, int(content - visible)))
+        self._place_editor()
+        self.viewport().update()
+
+    def _page_rect(self, page: int) -> QRectF:
+        """Page rectangle in viewport coordinates."""
+        size = self._view_size(page)
+        view = self.viewport().size()
+        width = max(self._content.width(), view.width())
+        x = (width - size.width()) / 2 - self.horizontalScrollBar().value()
+        if self._mode == "continuous":
+            y = self._tops[page]
+        else:
+            y = float(MARGIN)
+        if self._content.height() < view.height():
+            y += (view.height() - self._content.height()) / 2
+        return QRectF(round(x), round(y - self.verticalScrollBar().value()), size.width(), size.height())
+
+    def _visible_pages(self) -> List[int]:
+        if self._session is None:
+            return []
+        if self._mode != "continuous":
+            return [self._page]
+        top = self.verticalScrollBar().value()
+        bottom = top + self.viewport().height()
+        first = max(0, bisect.bisect_right(self._tops, top) - 1)
+        last = bisect.bisect_left(self._tops, bottom)
+        return list(range(first, max(last, first + 1)))
+
+    def _transform(self, page: int) -> QTransform:
+        """Page points to viewport coordinates."""
+        rect = self._page_rect(page)
+        offset_x = rect.width() if self._rotation in (90, 180) else 0
+        offset_y = rect.height() if self._rotation in (180, 270) else 0
+        transform = QTransform()
+        transform.translate(rect.x() + offset_x, rect.y() + offset_y)
+        transform.rotate(self._rotation)
+        transform.scale(self._zoom, self._zoom)
+        return transform
+
+    def _to_page(self, page: int, pos, clamp: bool = False) -> QPointF:
+        inverse, _ = self._transform(page).inverted()
+        point = inverse.map(QPointF(pos))
+        if clamp:
+            size = self._session.page_sizes[page]
+            point = QPointF(min(max(point.x(), 0), size.width()), min(max(point.y(), 0), size.height()))
+        return point
+
+    def _page_at(self, pos) -> Optional[int]:
+        for page in self._visible_pages():
+            if self._page_rect(page).contains(QPointF(pos)):
+                return page
+        return None
+
+    # ------------------------------------------------------------------
+    # Navigation
+    # ------------------------------------------------------------------
+
+    def go_to_page(self, page: int, bottom: bool = False) -> None:
+        if self._session is None:
             return
-        
-        page = max(0, min(page, self._page_count - 1))
-        if page != self._current_page:
-            self._current_page = page
-            self._scroll_offset.setX(0)
-            self._scroll_offset.setY(0)
-            self._render_current_page()
-            self.page_changed.emit(self._current_page, self._page_count)
-    
+        page = max(0, min(page, self.page_count - 1))
+        if self._mode == "continuous":
+            self.verticalScrollBar().setValue(int(self._tops[page]) - MARGIN)
+            self._set_current_page(page)
+            return
+        if page == self._page:
+            return
+        self._finish_editor()
+        self._clear_selection()
+        self._text_range = None
+        self._selection_bar.hide()
+        self._page = page
+        self._relayout()
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.maximum() if bottom else 0)
+        self.page_changed.emit(page, self.page_count)
+
+    def _set_current_page(self, page: int) -> None:
+        if page != self._page:
+            self._page = page
+            self.page_changed.emit(page, self.page_count)
+
     def go_to_first_page(self) -> None:
-        """Go to the first page."""
         self.go_to_page(0)
-    
+
     def go_to_last_page(self) -> None:
-        """Go to the last page."""
-        self.go_to_page(self._page_count - 1)
-    
+        self.go_to_page(self.page_count - 1)
+
     def go_to_previous_page(self) -> None:
-        """Go to the previous page."""
-        self.go_to_page(self._current_page - 1)
-    
+        self.go_to_page(self._page - 1)
+
     def go_to_next_page(self) -> None:
-        """Go to the next page."""
-        self.go_to_page(self._current_page + 1)
-    
+        self.go_to_page(self._page + 1)
+
     def show_go_to_page_dialog(self) -> None:
-        """Show dialog to go to a specific page."""
         page, ok = QInputDialog.getInt(
-            self,
-            "Go to Page",
-            f"Enter page number (1-{self._page_count}):",
-            self._current_page + 1,
-            1,
-            self._page_count,
+            self, "Go to Page", f"Enter page number (1-{self.page_count}):",
+            self._page + 1, 1, self.page_count,
         )
-        
         if ok:
             self.go_to_page(page - 1)
-    
-    # View mode methods
+
+    def _on_scrolled(self) -> None:
+        if self._session is None:
+            return
+        if self._mode == "continuous" and self._tops:
+            middle = self.verticalScrollBar().value() + self.viewport().height() / 3
+            self._set_current_page(max(0, bisect.bisect_right(self._tops, middle) - 1))
+        self._place_editor()
+        self._place_selection_bar()
+        self.viewport().update()
+
+    def _ensure_visible(self, page: int, rect: QRectF) -> None:
+        """Scroll so that a rectangle on a page can be seen."""
+        if self._mode != "continuous" or page not in self._visible_pages():
+            self.go_to_page(page)
+        area = self._transform(page).mapRect(rect)
+        view = QRectF(self.viewport().rect()).adjusted(40, 60, -40, -60)
+        if not view.contains(area):
+            self.verticalScrollBar().setValue(int(
+                self.verticalScrollBar().value() + area.center().y() - self.viewport().height() / 2))
+            if area.left() < view.left() or area.right() > view.right():
+                self.horizontalScrollBar().setValue(int(
+                    self.horizontalScrollBar().value() + area.center().x() - self.viewport().width() / 2))
+        self.viewport().update()
+
     def set_view_mode(self, mode: str) -> None:
         """Set view mode: 'single' or 'continuous'."""
-        # Currently only single page mode is implemented
-        self._scroll_offset = QPoint(0, 0)
-        self.update()
-    
-    # Zoom methods
-    def zoom_in(self) -> None:
-        """Zoom in."""
-        self.set_zoom(self._zoom_level + self.ZOOM_STEP)
-    
-    def zoom_out(self) -> None:
-        """Zoom out."""
-        self.set_zoom(self._zoom_level - self.ZOOM_STEP)
-    
-    def zoom_reset(self) -> None:
-        """Reset zoom to 100%."""
-        self.set_zoom(1.0)
-    
-    def set_zoom(self, zoom: float) -> None:
-        """Set the zoom level."""
+        if mode == self._mode or self._session is None:
+            return
+        page = self._page
+        self._mode = mode
+        self._relayout()
+        self.verticalScrollBar().setValue(int(self._tops[page]) - MARGIN if mode == "continuous" else 0)
+        self.state_changed.emit()
+
+    def rotate(self, degrees: int) -> None:
+        """Rotate the view; the file itself is not changed."""
+        self._finish_editor()
+        self._rotation = (self._rotation + degrees) % 360
+        self._detail = None
+        self._relayout()
+
+    # ------------------------------------------------------------------
+    # Zoom
+    # ------------------------------------------------------------------
+
+    def set_zoom(self, zoom: float, anchor: Optional[QPoint] = None) -> None:
+        """Set the zoom level, keeping the point under `anchor` in place."""
         zoom = max(self.MIN_ZOOM, min(zoom, self.MAX_ZOOM))
-        if zoom != self._zoom_level:
-            self._zoom_level = zoom
-            self._render_current_page()
-            self.zoom_changed.emit(self._zoom_level)
-    
+        if self._session is None or abs(zoom - self._zoom) < 1e-4:
+            return
+        anchor = anchor or self.viewport().rect().center()
+        page = self._page_at(anchor)
+        page = self._page if page is None else page
+        point = self._to_page(page, anchor)
+        self._zoom = zoom
+        self._relayout()
+        moved = self._transform(page).map(point) - QPointF(anchor)
+        self.horizontalScrollBar().setValue(round(self.horizontalScrollBar().value() + moved.x()))
+        self.verticalScrollBar().setValue(round(self.verticalScrollBar().value() + moved.y()))
+        self._place_editor()
+        self._place_selection_bar()
+        self.zoom_changed.emit(zoom)
+
     def fit_width(self) -> None:
-        """Fit page width to view."""
-        if self._current_page in self._page_sizes:
-            page_size = self._page_sizes[self._current_page]
-            zoom = (self.width() - 40) / page_size.width()
-            self.set_zoom(zoom)
-    
+        size = self._view_size(self._page) / self._zoom
+        bar = self.style().pixelMetric(self.style().PixelMetric.PM_ScrollBarExtent)
+        spare = 0 if self.verticalScrollBar().isVisible() else bar
+        self.set_zoom((self.viewport().width() - spare - 2 * MARGIN) / size.width())
+
     def fit_page(self) -> None:
-        """Fit entire page to view."""
-        if self._current_page in self._page_sizes:
-            page_size = self._page_sizes[self._current_page]
-            zoom_w = (self.width() - 40) / page_size.width()
-            zoom_h = (self.height() - 40) / page_size.height()
-            self.set_zoom(min(zoom_w, zoom_h))
-    
-    # Rotation methods
-    def rotate_left(self) -> None:
-        """Rotate page left (counter-clockwise)."""
-        self._rotation = (self._rotation - 90) % 360
-        self._render_current_page()
-    
-    def rotate_right(self) -> None:
-        """Rotate page right (clockwise)."""
-        self._rotation = (self._rotation + 90) % 360
-        self._render_current_page()
-    
-    # Tool methods
-    def set_current_tool(self, tool: str) -> None:
-        """Set the current tool."""
-        self._current_tool = tool
-        self._lens_active = (tool == "lens")
-        
-        # Update cursor based on tool
-        if tool == "draw":
-            self.setCursor(Qt.CursorShape.CrossCursor)
-        elif tool in ("rectangle", "ellipse", "line", "arrow"):
-            self.setCursor(Qt.CursorShape.CrossCursor)
-        elif tool == "eraser":
-            self.setCursor(Qt.CursorShape.CrossCursor)
-        elif tool == "lens":
-            self.setCursor(Qt.CursorShape.CrossCursor)
-            self.setMouseTracking(True)
+        size = self._view_size(self._page) / self._zoom
+        self.set_zoom(min(
+            (self.viewport().width() - 2 * MARGIN) / size.width(),
+            (self.viewport().height() - 2 * MARGIN) / size.height(),
+        ))
+
+    # ------------------------------------------------------------------
+    # Rendering
+    # ------------------------------------------------------------------
+
+    def _render_scale(self, page: int) -> float:
+        """Device pixels per point, limited so huge zoom levels stay affordable."""
+        scale = self._zoom * self.devicePixelRatioF()
+        size = self._session.page_sizes[page]
+        limit = (MAX_PAGE_PIXELS / max(1.0, size.width() * size.height())) ** 0.5
+        return min(scale, limit)
+
+    def _is_current(self, page: int, image: Optional[PageImage]) -> bool:
+        return (
+            image is not None and image.rotation == self._rotation
+            and abs(image.scale - self._render_scale(page)) < 1e-4
+        )
+
+    def _render_now(self, page: int) -> PageImage:
+        image = PageImage(self._session, page, self._render_scale(page), self._rotation)
+        self._images.put(page, image)
+        return image
+
+    def _render_next(self) -> None:
+        """Render one queued page, then give the UI a chance to breathe."""
+        if self._session is None:
+            return
+        visible = self._visible_pages()
+        wanted = [page for page in visible if not self._is_current(page, self._images.get(page))]
+        if wanted:
+            self._render_now(wanted[0])
+            self.viewport().update()
+        elif self._update_detail():
+            self.viewport().update()
         else:
-            self.setCursor(Qt.CursorShape.ArrowCursor)
-            self.setMouseTracking(False)
-    
-    def set_stroke_color(self, color: QColor) -> None:
-        """Set the stroke color for drawing."""
-        self._stroke_color = color
-    
-    def set_fill_color(self, color: QColor) -> None:
-        """Set the fill color for drawing."""
-        self._fill_color = color
-    
-    def set_stroke_width(self, width: int) -> None:
-        """Set the stroke width for drawing."""
-        self._stroke_width = width
-    
-    def set_lens_zoom(self, zoom: float) -> None:
-        """Set the lens zoom level."""
-        self._lens_zoom = zoom
-        if self._lens_active:
-            self.update()
-    
-    def clear_all_drawings(self) -> None:
-        """Clear all drawings on the current page."""
-        if self._current_page in self._page_drawings:
-            self._page_drawings[self._current_page].clear()
-            self._has_changes = True
-            self.update()
-    
-    def set_drawings_visible(self, visible: bool) -> None:
-        """Show or hide all drawings."""
-        self._drawings_visible = visible
-        self.update()
-    
-    def are_drawings_visible(self) -> bool:
-        """Check if drawings are visible."""
-        return self._drawings_visible
-    
-    def toggle_drawings_visibility(self) -> bool:
-        """Toggle drawings visibility. Returns new state."""
-        self._drawings_visible = not self._drawings_visible
-        self.update()
-        return self._drawings_visible
-    
-    # Annotation methods
-    def save_annotations(self) -> bool:
-        """Save annotations to database."""
-        # TODO: Implement annotation persistence
-        self._has_changes = False
+            # Prepare the neighbours, so turning the page is instant
+            for page in (visible[-1] + 1, visible[0] - 1):
+                if 0 <= page < self.page_count and not self._is_current(page, self._images.get(page)):
+                    self._render_now(page)
+                    break
+            else:
+                return
+        self._render_timer.start(0)
+
+    def _update_detail(self) -> bool:
+        """At high zoom, render the visible part of the page at full resolution."""
+        full = self._zoom * self.devicePixelRatioF()
+        page = self._page_at(self.viewport().rect().center())
+        if page is None or full <= self._render_scale(page) * 1.01:
+            self._detail = None
+            return False
+        inverse, _ = self._transform(page).inverted()
+        size = self._session.page_sizes[page]
+        whole = QRectF(0, 0, size.width(), size.height())
+        seen = inverse.mapRect(QRectF(self.viewport().rect())).intersected(whole)
+        key = (page, full, self._rotation)
+        if self._detail and self._detail[0] == key and self._detail[1].contains(seen):
+            return False
+        spare_x, spare_y = seen.width() * 0.2, seen.height() * 0.2
+        clip = seen.adjusted(-spare_x, -spare_y, spare_x, spare_y).intersected(whole)
+        self._detail = (key, clip, PageImage(self._session, page, full, self._rotation, clip))
         return True
-    
-    def save_as(self, file_path: str) -> bool:
-        """Save document with annotations to a new file."""
-        # TODO: Implement save as
-        return False
-    
-    def has_unsaved_changes(self) -> bool:
-        """Check if there are unsaved changes."""
-        return self._has_changes
-    
-    # Undo/redo methods
-    def can_undo(self) -> bool:
-        """Check if undo is available."""
-        return len(self._undo_stack) > 0
-    
-    def can_redo(self) -> bool:
-        """Check if redo is available."""
-        return len(self._redo_stack) > 0
-    
-    def undo(self) -> None:
-        """Undo the last action."""
-        if self._undo_stack:
-            action = self._undo_stack.pop()
-            self._redo_stack.append(action)
-            self._apply_undo_action(action)
-            self.update()
-    
-    def redo(self) -> None:
-        """Redo the last undone action."""
-        if self._redo_stack:
-            action = self._redo_stack.pop()
-            self._undo_stack.append(action)
-            self._apply_redo_action(action)
-            self.update()
-    
-    def _apply_undo_action(self, action: dict) -> None:
-        """Apply an undo action."""
-        # TODO: Implement undo logic
-        pass
-    
-    def _apply_redo_action(self, action: dict) -> None:
-        """Apply a redo action."""
-        # TODO: Implement redo logic
-        pass
-    
-    # Selection methods
-    def copy_selection(self) -> None:
-        """Copy selected text to clipboard."""
-        # TODO: Implement text selection copy
-        pass
-    
-    def select_all(self) -> None:
-        """Select all text on current page."""
-        # TODO: Implement select all
-        pass
-    
-    # Search methods
-    def show_find_dialog(self) -> None:
-        """Show the find dialog."""
-        # TODO: Implement find dialog
-        pass
-    
-    def find_next(self) -> None:
-        """Find next occurrence."""
-        # TODO: Implement find next
-        pass
-    
-    # Export/print methods
-    def show_export_dialog(self) -> None:
-        """Show export dialog."""
-        # TODO: Implement export dialog
-        pass
-    
-    def print_document(self) -> None:
-        """Print the document."""
-        # TODO: Implement printing
-        pass
-    
-    # Event handlers
-    def paintEvent(self, event: QPaintEvent) -> None:
-        """Handle paint event."""
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
-        # Draw background
-        painter.fillRect(self.rect(), QColor(64, 64, 64))
-        
-        # If lens tool is active, render split view
-        if self._lens_active and self._current_page in self._page_pixmaps:
-            self._draw_lens_view(painter)
+
+    # ------------------------------------------------------------------
+    # Painting
+    # ------------------------------------------------------------------
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self.viewport())
+        painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
+        painter.fillRect(event.rect(), CANVAS_COLOR)
+        if self._session is None:
             painter.end()
             return
-        
-        # Draw page
-        if self._current_page in self._page_pixmaps:
-            pixmap = self._page_pixmaps[self._current_page]
-            
-            # Calculate centered position with scroll offset
-            # X is always centered (no horizontal scroll for now)
-            x = (self.width() - pixmap.width()) // 2
-            
-            # Y position: center if page fits, otherwise apply scroll
-            if pixmap.height() <= self.height() - 20:
-                # Page fits vertically - center it
-                y = (self.height() - pixmap.height()) // 2
+        if self._tools.tool == "lens":
+            self._paint_lens(painter)
+            painter.end()
+            return
+        show_ink = self._tools.drawings_visible
+        skip = tuple(self._preview)
+        if self._editing:
+            skip += (self._editing[1].uid,)
+        stale = False
+        for page in self._visible_pages():
+            rect = self._page_rect(page)
+            if not rect.adjusted(0, 0, 5, 5).intersects(QRectF(event.rect())):
+                continue
+            painter.fillRect(rect.translated(4, 4), QColor(0, 0, 0, 60))
+            image = self._images.get(page)
+            if image is not None and image.rotation == self._rotation:
+                pixmap = image.pixmap(show_ink, skip)
+                painter.drawPixmap(rect, pixmap, QRectF(pixmap.rect()))
             else:
-                # Page doesn't fit - start from top with scroll offset
-                y = 20 - self._scroll_offset.y()
-            
-            # Draw shadow
-            shadow_rect = QRect(x + 4, y + 4, pixmap.width(), pixmap.height())
-            painter.fillRect(shadow_rect, QColor(0, 0, 0, 60))
-            
-            # Draw white page background
-            page_rect = QRect(x, y, pixmap.width(), pixmap.height())
-            painter.fillRect(page_rect, QColor(255, 255, 255))
-            
-            # Draw page content
-            painter.drawPixmap(x, y, pixmap)
-            
-            # Draw saved drawings for this page (if visible)
-            if self._drawings_visible:
-                self._draw_page_drawings(painter, x, y)
-            
-            # Draw annotations
-            self._draw_annotations(painter, x, y)
-            
-            # Draw current drawing in progress
-            if self._is_drawing:
-                self._draw_current_drawing(painter, x, y)
-        else:
-            # No page loaded - show loading message
-            painter.setPen(QColor(200, 200, 200))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Loading...")
-        
+                painter.fillRect(rect, QColor(255, 255, 255))
+            stale = stale or not self._is_current(page, image)
+            transform = self._transform(page)
+            detail = self._detail
+            if detail and detail[0] == (page, self._zoom * self.devicePixelRatioF(), self._rotation):
+                pixmap = detail[2].pixmap(show_ink, skip)
+                painter.drawPixmap(transform.mapRect(detail[1]), pixmap, QRectF(pixmap.rect()))
+            self._paint_overlays(painter, page, transform)
+        if stale:
+            if not self._render_timer.isActive():
+                # While zooming, show the scaled picture and wait for a pause
+                zooming = any(self._images.get(p) is not None for p in self._visible_pages())
+                self._render_timer.start(60 if zooming else 0)
+        elif not self._render_timer.isActive() and not self._action:
+            self._render_timer.start(40)
         painter.end()
-    
-    def _draw_lens_view(self, painter: QPainter) -> None:
-        """Draw the lens split-view with full page on left and zoomed section in center."""
-        pixmap = self._page_pixmaps[self._current_page]
-        widget_width = self.width()
-        widget_height = self.height()
-        
-        # Calculate layout: left panel (20% width) for thumbnail, center for zoomed view
-        left_panel_width = int(widget_width * 0.20)
-        center_panel_x = left_panel_width + 10  # Start of center panel with margin
-        center_panel_width = widget_width - center_panel_x - 10
-        
-        # === Left Panel: Full page thumbnail ===
-        # Scale pixmap to fit in left panel
-        margin = 10
-        available_width = left_panel_width - margin * 2
-        available_height = widget_height - margin * 2
-        
-        scale_w = available_width / pixmap.width()
-        scale_h = available_height / pixmap.height()
-        thumb_scale = min(scale_w, scale_h)
-        
-        thumb_width = int(pixmap.width() * thumb_scale)
-        thumb_height = int(pixmap.height() * thumb_scale)
-        thumb_x = margin + (available_width - thumb_width) // 2
-        thumb_y = margin + (available_height - thumb_height) // 2
-        
-        # Draw left panel background
-        painter.fillRect(0, 0, left_panel_width, widget_height, QColor(50, 50, 50))
-        
-        # Draw scaled thumbnail
-        thumb_pixmap = pixmap.scaled(thumb_width, thumb_height, 
-                                      Qt.AspectRatioMode.KeepAspectRatio,
-                                      Qt.TransformationMode.SmoothTransformation)
-        painter.drawPixmap(thumb_x, thumb_y, thumb_pixmap)
-        
-        # Draw border around thumbnail
+
+    def _paint_overlays(self, painter: QPainter, page: int, transform: QTransform) -> None:
+        """Everything above the page: search hits, selections, live drawing."""
+        for index, hit in enumerate(self._hits.get(page, ())):
+            current = self._hit == (page, index)
+            painter.fillRect(transform.mapRect(hit), QColor(255, 140, 0, 130) if current else QColor(255, 220, 0, 90))
+        if self._text_range and self._text_range[0] == page:
+            for rect in self._selected_text_rects():
+                painter.fillRect(transform.mapRect(rect), QColor(0, 120, 212, 90))
+        painter.save()
+        painter.setTransform(transform, True)
+        if self._press_page == page and self._live is not None:
+            self._live.paint(painter, multiply=True)
+        if self._selection_page == page:
+            for item in self._preview.values():
+                item.paint(painter, multiply=True)
+        painter.restore()
+        if self._selection_page == page:
+            self._paint_selection(painter, transform)
+            if self._action == "band":
+                painter.setPen(QPen(SELECTION_COLOR, 1))
+                painter.setBrush(QColor(0, 120, 212, 40))
+                painter.drawRect(transform.mapRect(self._band))
+
+    def _paint_selection(self, painter: QPainter, transform: QTransform) -> None:
+        items = self.selected_items()
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for item in items:
+            painter.setPen(QPen(SELECTION_COLOR, 1.2, Qt.PenStyle.DashLine))
+            painter.drawRect(transform.mapRect(item.bounds()))
+        if len(items) == 1:
+            painter.setPen(QPen(SELECTION_COLOR, 1.2))
+            painter.setBrush(QBrush(QColor(255, 255, 255)))
+            for point in items[0].handles().values():
+                painter.drawRect(QRectF(transform.map(point) - QPointF(4, 4), QSizeF(8, 8)))
+
+    # Lens -----------------------------------------------------------------
+
+    def _lens_layout(self) -> Tuple[QRectF, QRectF]:
+        """Thumbnail and zoomed panel rectangles."""
+        view = self.viewport().size()
+        left = view.width() * 0.20
+        size = self._view_size(self._page).scaled(
+            QSizeF(max(1.0, left - 20), max(1.0, view.height() - 50)), Qt.AspectRatioMode.KeepAspectRatio
+        )
+        thumb = QRectF(10 + (left - 20 - size.width()) / 2, (view.height() - size.height()) / 2,
+                       size.width(), size.height())
+        panel = QRectF(left + 20, 45, view.width() - left - 40, view.height() - 65)
+        return thumb, panel
+
+    def _paint_lens(self, painter: QPainter) -> None:
+        """Split view: the whole page on the left, a sharp close-up on the right."""
+        thumb, panel = self._lens_layout()
+        image = self._images.get(self._page)
+        if image is None or image.rotation != self._rotation:
+            image = self._render_now(self._page)
+        painter.fillRect(QRectF(0, 0, panel.left() - 10, self.viewport().height()), QColor(50, 50, 50))
+        pixmap = image.pixmap(self._tools.drawings_visible)
+        painter.drawPixmap(thumb, pixmap, QRectF(pixmap.rect()))
         painter.setPen(QPen(QColor(100, 100, 100), 1))
-        painter.drawRect(thumb_x - 1, thumb_y - 1, thumb_width + 2, thumb_height + 2)
-        
-        # === Calculate view position on original pixmap using normalized position ===
-        mouse_on_pixmap_x = self._lens_view_pos.x() * pixmap.width()
-        mouse_on_pixmap_y = self._lens_view_pos.y() * pixmap.height()
-        
-        # === Calculate zoomed view dimensions ===
-        # Width always fills the center panel, height shrinks with higher zoom
-        zoomed_display_width = center_panel_width - 20  # Leave some margin
-        
-        # Calculate how much of the original page width we're viewing
-        original_view_width = zoomed_display_width / self._lens_zoom
-        # Keep aspect ratio - height is proportional
-        original_view_height = original_view_width * (widget_height - 60) / zoomed_display_width
-        # But limit by zoom level - higher zoom = less height
-        original_view_height = min(original_view_height, pixmap.height() / self._lens_zoom)
-        
-        # Position of view rect on original (centered on view position)
-        view_left = mouse_on_pixmap_x - original_view_width / 2
-        view_top = mouse_on_pixmap_y - original_view_height / 2
-        
-        # Scale to thumbnail coordinates
-        thumb_view_x = thumb_x + view_left * thumb_scale
-        thumb_view_y = thumb_y + view_top * thumb_scale
-        thumb_view_w = original_view_width * thumb_scale
-        thumb_view_h = original_view_height * thumb_scale
-        
-        # Draw view rectangle indicator on thumbnail
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(thumb)
+
+        lens = self._tools.lens_zoom
+        page_size = self._view_size(self._page) / self._zoom  # rotated page in points
+        seen = QSizeF(min(page_size.width(), panel.width() / lens), min(page_size.height(), panel.height() / lens))
+        x = min(max(self._lens_pos.x() * page_size.width() - seen.width() / 2, 0), page_size.width() - seen.width())
+        y = min(max(self._lens_pos.y() * page_size.height() - seen.height() / 2, 0), page_size.height() - seen.height())
+        # Rotated view rectangle back to page coordinates
+        size = self._session.page_sizes[self._page]
+        back = QTransform()
+        back.translate(size.height() if self._rotation == 90 else size.width() if self._rotation == 180 else 0,
+                       size.height() if self._rotation == 180 else size.width() if self._rotation == 270 else 0)
+        back.rotate(self._rotation)
+        clip = back.inverted()[0].mapRect(QRectF(QPointF(x, y), seen))
+        scale = lens * self.devicePixelRatioF()
+        key = (self._page, self._rotation, scale, round(clip.x(), 1), round(clip.y(), 1), round(clip.width(), 1))
+        if self._lens_image is None or self._lens_image[0] != key:
+            self._lens_image = (key, PageImage(self._session, self._page, scale, self._rotation, clip))
+        pixmap = self._lens_image[1].pixmap(self._tools.drawings_visible)
+        shown = QRectF(0, 0, seen.width() * lens, seen.height() * lens)
+        shown.moveCenter(panel.center())
+        painter.drawPixmap(shown, pixmap, QRectF(pixmap.rect()))
+        painter.setPen(QPen(QColor(100, 100, 100), 2))
+        painter.drawRect(shown)
+
+        ratio = thumb.width() / page_size.width()
         painter.setPen(QPen(QColor(255, 100, 100), 2))
-        painter.setBrush(QBrush(QColor(255, 100, 100, 50)))
-        painter.drawRect(int(thumb_view_x), int(thumb_view_y), int(thumb_view_w), int(thumb_view_h))
-        
-        # === Center Panel: Zoomed view ===
-        # Draw center panel background
-        painter.fillRect(center_panel_x, 0, center_panel_width, widget_height, QColor(64, 64, 64))
-        
-        # Calculate the source rectangle to zoom
-        src_x = int(mouse_on_pixmap_x - original_view_width / 2)
-        src_y = int(mouse_on_pixmap_y - original_view_height / 2)
-        src_width = int(original_view_width)
-        src_height = int(original_view_height)
-        
-        # Clamp source rect to pixmap bounds
-        if src_x < 0:
-            src_x = 0
-        if src_y < 0:
-            src_y = 0
-        if src_x + src_width > pixmap.width():
-            src_width = pixmap.width() - src_x
-        if src_y + src_height > pixmap.height():
-            src_height = pixmap.height() - src_y
-        
-        if src_width > 0 and src_height > 0:
-            # Extract and scale the portion - width fills panel, height based on zoom
-            zoomed_portion = pixmap.copy(src_x, src_y, src_width, src_height)
-            scaled_width = int(src_width * self._lens_zoom)
-            scaled_height = int(src_height * self._lens_zoom)
-            
-            scaled_portion = zoomed_portion.scaled(
-                scaled_width,
-                scaled_height,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            
-            # Center the zoomed portion in the center panel
-            zoom_x = center_panel_x + (center_panel_width - scaled_portion.width()) // 2
-            zoom_y = (widget_height - scaled_portion.height()) // 2
-            
-            # Draw white background for zoomed area
-            painter.fillRect(zoom_x - 2, zoom_y - 2, 
-                           scaled_portion.width() + 4, scaled_portion.height() + 4, 
-                           QColor(255, 255, 255))
-            
-            # Draw zoomed content
-            painter.drawPixmap(zoom_x, zoom_y, scaled_portion)
-            
-            # Draw border
-            painter.setPen(QPen(QColor(100, 100, 100), 2))
-            painter.drawRect(zoom_x - 2, zoom_y - 2, 
-                           scaled_portion.width() + 4, scaled_portion.height() + 4)
-        
-        # Draw zoom level indicator
+        painter.setBrush(QColor(255, 100, 100, 50))
+        painter.drawRect(QRectF(thumb.x() + x * ratio, thumb.y() + y * ratio,
+                                seen.width() * ratio, seen.height() * ratio))
         painter.setPen(QColor(200, 200, 200))
-        font = painter.font()
-        font.setPointSize(12)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.drawText(center_panel_x + 10, 30, f"Zoom: {self._lens_zoom:.0f}x")
-        
-        # Draw instructions
-        font.setPointSize(10)
-        font.setBold(False)
-        painter.setFont(font)
-        painter.drawText(thumb_x, thumb_y + thumb_height + 20, "Click & drag to move")
-        
-        # Draw divider line between panels
-        painter.setPen(QPen(QColor(80, 80, 80), 2))
-        painter.drawLine(left_panel_width, 0, left_panel_width, widget_height)
+        painter.drawText(QPointF(panel.left(), 28), f"Zoom: {lens:.0f}x   Click or drag on the page, scroll to zoom")
 
-    def _draw_page_drawings(self, painter: QPainter, offset_x: int, offset_y: int) -> None:
-        """Draw saved drawings on the current page."""
-        if self._current_page not in self._page_drawings:
-            return
-        
-        for drawing in self._page_drawings[self._current_page]:
-            self._render_drawing(painter, drawing, offset_x, offset_y)
-    
-    def _render_drawing(self, painter: QPainter, drawing: dict, offset_x: int, offset_y: int) -> None:
-        """Render a single drawing."""
-        tool = drawing.get("tool")
-        color = drawing.get("color", QColor(255, 0, 0))
-        fill_color = drawing.get("fill_color", QColor(255, 255, 0, 128))
-        width = drawing.get("width", 2)
-        
-        pen = QPen(color)
-        pen.setWidth(width)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        
-        if tool == "draw":
-            # Freehand drawing - list of points
-            points = drawing.get("points", [])
-            if len(points) >= 2:
-                for i in range(1, len(points)):
-                    p1 = points[i - 1]
-                    p2 = points[i]
-                    painter.drawLine(
-                        p1.x() + offset_x, p1.y() + offset_y,
-                        p2.x() + offset_x, p2.y() + offset_y
-                    )
-        
-        elif tool == "rectangle":
-            rect = drawing.get("rect")
-            if rect:
-                adjusted_rect = QRect(
-                    rect.x() + offset_x,
-                    rect.y() + offset_y,
-                    rect.width(),
-                    rect.height()
-                )
-                painter.setBrush(QBrush(fill_color))
-                painter.drawRect(adjusted_rect)
-        
-        elif tool == "ellipse":
-            rect = drawing.get("rect")
-            if rect:
-                adjusted_rect = QRect(
-                    rect.x() + offset_x,
-                    rect.y() + offset_y,
-                    rect.width(),
-                    rect.height()
-                )
-                painter.setBrush(QBrush(fill_color))
-                painter.drawEllipse(adjusted_rect)
-        
-        elif tool == "line":
-            start = drawing.get("start")
-            end = drawing.get("end")
-            if start and end:
-                painter.drawLine(
-                    start.x() + offset_x, start.y() + offset_y,
-                    end.x() + offset_x, end.y() + offset_y
-                )
-        
-        elif tool == "arrow":
-            start = drawing.get("start")
-            end = drawing.get("end")
-            if start and end:
-                # Draw line
-                painter.drawLine(
-                    start.x() + offset_x, start.y() + offset_y,
-                    end.x() + offset_x, end.y() + offset_y
-                )
-                # Draw arrowhead
-                self._draw_arrowhead(painter, start, end, offset_x, offset_y)
-    
-    def _draw_arrowhead(self, painter: QPainter, start: QPoint, end: QPoint, offset_x: int, offset_y: int) -> None:
-        """Draw arrowhead at the end point."""
-        import math
-        
-        # Calculate angle
-        dx = end.x() - start.x()
-        dy = end.y() - start.y()
-        angle = math.atan2(dy, dx)
-        
-        # Arrow parameters
-        arrow_length = 15
-        arrow_angle = math.pi / 6  # 30 degrees
-        
-        # Calculate arrowhead points
-        x1 = end.x() - arrow_length * math.cos(angle - arrow_angle)
-        y1 = end.y() - arrow_length * math.sin(angle - arrow_angle)
-        x2 = end.x() - arrow_length * math.cos(angle + arrow_angle)
-        y2 = end.y() - arrow_length * math.sin(angle + arrow_angle)
-        
-        # Draw arrowhead lines
-        painter.drawLine(
-            end.x() + offset_x, end.y() + offset_y,
-            int(x1) + offset_x, int(y1) + offset_y
+    def _move_lens(self, pos: QPoint) -> None:
+        thumb, _ = self._lens_layout()
+        self._lens_pos = QPointF(
+            min(max((pos.x() - thumb.x()) / thumb.width(), 0), 1),
+            min(max((pos.y() - thumb.y()) / thumb.height(), 0), 1),
         )
-        painter.drawLine(
-            end.x() + offset_x, end.y() + offset_y,
-            int(x2) + offset_x, int(y2) + offset_y
-        )
-    
-    def _draw_current_drawing(self, painter: QPainter, offset_x: int, offset_y: int) -> None:
-        """Draw the current drawing in progress."""
-        pen = QPen(self._stroke_color)
-        pen.setWidth(self._stroke_width)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        
-        if self._current_tool == "draw" and self._draw_points:
-            # Freehand drawing - points are in page coordinates, add offset for display
-            for i in range(1, len(self._draw_points)):
-                p1 = self._draw_points[i - 1]
-                p2 = self._draw_points[i]
-                painter.drawLine(
-                    p1.x() + offset_x, p1.y() + offset_y,
-                    p2.x() + offset_x, p2.y() + offset_y
-                )
-        
-        elif self._current_tool in ("rectangle", "ellipse", "line", "arrow"):
-            if self._draw_start_pos and self._draw_end_pos:
-                start = self._draw_start_pos
-                end = self._draw_end_pos
-                
-                if self._current_tool == "rectangle":
-                    rect = QRect(start, end).normalized()
-                    painter.setBrush(QBrush(self._fill_color))
-                    painter.drawRect(rect)
-                
-                elif self._current_tool == "ellipse":
-                    rect = QRect(start, end).normalized()
-                    painter.setBrush(QBrush(self._fill_color))
-                    painter.drawEllipse(rect)
-                
-                elif self._current_tool == "line":
-                    painter.drawLine(start, end)
-                
-                elif self._current_tool == "arrow":
-                    painter.drawLine(start, end)
-                    # Draw preview arrowhead
-                    self._draw_arrowhead(painter, start, end, 0, 0)
+        self.viewport().update()
 
-    def _draw_annotations(self, painter: QPainter, offset_x: int, offset_y: int) -> None:
-        """Draw annotations on the current page."""
-        for annotation in self._annotations:
-            if annotation.page_number == self._current_page:
-                self._draw_annotation(painter, annotation, offset_x, offset_y)
-    
-    def _draw_annotation(
-        self,
-        painter: QPainter,
-        annotation: AnnotationBase,
-        offset_x: int,
-        offset_y: int,
-    ) -> None:
-        """Draw a single annotation."""
-        # TODO: Implement drawing for each annotation type
-        pass
-    
-    def _draw_current_path(
-        self,
-        painter: QPainter,
-        offset_x: int,
-        offset_y: int,
-    ) -> None:
-        """Draw the current drawing path (legacy, kept for compatibility)."""
-        if len(self._draw_points) < 2:
+    # ------------------------------------------------------------------
+    # Tools
+    # ------------------------------------------------------------------
+
+    def _on_tool_changed(self, tool: str) -> None:
+        self._finish_editor()
+        if self._session and tool == "highlighter" and self._text_range:
+            self.mark_selection("highlight")
+        if tool != "select":
+            self._clear_selection()
+        self._text_range = None
+        self._selection_bar.hide()
+        self._update_cursor()
+        self.viewport().update()
+
+    def _on_style_changed(self, prop: str) -> None:
+        """Color or width chosen while something is selected: apply it."""
+        items = self.selected_items()
+        if not items or self._session is None:
             return
-        
-        pen = QPen(self._stroke_color)
-        pen.setWidth(self._stroke_width)
-        painter.setPen(pen)
-        
-        for i in range(1, len(self._draw_points)):
-            p1 = self._draw_points[i - 1]
-            p2 = self._draw_points[i]
-            painter.drawLine(p1, p2)
-    
-    def _get_page_offset(self) -> tuple:
-        """Get the current page offset for coordinate conversion."""
-        if self._current_page not in self._page_pixmaps:
-            return 0, 0
-        
-        pixmap = self._page_pixmaps[self._current_page]
-        x = (self.width() - pixmap.width()) // 2
-        
-        if pixmap.height() <= self.height() - 20:
-            y = (self.height() - pixmap.height()) // 2
+        self.apply_style(prop, self._tools.style())
+
+    def apply_style(self, prop: str, style: Dict) -> None:
+        chosen = set(self._selected)
+
+        def restyled(item: InkItem) -> InkItem:
+            if item.uid not in chosen:
+                return item
+            if prop == "stroke" and style["stroke"]:
+                color = QColor(style["stroke"])
+                if item.kind in ("highlighter", "markup"):
+                    color.setAlpha(QColor(item.color).alpha())
+                return item.replace(color=color_str(color))
+            if prop == "fill" and (item.kind in BOX_KINDS or item.kind == "note"):
+                color = QColor(style["fill"])
+                if item.kind == "note":
+                    color.setAlpha(255)
+                return item.replace(fill=color_str(color))
+            if prop == "width":
+                if item.kind in TEXT_KINDS:
+                    return item.replace(font_size=float(style["width"])).fitted()
+                if item.kind != "markup":
+                    return item.replace(width=float(style["width"]))
+            return item
+
+        page = self._selection_page
+        self._session.edit(page, [restyled(item) for item in self._session.items(page)], "Change Style")
+
+    def _update_cursor(self, pos: Optional[QPoint] = None) -> None:
+        tool = self._tools.tool
+        view = self.viewport()
+        if self._action == "pan":
+            view.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif tool == "hand" or self._space_held:
+            view.setCursor(Qt.CursorShape.OpenHandCursor)
+        elif tool == "eraser":
+            view.setCursor(eraser_cursor())
+        elif tool == "text":
+            view.setCursor(Qt.CursorShape.IBeamCursor)
+        elif tool != "select":
+            view.setCursor(Qt.CursorShape.CrossCursor)
+        elif pos is None or self._session is None:
+            view.setCursor(Qt.CursorShape.ArrowCursor)
         else:
-            y = 20 - self._scroll_offset.y()
-        
-        return x, y
-    
-    def _screen_to_page_coords(self, pos: QPoint) -> QPoint:
-        """Convert screen coordinates to page coordinates."""
-        offset_x, offset_y = self._get_page_offset()
-        return QPoint(pos.x() - offset_x, pos.y() - offset_y)
-    
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Handle mouse press event."""
-        if event.button() == Qt.MouseButton.LeftButton:
-            # Handle lens tool - start dragging
-            if self._lens_active:
-                self._lens_dragging = True
-                self._update_lens_position(event.pos())
-                return
-            
-            if self._current_tool == "draw":
-                self._is_drawing = True
-                # Convert to page coordinates
-                page_pos = self._screen_to_page_coords(event.pos())
-                self._draw_points = [page_pos]
-            
-            elif self._current_tool in ("rectangle", "ellipse", "line", "arrow"):
-                self._is_drawing = True
-                self._draw_start_pos = event.pos()
-                self._draw_end_pos = event.pos()
-            
-            elif self._current_tool == "eraser":
-                # Try to erase drawing at click position
-                self._erase_at_position(event.pos())
-    
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Handle mouse move event."""
-        # Update lens position if lens tool is active and dragging
-        if self._lens_active:
-            if self._lens_dragging or event.buttons() & Qt.MouseButton.LeftButton:
-                self._update_lens_position(event.pos())
-            self.update()
+            view.setCursor(self._hover_cursor(pos))
+
+    def _hover_cursor(self, pos: QPoint) -> Qt.CursorShape:
+        page = self._page_at(pos)
+        if page is None:
+            return Qt.CursorShape.ArrowCursor
+        if self._handle_at(pos):
+            return Qt.CursorShape.SizeFDiagCursor
+        point = self._to_page(page, pos)
+        item = self._item_at(page, point)
+        if item is not None and item.kind != "markup":
+            return Qt.CursorShape.SizeAllCursor
+        if any(area.contains(point) for area, _, _ in self._links(page)):
+            return Qt.CursorShape.PointingHandCursor
+        if self._char_at(page, point, strict=True) is not None:
+            return Qt.CursorShape.IBeamCursor
+        return Qt.CursorShape.ArrowCursor
+
+    def _links(self, page: int):
+        cached = getattr(self, "_link_cache", None)
+        if cached is None or cached[0] != page:
+            self._link_cache = cached = (page, self._session.links(page))
+        return cached[1]
+
+    # Mouse ----------------------------------------------------------------
+
+    def mousePressEvent(self, event) -> None:
+        if self._session is None:
             return
-        
-        if self._is_drawing:
-            if self._current_tool == "draw":
-                # Add point in page coordinates
-                page_pos = self._screen_to_page_coords(event.pos())
-                self._draw_points.append(page_pos)
-            elif self._current_tool in ("rectangle", "ellipse", "line", "arrow"):
-                self._draw_end_pos = event.pos()
-            self.update()
-        elif self._current_tool == "eraser" and event.buttons() & Qt.MouseButton.LeftButton:
-            # Continue erasing while dragging
-            self._erase_at_position(event.pos())
-    
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        """Handle mouse release event."""
-        if event.button() == Qt.MouseButton.LeftButton:
-            # Handle lens tool - stop dragging
-            if self._lens_active:
-                self._lens_dragging = False
-                return
-            
-            if self._is_drawing:
-                self._is_drawing = False
-                self._finalize_drawing()
-    
-    def _update_lens_position(self, mouse_pos: QPoint) -> None:
-        """Update the lens view position based on mouse click/drag on the thumbnail."""
-        if self._current_page not in self._page_pixmaps:
+        self._finish_editor()
+        pos = event.position().toPoint()
+        self._press = self._last_mouse = pos
+        tool = self._tools.tool
+        if event.button() == Qt.MouseButton.MiddleButton or (
+            event.button() == Qt.MouseButton.LeftButton and (tool == "hand" or self._space_held)
+        ):
+            self._action = "pan"
+            self._link = self._link_at(pos) if tool == "hand" else None
+            self._update_cursor()
             return
-        
-        pixmap = self._page_pixmaps[self._current_page]
-        widget_width = self.width()
-        widget_height = self.height()
-        
-        # Calculate thumbnail bounds (same as in _draw_lens_view)
-        left_panel_width = int(widget_width * 0.25)
-        margin = 20
-        available_width = left_panel_width - margin * 2
-        available_height = widget_height - margin * 2
-        
-        scale_w = available_width / pixmap.width()
-        scale_h = available_height / pixmap.height()
-        thumb_scale = min(scale_w, scale_h)
-        
-        thumb_width = int(pixmap.width() * thumb_scale)
-        thumb_height = int(pixmap.height() * thumb_scale)
-        thumb_x = margin + (available_width - thumb_width) // 2
-        thumb_y = margin + (available_height - thumb_height) // 2
-        
-        # Check if click is on thumbnail
-        if (thumb_x <= mouse_pos.x() <= thumb_x + thumb_width and
-            thumb_y <= mouse_pos.y() <= thumb_y + thumb_height):
-            # Convert click to normalized position (0-1) on page
-            norm_x = (mouse_pos.x() - thumb_x) / thumb_width
-            norm_y = (mouse_pos.y() - thumb_y) / thumb_height
-            self._lens_view_pos = QPointF(
-                max(0.0, min(1.0, norm_x)),
-                max(0.0, min(1.0, norm_y))
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if tool == "lens":
+            thumb, _ = self._lens_layout()
+            if thumb.contains(QPointF(pos)):
+                self._action = "lens"
+                self._move_lens(pos)
+            return
+        page = self._page_at(pos)
+        if page is None:
+            self._clear_selection()
+            self._set_text_range(None)
+            return
+        self._press_page = page
+        self._press_point = point = self._to_page(page, pos)
+        radius = 1.0 / self._zoom
+        if tool in ("draw", "highlighter"):
+            self._action = "draw"
+            self._live = InkItem(
+                "pen" if tool == "draw" else "highlighter", [(point.x(), point.y())],
+                color=color_str(self._tools.stroke()), width=self._tools.width(),
             )
-    
-    def _erase_at_position(self, pos: QPoint) -> None:
-        """Erase drawing at the given position."""
-        if self._current_page not in self._page_drawings:
-            return
-        
-        page_pos = self._screen_to_page_coords(pos)
-        eraser_radius = 10
-        
-        # Find and remove drawings near the click position
-        drawings_to_remove = []
-        for i, drawing in enumerate(self._page_drawings[self._current_page]):
-            if self._is_point_near_drawing(page_pos, drawing, eraser_radius):
-                drawings_to_remove.append(i)
-        
-        # Remove in reverse order to maintain indices
-        for i in reversed(drawings_to_remove):
-            self._page_drawings[self._current_page].pop(i)
-            self._has_changes = True
-        
-        if drawings_to_remove:
-            self.update()
-    
-    def _is_point_near_drawing(self, point: QPoint, drawing: dict, radius: int) -> bool:
-        """Check if a point is near a drawing."""
-        tool = drawing.get("tool")
-        
-        if tool == "draw":
-            # Check if point is near any segment of the freehand drawing
-            points = drawing.get("points", [])
-            for p in points:
-                if abs(p.x() - point.x()) < radius and abs(p.y() - point.y()) < radius:
-                    return True
-        
-        elif tool in ("rectangle", "ellipse"):
-            rect = drawing.get("rect")
-            if rect:
-                # Check if point is near the rectangle/ellipse border
-                expanded_rect = rect.adjusted(-radius, -radius, radius, radius)
-                return expanded_rect.contains(point)
-        
-        elif tool in ("line", "arrow"):
-            start = drawing.get("start")
-            end = drawing.get("end")
-            if start and end:
-                # Check distance from point to line segment
-                return self._point_to_line_distance(point, start, end) < radius
-        
-        return False
-    
-    def _point_to_line_distance(self, point: QPoint, line_start: QPoint, line_end: QPoint) -> float:
-        """Calculate distance from point to line segment."""
-        import math
-        
-        dx = line_end.x() - line_start.x()
-        dy = line_end.y() - line_start.y()
-        
-        if dx == 0 and dy == 0:
-            return math.sqrt((point.x() - line_start.x())**2 + (point.y() - line_start.y())**2)
-        
-        t = max(0, min(1, ((point.x() - line_start.x()) * dx + (point.y() - line_start.y()) * dy) / (dx * dx + dy * dy)))
-        
-        proj_x = line_start.x() + t * dx
-        proj_y = line_start.y() + t * dy
-        
-        return math.sqrt((point.x() - proj_x)**2 + (point.y() - proj_y)**2)
-    
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        """Handle mouse wheel event."""
-        modifiers = event.modifiers()
-        
-        if modifiers == Qt.KeyboardModifier.ControlModifier:
-            # Zoom with Ctrl+Wheel
-            delta = event.angleDelta().y()
-            if delta > 0:
-                self.zoom_in()
+            self.viewport().update()
+        elif tool in SHAPES:
+            self._action = "draw"
+            self._live = InkItem(
+                tool, [(point.x(), point.y())] * 2, color=color_str(self._tools.stroke()),
+                fill=color_str(self._tools.fill()), width=self._tools.width(),
+            )
+        elif tool == "eraser":
+            self._action = "erase"
+            self._session.begin_live(page)
+            self._erase(pos)
+        elif tool in TEXT_KINDS:
+            existing = self._item_at(page, point)
+            if existing is not None and existing.kind in TEXT_KINDS:
+                self._edit_text(page, existing)
             else:
-                self.zoom_out()
+                self._new_text(page, point, tool)
+        elif tool == "select":
+            self._press_select(event, page, point, 5 * radius)
+
+    def _press_select(self, event, page: int, point: QPointF, _radius: float) -> None:
+        pos = event.position().toPoint()
+        handle = self._handle_at(pos)
+        if handle:
+            self._action, self._handle = "resize", handle
+            self._start_preview()
+            return
+        repeat = event.timestamp() - self._last_click_ms < QApplication.doubleClickInterval() * 1.5
+        self._last_click_ms = 0
+        item = self._item_at(page, point)
+        shift = bool(event.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+        if item is not None and item.kind != "markup":
+            self._set_text_range(None)
+            if page != self._selection_page:
+                self._clear_selection()
+            self._selection_page = page
+            if shift:
+                self._selected = [u for u in self._selected if u != item.uid] if item.uid in self._selected \
+                    else self._selected + [item.uid]
+            elif item.uid not in self._selected:
+                self._selected = [item.uid]
+            self._action = "click"
+            self.viewport().update()
+            self.state_changed.emit()
+            return
+        self._link = self._link_at(pos)
+        char = self._char_at(page, point, strict=True)
+        if repeat and char is not None:
+            self._select_line(page, char)  # third click
+            return
+        if not shift:
+            self._clear_selection()
+        self._set_text_range(None)
+        self._selection_page = page
+        if item is not None:  # text markup: a click selects it, a drag selects text
+            self._selected = [item.uid]
+            self.state_changed.emit()
+        if char is not None:
+            self._action = "text"
+            self._text_anchor = char
+        elif item is None:
+            self._action = "band"
+            self._band = QRectF(point, point)
+        self.viewport().update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._session is None:
+            return
+        pos = event.position().toPoint()
+        action = self._action
+        if not action:
+            if self._tools.tool == "select":
+                self._update_cursor(pos)
+            return
+        if action == "pan":
+            delta = pos - self._last_mouse
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
+        elif action == "lens":
+            self._move_lens(pos)
+        elif action == "draw":
+            self._extend_live(pos, event.modifiers())
+        elif action == "erase":
+            self._erase(pos)
+        elif action == "click" and (pos - self._press).manhattanLength() >= 4:
+            self._action = "move"
+            self._start_preview()
+        elif action == "text":
+            self._drag_text_selection(pos)
+        elif action == "band":
+            self._band = QRectF(self._press_point, self._to_page(self._press_page, pos)).normalized()
+            self.viewport().update()
+        if self._action in ("move", "resize"):
+            self._drag_preview(pos, event.modifiers())
+        self._last_mouse = pos
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._session is None or not self._action:
+            return
+        pos = event.position().toPoint()
+        action, self._action = self._action, ""
+        moved = (pos - self._press).manhattanLength() >= 4
+        if action == "draw":
+            self._finish_live()
+        elif action == "erase":
+            self._session.end_live("Erase")
+        elif action in ("move", "resize"):
+            preview, self._preview = self._preview, {}
+            page = self._selection_page
+            items = [preview.get(item.uid, item) for item in self._session.items(page)]
+            self._session.edit(page, items, "Move" if action == "move" else "Resize")
+        elif action == "band":
+            self._selected = [
+                item.uid for item in self._session.items(self._press_page)
+                if self._band.contains(item.rect()) and self._band.width() > 2
+            ]
+            self.state_changed.emit()
+        elif action == "text" and self._text_range:
+            self._place_selection_bar(show=True)
+        if self._link and not moved:
+            self._follow_link(self._link)
+        self._link = None
+        self._update_cursor(pos)
+        self.viewport().update()
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if self._session is None or event.button() != Qt.MouseButton.LeftButton or self._tools.tool != "select":
+            self.mousePressEvent(event)
+            return
+        page = self._page_at(event.position())
+        if page is None:
+            return
+        point = self._to_page(page, event.position())
+        item = self._item_at(page, point)
+        if item is not None and item.kind in TEXT_KINDS:
+            self._action = ""
+            self._edit_text(page, item)
+            return
+        char = self._char_at(page, point, strict=True)
+        if char is not None:
+            self._select_word(page, char)
+            self._last_click_ms = event.timestamp()
+
+    def _extend_live(self, pos: QPoint, modifiers) -> None:
+        if self._live is None:
+            return
+        item, page = self._live, self._press_page
+        point = self._to_page(page, pos, clamp=True)
+        before = item.bounds()
+        straight = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        if item.kind in PATH_KINDS:
+            if straight:
+                end = constrain_end("line", self._press_point, point)
+                self._live = item.replace(points=[item.points[0], (end.x(), end.y())])
+            else:
+                self._live = item.replace(points=item.points + [(point.x(), point.y())])
+                # Only the area around the last few points changes
+                tail = item.replace(points=self._live.points[-4:])
+                before = tail.bounds()
         else:
-            # Page navigation with wheel (single page view)
-            delta = event.angleDelta().y()
-            
-            if self._current_page in self._page_pixmaps:
-                pixmap = self._page_pixmaps[self._current_page]
-                
-                # Calculate how much the page exceeds the view
-                extra_height = pixmap.height() - self.height() + 40
-                
-                if extra_height > 0:
-                    # Page is taller than view - allow scrolling within page
-                    scroll_amount = 60
-                    new_y = self._scroll_offset.y()
-                    
-                    if delta > 0:  # Scroll up
-                        new_y -= scroll_amount
-                    else:  # Scroll down
-                        new_y += scroll_amount
-                    
-                    # Calculate scroll bounds (centered)
-                    min_scroll = -extra_height // 2
-                    max_scroll = extra_height // 2
-                    
-                    # Check if at boundary - change page
-                    if new_y < min_scroll - 30:
-                        if self._current_page > 0:
-                            self.go_to_previous_page()
-                            # Position at bottom of previous page
-                            QTimer.singleShot(50, self._scroll_to_bottom)
-                        return
-                    elif new_y > max_scroll + 30:
-                        if self._current_page < self._page_count - 1:
-                            self.go_to_next_page()
-                            # Position at top (already reset by go_to_page)
-                        return
-                    
-                    # Clamp to bounds
-                    new_y = max(min_scroll, min(new_y, max_scroll))
-                    self._scroll_offset.setY(new_y)
-                    self.update()
-                else:
-                    # Page fits in view - just change pages
-                    if delta > 0:
-                        if self._current_page > 0:
-                            self.go_to_previous_page()
-                    else:
-                        if self._current_page < self._page_count - 1:
-                            self.go_to_next_page()
-    
-    def _scroll_to_bottom(self) -> None:
-        """Scroll to bottom of current page."""
-        if self._current_page in self._page_pixmaps:
-            pixmap = self._page_pixmaps[self._current_page]
-            extra_height = pixmap.height() - self.height() + 40
-            if extra_height > 0:
-                self._scroll_offset.setY(extra_height // 2)
-                self.update()
-    
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        """Handle key press event."""
+            end = constrain_end(item.kind, self._press_point, point) if straight else point
+            self._live = item.replace(points=[item.points[0], (end.x(), end.y())])
+        after = before if item.kind in PATH_KINDS and not straight else self._live.bounds()
+        self.viewport().update(self._screen_rect(page, before.united(after)))
+
+    def _screen_rect(self, page: int, rect: QRectF) -> QRect:
+        return self._transform(page).mapRect(rect).toAlignedRect().adjusted(-3, -3, 3, 3)
+
+    def _finish_live(self) -> None:
+        item, self._live = self._live, None
+        if item is None:
+            return
+        rect = item.rect()
+        if item.kind in PATH_KINDS:
+            item = item.replace(points=simplify_points(item.points, 0.4 / self._zoom))
+        elif max(rect.width(), rect.height()) * self._zoom < 4:
+            return  # a click, not a drag
+        self._session.add(self._press_page, item)
+
+    def _erase(self, pos: QPoint) -> None:
+        # Also between mouse events, so that fast strokes do not skip anything
+        delta = pos - self._last_mouse
+        steps = max(1, int(max(abs(delta.x()), abs(delta.y())) / ERASER_RADIUS))
+        for step in range(1, steps + 1):
+            position = QPointF(self._last_mouse) + QPointF(delta) * (step / steps)
+            page = self._page_at(position)
+            if page is None:
+                continue
+            result = erase_items(
+                self._session.items(page), self._to_page(page, position),
+                ERASER_RADIUS / self._zoom, self._tools.partial_eraser,
+            )
+            if result is not None:
+                self._session.set_live(page, result)
+
+    # Selected drawings ------------------------------------------------------
+
+    def _item_at(self, page: int, point: QPointF) -> Optional[InkItem]:
+        if not self._tools.drawings_visible:
+            return None
+        for item in reversed(self._session.items(page)):
+            if item.hit(point, 4 / self._zoom):
+                return item
+        return None
+
+    def _handle_at(self, pos: QPoint) -> str:
+        items = self.selected_items()
+        if len(items) != 1:
+            return ""
+        transform = self._transform(self._selection_page)
+        for name, point in items[0].handles().items():
+            if (transform.map(point) - QPointF(pos)).manhattanLength() <= 10:
+                return name
+        return ""
+
+    def selected_items(self) -> List[InkItem]:
+        if self._session is None or not self._selected:
+            return []
+        chosen = set(self._selected)
+        return [
+            self._preview.get(item.uid, item)
+            for item in self._session.items(self._selection_page) if item.uid in chosen
+        ]
+
+    def _clear_selection(self) -> None:
+        if self._selected:
+            self._selected = []
+            self.viewport().update()
+            self.state_changed.emit()
+
+    def select_items(self, page: int, uids: List[str]) -> None:
+        """Select drawings and bring them into view."""
+        self._tools.set_tool("select")
+        self._selection_page, self._selected = page, list(uids)
+        items = self.selected_items()
+        if items:
+            self._ensure_visible(page, items[0].bounds())
+            self._selection_page, self._selected = page, list(uids)
+        self.viewport().update()
+        self.state_changed.emit()
+
+    def _start_preview(self) -> None:
+        self._originals = {item.uid: item for item in self.selected_items()}
+        self._preview = dict(self._originals)
+
+    def _drag_preview(self, pos: QPoint, modifiers) -> None:
+        point = self._to_page(self._selection_page, pos)
+        delta = point - self._press_point
+        if self._action == "move":
+            self._preview = {u: i.translated(delta.x(), delta.y()) for u, i in self._originals.items()}
+        else:
+            for uid, item in self._originals.items():
+                target = item.handles()[self._handle] + delta
+                if modifiers & Qt.KeyboardModifier.ShiftModifier and item.kind in LINE_KINDS:
+                    other = item.handles()["start" if self._handle == "end" else "end"]
+                    target = constrain_end("line", other, target)
+                self._preview[uid] = item.with_handle(self._handle, target)
+        self.viewport().update()
+
+    def delete_selection(self) -> None:
+        if not self._selected:
+            return
+        chosen, page = set(self._selected), self._selection_page
+        self._clear_selection()
+        self._session.edit(page, [i for i in self._session.items(page) if i.uid not in chosen], "Delete")
+
+    def _nudge(self, dx: float, dy: float) -> None:
+        chosen, page = set(self._selected), self._selection_page
+        self._session.edit(page, [
+            item.translated(dx, dy) if item.uid in chosen and item.kind != "markup" else item
+            for item in self._session.items(page)
+        ], "Move")
+
+    def _reorder(self, to_front: bool) -> None:
+        chosen, page = set(self._selected), self._selection_page
+        items = self._session.items(page)
+        inside = [i for i in items if i.uid in chosen]
+        others = [i for i in items if i.uid not in chosen]
+        self._session.edit(page, others + inside if to_front else inside + others, "Change Order")
+
+    def clear_page(self) -> None:
+        """Remove all drawings on the current page (can be undone)."""
+        if self._session.items(self._page):
+            self._clear_selection()
+            self._session.edit(self._page, [], "Clear Page")
+
+    # Text boxes and notes ----------------------------------------------------
+
+    def _new_text(self, page: int, point: QPointF, kind: str, text: str = "") -> None:
+        size = self._session.page_sizes[page]
+        width, height = (150.0, 80.0) if kind == "note" else (220.0, 24.0)
+        width, height = min(width, size.width()), min(height, size.height())
+        x = min(point.x(), size.width() - width)
+        y = min(point.y(), size.height() - height)
+        style = self._tools.style(kind)
+        item = InkItem(
+            kind, [(x, y), (x + width, y + height)],
+            color=style["stroke"] or "#ff1e1e1e", fill=style["fill"], width=1,
+            font_size=float(style["width"]), text=text,
+        ).fitted()
+        self._edit_text(page, item, is_new=True)
+
+    def _edit_text(self, page: int, item: InkItem, is_new: bool = False) -> None:
+        self._finish_editor()
+        if item.collapsed:
+            item = item.replace(style="")
+        self._clear_selection()
+        self._editing = (page, item, is_new)
+        editor = InlineTextEditor(self.viewport(), item, self._zoom)
+        editor.finished.connect(self._on_text_finished)
+        self._editor = editor
+        self._place_editor()
+        editor.show()
+        editor.setFocus()
+        if not is_new:
+            editor.selectAll()
+        self.viewport().update()
+
+    def _place_editor(self) -> None:
+        if self._editor is None or self._editing is None or self._session is None:
+            return
+        page, item, _ = self._editing
+        rect = self._transform(page).mapRect(item.rect())
+        height = max(rect.height() + 6, item.font_size * self._zoom * 1.6)
+        self._editor.setGeometry(int(rect.x()) - 2, int(rect.y()) - 2, int(rect.width()) + 4, int(height))
+
+    def _finish_editor(self) -> None:
+        if self._editor is not None:
+            self._editor.finish()
+
+    def _on_text_finished(self, text: str) -> None:
+        editor, self._editor = self._editor, None
+        (page, item, is_new), self._editing = self._editing, None
+        if editor is not None:
+            editor.hide()
+            editor.deleteLater()
+        items = self._session.items(page)
+        if is_new and text.strip():
+            self._session.edit(page, items + [item.replace(text=text).fitted()], "Add Text")
+        elif not is_new and not text.strip():
+            self._session.edit(page, [i for i in items if i.uid != item.uid], "Delete Text")
+        elif not is_new:
+            changed = item.replace(text=text).fitted()
+            if any(i.uid == item.uid and i.to_dict() != changed.to_dict() for i in items):
+                self._session.edit(page, [changed if i.uid == item.uid else i for i in items], "Edit Text")
+        self.setFocus()
+        self.viewport().update()
+
+    # Text selection ------------------------------------------------------------
+
+    def _char_at(self, page: int, point: QPointF, strict: bool) -> Optional[int]:
+        """Index of the character under (or, if not strict, nearest to) a point."""
+        best, best_distance = None, float("inf")
+        x, y = point.x(), point.y()
+        for index, char in enumerate(self._session.chars(page)):
+            dx = char.x0 - x if x < char.x0 else x - char.x1 if x > char.x1 else 0.0
+            dy = char.y0 - y if y < char.y0 else y - char.y1 if y > char.y1 else 0.0
+            if dx == 0 and dy == 0:
+                return index
+            distance = dx + dy * 6  # prefer the same line
+            if distance < best_distance:
+                best, best_distance = index, distance
+        return None if strict else best
+
+    def _set_text_range(self, value: Optional[Tuple[int, int, int]]) -> None:
+        if value != self._text_range:
+            self._text_range = value
+            self.viewport().update()
+            self.state_changed.emit()
+        if value is None:
+            self._selection_bar.hide()
+
+    def _drag_text_selection(self, pos: QPoint) -> None:
+        char = self._char_at(self._press_page, self._to_page(self._press_page, pos), strict=False)
+        if char is not None and (self._text_range or (pos - self._press).manhattanLength() >= 4):
+            self._selected = []
+            first, last = sorted((self._text_anchor, char))
+            self._set_text_range((self._press_page, first, last))
+
+    def _select_word(self, page: int, index: int) -> None:
+        chars = self._session.chars(page)
+        line = chars[index].line
+
+        def belongs(i: int) -> bool:
+            return 0 <= i < len(chars) and chars[i].line == line and (chars[i].text.isalnum() or chars[i].text in "_'-")
+
+        first = last = index
+        while belongs(first - 1) and belongs(index):
+            first -= 1
+        while belongs(last + 1) and belongs(index):
+            last += 1
+        self._set_text_range((page, first, last))
+        self._place_selection_bar(show=True)
+
+    def _select_line(self, page: int, index: int) -> None:
+        chars = self._session.chars(page)
+        same = [i for i, char in enumerate(chars) if char.line == chars[index].line]
+        self._set_text_range((page, same[0], same[-1]))
+        self._place_selection_bar(show=True)
+
+    def selected_text(self) -> str:
+        if not self._text_range:
+            return ""
+        page, first, last = self._text_range
+        chars = self._session.chars(page)[first:last + 1]
+        parts: List[str] = []
+        for previous, char in zip([None] + chars[:-1], chars):
+            if previous is not None and previous.line != char.line:
+                parts.append("\n")
+            parts.append(char.text)
+        return "".join(parts)
+
+    def _selected_text_rects(self) -> List[QRectF]:
+        """One rectangle per selected line."""
+        page, first, last = self._text_range
+        lines: Dict[int, QRectF] = {}
+        for char in self._session.chars(page)[first:last + 1]:
+            rect = QRectF(char.x0, char.y0, char.x1 - char.x0, char.y1 - char.y0)
+            lines[char.line] = lines[char.line].united(rect) if char.line in lines else rect
+        return list(lines.values())
+
+    def _place_selection_bar(self, show: bool = False) -> None:
+        if not self._text_range or not (show or self._selection_bar.isVisible()):
+            return
+        rects = self._selected_text_rects()
+        if not rects:
+            return
+        area = self._transform(self._text_range[0]).mapRect(rects[-1])
+        self._selection_bar.adjustSize()
+        view, bar = self.viewport().rect(), self._selection_bar.size()
+        x = min(max(4, int(area.right()) - bar.width() // 2), max(4, view.width() - bar.width() - 4))
+        y = int(area.bottom()) + 8
+        if y + bar.height() > view.height():
+            y = max(4, int(area.top()) - bar.height() - 8)
+        self._selection_bar.move(x, y)
+        self._selection_bar.show()
+        self._selection_bar.raise_()
+
+    def mark_selection(self, style: str) -> None:
+        """Highlight, underline or strike out the selected text."""
+        if not self._text_range:
+            return
+        page = self._text_range[0]
+        color = self._tools.stroke("highlighter") if style == "highlight" else self._tools.stroke("draw")
+        rects = [(r.x(), r.y(), r.width(), r.height()) for r in self._selected_text_rects()]
+        item = InkItem("markup", color=color_str(color), style=style, rects=rects, text=self.selected_text())
+        self._set_text_range(None)
+        self._session.add(page, item, style.title())
+
+    def note_from_selection(self) -> None:
+        """Start a sticky note next to the selected text and highlight it."""
+        if not self._text_range:
+            return
+        page = self._text_range[0]
+        last = self._selected_text_rects()[-1]
+        self.mark_selection("highlight")
+        self._new_text(page, QPointF(last.right() + 10, last.top()), "note")
+
+    def _link_at(self, pos) -> Optional[tuple]:
+        page = self._page_at(pos)
+        if page is None:
+            return None
+        point = self._to_page(page, pos)
+        return next((link for link in self._links(page) if link[0].contains(point)), None)
+
+    def _follow_link(self, link: tuple) -> None:
+        _, target, uri = link
+        if target is not None:
+            self.go_to_page(target)
+        elif uri.lower().startswith(("http://", "https://", "mailto:")):
+            QDesktopServices.openUrl(QUrl(uri))
+
+    # ------------------------------------------------------------------
+    # Editing commands
+    # ------------------------------------------------------------------
+
+    def can_undo(self) -> bool:
+        return bool(self._session and self._session.undo_stack.canUndo())
+
+    def can_redo(self) -> bool:
+        return bool(self._session and self._session.undo_stack.canRedo())
+
+    def undo(self) -> None:
+        self._finish_editor()
+        self._run_history(self._session.undo_stack.undo)
+
+    def redo(self) -> None:
+        self._finish_editor()
+        self._run_history(self._session.undo_stack.redo)
+
+    def _run_history(self, step) -> None:
+        """Undo or redo, then show the page where something changed."""
+        touched: List[int] = []
+
+        def remember(page: int) -> None:
+            touched.append(page)
+
+        self._session.page_changed.connect(remember)
+        step()
+        self._session.page_changed.disconnect(remember)
+        if touched and touched[0] not in self._visible_pages():
+            self.go_to_page(touched[0])
+
+    def _on_undo_index_changed(self, _index: int) -> None:
+        self.state_changed.emit()
+
+    def _on_page_edited(self, page: int) -> None:
+        if page == self._selection_page and self._selected:
+            existing = {item.uid for item in self._session.items(page)}
+            self._selected = [uid for uid in self._selected if uid in existing]
+        self.viewport().update()
+
+    def copy(self) -> None:
+        if self._editor is not None:
+            self._editor.copy()
+            return
+        if self._text_range:
+            QGuiApplication.clipboard().setText(self.selected_text())
+            self.status_message.emit("Text copied")
+            return
+        items = self.selected_items()
+        if items:
+            mime = QMimeData()
+            mime.setData(INK_MIME, json.dumps([item.to_dict() for item in items]).encode())
+            text = "\n".join(item.text for item in items if item.text)
+            if text:
+                mime.setText(text)
+            QGuiApplication.clipboard().setMimeData(mime)
+            self.status_message.emit(f"{len(items)} item(s) copied")
+
+    def cut(self) -> None:
+        if self._editor is not None:
+            self._editor.cut()
+        elif self._selected:
+            self.copy()
+            self.delete_selection()
+
+    def paste(self) -> None:
+        if self._editor is not None:
+            self._editor.paste()
+            return
+        mime = QGuiApplication.clipboard().mimeData()
+        page = self._page
+        if mime.hasFormat(INK_MIME):
+            items = [InkItem.from_dict(d, new_uid=True) for d in json.loads(bytes(mime.data(INK_MIME)))]
+            if not items:
+                return
+            bounds = QRectF()
+            for item in items:
+                bounds = bounds.united(item.rect())
+            # At the mouse if it is over a page, otherwise slightly offset
+            cursor = self.viewport().mapFromGlobal(QCursor.pos())
+            under = self._page_at(cursor) if self.viewport().rect().contains(cursor) else None
+            size = self._session.page_sizes[page if under is None else under]
+            if under is not None:
+                page = under
+                target = self._to_page(page, cursor) - QPointF(bounds.width() / 2, bounds.height() / 2)
+            else:
+                target = bounds.topLeft() + QPointF(12, 12)
+            x = max(0.0, min(target.x(), size.width() - bounds.width()))
+            y = max(0.0, min(target.y(), size.height() - bounds.height()))
+            items = [item.translated(x - bounds.x(), y - bounds.y()) for item in items]
+            self._session.edit(page, self._session.items(page) + items, "Paste")
+            self.select_items(page, [item.uid for item in items])
+        elif mime.hasText():
+            inverse_center = self._to_page(page, self.viewport().rect().center(), clamp=True)
+            self._new_text(page, inverse_center, "note", mime.text())
+
+    def select_all(self) -> None:
+        """All text on the page; with nothing to select, all drawings."""
+        if self._editor is not None:
+            self._editor.selectAll()
+            return
+        chars = self._session.chars(self._page)
+        self._tools.set_tool("select")
+        if chars:
+            self._set_text_range((self._page, 0, len(chars) - 1))
+            self._place_selection_bar(show=True)
+        else:
+            self._selection_page = self._page
+            self._selected = [item.uid for item in self._session.items(self._page)]
+            self.viewport().update()
+
+    # ------------------------------------------------------------------
+    # Pages of the file
+    # ------------------------------------------------------------------
+
+    def insert_page(self, style: str = "blank") -> None:
+        """Insert an empty page after the current one."""
+        if self._confirm_file_change("Insert an empty page after this one?"):
+            index = self._page + 1
+            self._change_file(lambda: self._session.insert_page(index, style))
+            self.go_to_page(index)
+
+    def delete_page(self) -> None:
+        if self._confirm_file_change(f"Delete page {self._page + 1}? This cannot be undone."):
+            self._change_file(lambda: self._session.delete_page(self._page))
+
+    def _confirm_file_change(self, question: str) -> bool:
+        reply = QMessageBox.question(
+            self, "Change PDF", f"{question}\n\nThis changes the file '{self._session.path.name}' itself."
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    def _change_file(self, change) -> None:
+        self._finish_editor()
+        try:
+            change()
+        except Exception as error:
+            QMessageBox.critical(self, "Change PDF", f"The PDF could not be changed:\n{error}")
+
+    # ------------------------------------------------------------------
+    # Finding
+    # ------------------------------------------------------------------
+
+    def find(self, text: str, backward: bool = False) -> None:
+        step = -1 if backward else 1
+        if text != self._find_term:
+            self.clear_find()
+            self._find_term = text
+            if not text:
+                return
+            order = range(self.page_count)
+            self._find_queue = deque([*order[self._page:], *order[:self._page]])
+            self._find_step = step
+            self._find_timer.start(0)
+        else:
+            self._go_to_hit(step)
+
+    def clear_find(self) -> None:
+        self._find_timer.stop()
+        self._find_queue.clear()
+        self._find_term = ""
+        self._hits.clear()
+        self._hit = None
+        self.viewport().update()
+
+    def _scan_for_matches(self) -> None:
+        for _ in range(4):
+            if not self._find_queue:
+                break
+            page = self._find_queue.popleft()
+            hits = self._session.find_on_page(page, self._find_term)
+            if hits:
+                self._hits[page] = hits
+                if self._find_step:
+                    step, self._find_step = self._find_step, 0
+                    self._go_to_hit(step)
+        if not self._find_queue:
+            self._find_timer.stop()
+            self._report_hits()
+            self.viewport().update()
+
+    def _go_to_hit(self, step: int) -> None:
+        flat = [(page, index) for page in sorted(self._hits) for index in range(len(self._hits[page]))]
+        if not flat:
+            if self._find_queue:
+                self._find_step = step
+            else:
+                self._report_hits()
+            return
+        if self._hit in flat:
+            self._hit = flat[(flat.index(self._hit) + step) % len(flat)]
+        else:
+            self._hit = next((hit for hit in flat if hit[0] >= self._page), flat[0])
+        page, index = self._hit
+        self._ensure_visible(page, self._hits[page][index])
+        self._report_hits()
+
+    def _report_hits(self) -> None:
+        total = sum(len(hits) for hits in self._hits.values())
+        if not total:
+            self.status_message.emit(f"'{self._find_term}' was not found")
+            return
+        flat = [(page, index) for page in sorted(self._hits) for index in range(len(self._hits[page]))]
+        position = flat.index(self._hit) + 1 if self._hit in flat else 1
+        more = "+" if self._find_queue else ""
+        self.status_message.emit(f"Match {position} of {total}{more}")
+
+    # ------------------------------------------------------------------
+    # Other events
+    # ------------------------------------------------------------------
+
+    def wheelEvent(self, event) -> None:
+        if self._session is None:
+            return
+        delta = event.pixelDelta() if not event.pixelDelta().isNull() else event.angleDelta() / 2
+        angle = event.angleDelta().y()
+        if self._tools.tool == "lens" and angle:
+            self._tools.lens_zoom = max(1.0, min(12.0, self._tools.lens_zoom + (1 if angle > 0 else -1)))
+            self.viewport().update()
+            return
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            if angle:
+                self.set_zoom(self._zoom * 1.0015 ** angle, event.position().toPoint())
+            return
+        dx, dy = delta.x(), delta.y()
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and not dx:
+            dx, dy = dy, 0
+        if dx:
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - dx)
+        if not dy:
+            return
+        bar = self.verticalScrollBar()
+        before = bar.value()
+        bar.setValue(before - dy)
+        if self._mode == "continuous" or bar.value() != before:
+            self._overscroll = 0
+            return
+        # Single page: scrolling past the edge turns the page
+        self._overscroll = self._overscroll + dy if self._overscroll * dy > 0 else dy
+        needed = 50 if bar.maximum() == 0 else 110
+        if abs(self._overscroll) >= needed:
+            step = -1 if self._overscroll > 0 else 1
+            self._overscroll = 0
+            if 0 <= self._page + step < self.page_count:
+                self.go_to_page(self._page + step, bottom=step < 0)
+
+    def viewportEvent(self, event) -> bool:
+        if event.type() == QEvent.Type.NativeGesture and self._session is not None:
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                self.set_zoom(self._zoom * (1 + event.value()), event.position().toPoint())
+                return True
+        return super().viewportEvent(event)
+
+    def keyPressEvent(self, event) -> None:
         key = event.key()
-        
-        if key == Qt.Key.Key_PageUp:
-            self.go_to_previous_page()
-        elif key == Qt.Key.Key_PageDown:
-            self.go_to_next_page()
-        elif key == Qt.Key.Key_Home:
-            self.go_to_first_page()
-        elif key == Qt.Key.Key_End:
-            self.go_to_last_page()
-        elif key == Qt.Key.Key_Plus:
-            self.zoom_in()
-        elif key == Qt.Key.Key_Minus:
-            self.zoom_out()
-        elif key == Qt.Key.Key_0:
-            self.zoom_reset()
+        bar = self.verticalScrollBar()
+        arrows = {
+            Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+            Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1),
+        }
+        if key == Qt.Key.Key_Space and not event.isAutoRepeat():
+            self._space_held = True
+            self._update_cursor()
+        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            self.delete_selection()
         elif key == Qt.Key.Key_Escape:
-            self._cancel_current_action()
+            if not self.cancel():
+                super().keyPressEvent(event)
+        elif key in arrows and self._selected:
+            step = 10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+            self._nudge(arrows[key][0] * step, arrows[key][1] * step)
+        elif key == Qt.Key.Key_Left:
+            self.go_to_previous_page()
+        elif key == Qt.Key.Key_Right:
+            self.go_to_next_page()
+        elif key == Qt.Key.Key_Up:
+            bar.setValue(bar.value() - 60)
+        elif key == Qt.Key.Key_Down:
+            bar.setValue(bar.value() + 60)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and len(self._selected) == 1:
+            item = self.selected_items()[0]
+            if item.kind in TEXT_KINDS:
+                self._edit_text(self._selection_page, item)
         else:
             super().keyPressEvent(event)
-    
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        """Handle resize event."""
+
+    def keyReleaseEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
+            self._space_held = False
+            self._update_cursor()
+        super().keyReleaseEvent(event)
+
+    def cancel(self) -> bool:
+        """Cancel the current action or selection. False if there was none."""
+        active = bool(self._action or self._selected or self._text_range or self._hits)
+        if self._action == "erase":
+            self._session.end_live("Erase")
+        self._action = ""
+        self._live = None
+        self._preview = {}
+        self._set_text_range(None)
+        self._clear_selection()
+        self.clear_find()
+        return active
+
+    def focusOutEvent(self, event) -> None:
+        self._space_held = False
+        self._update_cursor()
+        super().focusOutEvent(event)
+
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self.update()
-    
-    def _check_annotation_selection(self, pos: QPoint) -> None:
-        """Check if an annotation was clicked."""
-        # TODO: Implement annotation hit testing
-        pass
-    
-    def _finalize_drawing(self) -> None:
-        """Finalize a drawing operation and save it."""
-        # Initialize page drawings dict if needed
-        if self._current_page not in self._page_drawings:
-            self._page_drawings[self._current_page] = []
-        
-        offset_x, offset_y = self._get_page_offset()
-        
-        if self._current_tool == "draw":
-            if len(self._draw_points) < 2:
-                self._draw_points.clear()
-                return
-            
-            # Save freehand drawing (already in page coordinates)
-            drawing = {
-                "tool": "draw",
-                "points": list(self._draw_points),  # Copy the list
-                "color": QColor(self._stroke_color),
-                "width": self._stroke_width,
-            }
-            self._page_drawings[self._current_page].append(drawing)
-            self._draw_points.clear()
-        
-        elif self._current_tool in ("rectangle", "ellipse"):
-            if self._draw_start_pos and self._draw_end_pos:
-                # Convert to page coordinates
-                start_page = self._screen_to_page_coords(self._draw_start_pos)
-                end_page = self._screen_to_page_coords(self._draw_end_pos)
-                rect = QRect(start_page, end_page).normalized()
-                
-                if rect.width() > 5 and rect.height() > 5:
-                    drawing = {
-                        "tool": self._current_tool,
-                        "rect": rect,
-                        "color": QColor(self._stroke_color),
-                        "fill_color": QColor(self._fill_color),
-                        "width": self._stroke_width,
-                    }
-                    self._page_drawings[self._current_page].append(drawing)
-        
-        elif self._current_tool in ("line", "arrow"):
-            if self._draw_start_pos and self._draw_end_pos:
-                # Convert to page coordinates
-                start_page = self._screen_to_page_coords(self._draw_start_pos)
-                end_page = self._screen_to_page_coords(self._draw_end_pos)
-                
-                # Only save if line has some length
-                import math
-                length = math.sqrt((end_page.x() - start_page.x())**2 + (end_page.y() - start_page.y())**2)
-                if length > 5:
-                    drawing = {
-                        "tool": self._current_tool,
-                        "start": start_page,
-                        "end": end_page,
-                        "color": QColor(self._stroke_color),
-                        "width": self._stroke_width,
-                    }
-                    self._page_drawings[self._current_page].append(drawing)
-        
-        # Reset drawing state
-        self._draw_start_pos = None
-        self._draw_end_pos = None
-        self._has_changes = True
-        self.update()
-    
-    def _cancel_current_action(self) -> None:
-        """Cancel the current action."""
-        self._is_drawing = False
-        self._draw_points.clear()
-        self._draw_start_pos = None
-        self._draw_end_pos = None
-        self._selected_annotation = None
-        self.update()
+        self._relayout()
+
+    def contextMenuEvent(self, event) -> None:
+        if self._session is None:
+            return
+        page = self._page_at(event.pos())
+        menu = QMenu(self)
+        if self._text_range:
+            menu.addAction("Copy", self.copy)
+            menu.addAction("Highlight", lambda: self.mark_selection("highlight"))
+            menu.addAction("Underline", lambda: self.mark_selection("underline"))
+            menu.addAction("Strikeout", lambda: self.mark_selection("strikeout"))
+            menu.addAction("Add Note", self.note_from_selection)
+            menu.addSeparator()
+        elif page is not None:
+            point = self._to_page(page, event.pos())
+            item = self._item_at(page, point)
+            if item is not None:
+                if item.uid not in self._selected or page != self._selection_page:
+                    self._selection_page, self._selected = page, [item.uid]
+                    self.viewport().update()
+                self._fill_item_menu(menu, page, item)
+                menu.addSeparator()
+            else:
+                menu.addAction("Add Note Here", lambda: self._new_text(page, point, "note"))
+                menu.addAction("Add Text Here", lambda: self._new_text(page, point, "text"))
+        mime = QGuiApplication.clipboard().mimeData()
+        paste = menu.addAction("Paste", self.paste)
+        paste.setEnabled(mime.hasFormat(INK_MIME) or mime.hasText())
+        menu.addAction("Select All", self.select_all)
+        menu.addSeparator()
+        insert = menu.addMenu("Insert Page After This")
+        for name, style in (("Blank", "blank"), ("Lined", "lined"), ("Grid", "grid"), ("Dots", "dots")):
+            insert.addAction(name, lambda s=style: self.insert_page(s))
+        menu.addAction("Delete This Page...", self.delete_page).setEnabled(self.page_count > 1)
+        menu.exec(event.globalPos())
+
+    def _fill_item_menu(self, menu: QMenu, page: int, item: InkItem) -> None:
+        if item.kind in TEXT_KINDS:
+            menu.addAction("Edit Text", lambda: self._edit_text(page, item))
+        if item.kind == "note":
+            label = "Expand Note" if item.collapsed else "Collapse to Icon"
+            style = "" if item.collapsed else "collapsed"
+            menu.addAction(label, lambda: self._session.edit(page, [
+                i.replace(style=style) if i.uid == item.uid else i for i in self._session.items(page)
+            ], label))
+        if item.text:
+            menu.addAction("Copy Text", lambda: QGuiApplication.clipboard().setText(item.text))
+        menu.addAction("Copy", self.copy)
+        menu.addAction("Cut", self.cut)
+        menu.addAction("Delete", self.delete_selection)
+        menu.addAction("Bring to Front", lambda: self._reorder(True))
+        menu.addAction("Send to Back", lambda: self._reorder(False))
+
+    def sizeHint(self) -> QSize:
+        return QSize(800, 900)

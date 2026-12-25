@@ -15,13 +15,14 @@ from PyQt6.QtWidgets import (
     QLabel,
     QTextEdit,
     QPushButton,
-    QFrame,
     QDialogButtonBox,
     QComboBox,
     QGroupBox,
 )
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QImage, QPixmap
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QFont, QPixmap
+
+from ui.latex import LatexUnavailable, render_latex
 
 
 class EquationDialog(QDialog):
@@ -71,6 +72,9 @@ class EquationDialog(QDialog):
         self.setMinimumWidth(600)
         self.setMinimumHeight(450)
         
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._update_preview)
         self._setup_ui()
         self._connect_signals()
     
@@ -116,6 +120,7 @@ class EquationDialog(QDialog):
         self._preview_label.setStyleSheet("""
             QLabel {
                 background-color: white;
+                color: #1e1e1e;
                 border: 1px solid #cccccc;
                 padding: 20px;
             }
@@ -160,66 +165,26 @@ class EquationDialog(QDialog):
             self._latex_edit.setFocus()
     
     def _on_text_changed(self) -> None:
-        """Handle text change - auto preview with delay."""
-        pass  # Could add delayed auto-preview here
+        """Refresh the preview shortly after typing stops."""
+        self._preview_timer.start(350)
     
     def _update_preview(self) -> None:
         """Render and show preview."""
-        latex = self._latex_edit.toPlainText().strip()
+        latex = self.get_latex()
         if not latex:
-            self._preview_label.setText("Enter LaTeX code to preview")
+            self._preview_label.setText("Preview will appear here")
             return
-        
         try:
-            import matplotlib
-            matplotlib.use('Agg')
-            import matplotlib.pyplot as plt
-            from io import BytesIO
-            
-            fig, ax = plt.subplots(figsize=(0.01, 0.01))
-            ax.axis('off')
-            
-            # Render the LaTeX
-            text = ax.text(0.5, 0.5, f"${latex}$", 
-                          transform=ax.transAxes,
-                          fontsize=16,
-                          ha='center', va='center')
-            
-            # Get bounding box
-            fig.canvas.draw()
-            bbox = text.get_window_extent(fig.canvas.get_renderer())
-            
-            # Resize figure
-            fig.set_size_inches(bbox.width / fig.dpi + 0.4, bbox.height / fig.dpi + 0.4)
-            
-            # Save to buffer
-            buffer = BytesIO()
-            fig.savefig(buffer, format='png', dpi=150, 
-                       bbox_inches='tight', pad_inches=0.2,
-                       facecolor='white', edgecolor='none')
-            plt.close(fig)
-            
-            buffer.seek(0)
-            image = QImage()
-            image.loadFromData(buffer.getvalue())
-            
-            if not image.isNull():
-                pixmap = QPixmap.fromImage(image)
-                # Scale if too large
-                if pixmap.width() > 500:
-                    pixmap = pixmap.scaledToWidth(500, Qt.TransformationMode.SmoothTransformation)
-                self._preview_label.setPixmap(pixmap)
-            else:
-                self._preview_label.setText("Failed to render preview")
-                
-        except ImportError:
-            self._preview_label.setText(
-                "<b>Preview unavailable</b><br>"
-                "Install matplotlib for LaTeX preview:<br>"
-                "<code>pip install matplotlib</code>"
-            )
-        except Exception as e:
-            self._preview_label.setText(f"<b>Error:</b> {str(e)}")
+            pixmap = QPixmap.fromImage(render_latex(latex, font_size=16))
+        except LatexUnavailable as error:
+            self._preview_label.setText(str(error))
+            return
+        except ValueError as error:
+            self._preview_label.setText(f"Not valid yet: {error}")
+            return
+        if pixmap.width() > 500:
+            pixmap = pixmap.scaledToWidth(500, Qt.TransformationMode.SmoothTransformation)
+        self._preview_label.setPixmap(pixmap)
     
     def get_latex(self) -> str:
         """Get the entered LaTeX code."""

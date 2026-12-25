@@ -8,7 +8,7 @@ import hashlib
 import logging
 import threading
 
-import fitz
+from core.mupdf import fitz
 
 from core.error_types import (
     Result,

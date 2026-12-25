@@ -14,7 +14,7 @@ from PyQt6.QtCore import QSize, QRectF, QPointF, Qt, QByteArray, QBuffer
 from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor, QTransform
 from PyQt6.QtWidgets import QApplication
 
-import fitz
+from core.mupdf import fitz
 
 from core.error_types import (
     Result,

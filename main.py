@@ -2,10 +2,9 @@ from __future__ import annotations
 import sys
 import os
 from pathlib import Path
-from typing import Optional
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
-from PyQt6.QtCore import Qt, QDir
+from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QIcon
 
 
@@ -71,6 +70,11 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
     from services.search_service import SearchService
     from services.import_service import ImportService
     from services.export_service import ExportService
+    from services.annotation_store import AnnotationStore
+    from services.board_store import BoardStore
+    from services.library_service import LibraryService
+    from core.pdf_session import PdfSessionManager
+    from ui.tool_state import ToolState
     
     # Create session factory
     Session = sessionmaker(bind=engine)
@@ -102,8 +106,21 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
     # Initialize export service
     export_service = ExportService()
     
+    # Library, annotations, shared PDF sessions and whiteboards
+    library = LibraryService(repositories, library_path)
+    annotations = AnnotationStore(session)
+    sessions = PdfSessionManager(library, annotations)
+    boards = BoardStore(data_dir / "board_assets")
+    
     return {
         "repositories": repositories,
+        "library": library,
+        "annotations": annotations,
+        "sessions": sessions,
+        "boards": boards,
+        "tools": ToolState(),
+        "drafts_dir": data_dir / "drafts",
+        "build_dir": cache_dir / "build",
         "cache_service": cache_service,
         "search_service": search_service,
         "import_service": import_service,
@@ -118,7 +135,11 @@ def create_main_window(services: dict):
     
     window = MainWindow(services)
     window.setWindowTitle("Notepad++++++++++++++++++++++++++++++++++++++")
-    window.resize(1400, 900)
+    if not QSettings().contains("MainWindow/geometry"):
+        window.resize(1400, 900)
+    icon = Path(__file__).parent / "notepadplusplusplus.png"
+    if icon.exists():
+        window.setWindowIcon(QIcon(str(icon)))
     
     return window
 
@@ -148,6 +169,10 @@ def handle_exception(exc_type, exc_value, exc_traceback):
 
 def main():
     """Main application entry point."""
+    # Paths on the command line are relative to where the user is now,
+    # so resolve them before the working directory changes
+    arguments = [str(Path(arg).resolve()) for arg in sys.argv[1:] if Path(arg).exists()]
+    
     # Setup environment
     setup_environment()
     
@@ -162,7 +187,7 @@ def main():
     # Create application
     app = QApplication(sys.argv)
     app.setApplicationName("Notepad+++")
-    app.setApplicationVersion("1.0.0")
+    app.setApplicationVersion("2.0.0")
     app.setOrganizationName("Notepad+++")
     app.setOrganizationDomain("notepadplusplus.local")
     
@@ -183,13 +208,9 @@ def main():
         # Create main window
         window = create_main_window(services)
         window.show()
-        
-        # Handle command line arguments
-        if len(sys.argv) > 1:
-            for arg in sys.argv[1:]:
-                file_path = Path(arg)
-                if file_path.exists() and file_path.suffix.lower() == ".pdf":
-                    window.open_document(file_path)
+        window.restore_session()
+        for path in arguments:
+            window.open_path(path)
         
         # Run application
         result = app.exec()
