@@ -4,6 +4,7 @@
 // in page units (1 unit = 1 PDF point). Items are never changed in place: every
 // edit makes a new object, so undo only has to remember lists of items.
 
+import { commands, GRID, placeIn, shapeOf, traceFigure } from "./figures.js";
 import { clamp, distance, segmentDistance, simplify, uid } from "./geometry.js";
 
 const STEP = 3;
@@ -94,12 +95,41 @@ export class StrokeBuilder {
   }
 }
 
+const OFF = 0.1; // how far a drawn line may be from the curve through its points
+
+/**
+ * More points where a line turns between two samples: a curve through all of them. Without
+ * it, quick loops would be cut short and corners would lose their tips.
+ */
+export function dense(pts) {
+  const n = pts.length / STEP;
+  if (n < 3) return pts;
+  const out = [pts[0], pts[1], pts[2]], x = (i) => pts[i * STEP], y = (i) => pts[i * STEP + 1], bend = (i) => (i > 0 && i < n - 1 ? Math.hypot(x(i - 1) - 2 * x(i) + x(i + 1), y(i - 1) - 2 * y(i) + y(i + 1)) / 8 : 0);
+  for (let i = 0; i < n - 1; i++) {
+    const count = Math.min(10, Math.ceil(Math.sqrt(Math.max(bend(i), bend(i + 1)) / OFF)));
+    if (count > 1) {
+      // Centripetal Catmull-Rom spline: it passes the points and never makes loops of its own
+      const [ax, ay, dx, dy] = [x(i), y(i), x(i + 1), y(i + 1)], d2 = Math.hypot(dx - ax, dy - ay), d1 = i ? Math.hypot(ax - x(i - 1), ay - y(i - 1)) : 0, d3 = i < n - 2 ? Math.hypot(x(i + 2) - dx, y(i + 2) - dy) : 0;
+      let [bx, by, cx, cy] = [ax, ay, dx, dy];
+      if (d1 > 0) { const m = 2 * d1 + 3 * Math.sqrt(d1 * d2) + d2, k = 3 * Math.sqrt(d1) * (Math.sqrt(d1) + Math.sqrt(d2)); bx = (d1 * dx - d2 * x(i - 1) + m * ax) / k; by = (d1 * dy - d2 * y(i - 1) + m * ay) / k; }
+      if (d3 > 0) { const m = 2 * d3 + 3 * Math.sqrt(d3 * d2) + d2, k = 3 * Math.sqrt(d3) * (Math.sqrt(d3) + Math.sqrt(d2)); cx = (d3 * ax - d2 * x(i + 2) + m * dx) / k; cy = (d3 * ay - d2 * y(i + 2) + m * dy) / k; }
+      const p = pts[i * STEP + 2], q = pts[i * STEP + 5];
+      for (let k = 1; k < count; k++) {
+        const t = k / count, u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+        out.push(a * ax + b * bx + c * cx + d * dx, a * ay + b * by + c * cy + d * dy, p + (q - p) * t);
+      }
+    }
+    out.push(x(i + 1), y(i + 1), pts[i * STEP + 5]);
+  }
+  return out;
+}
+
 /**
  * Outline of a pen stroke as a closed path that can be filled. `path` is anything
  * with the drawing methods of a canvas, so the PDF export uses the same shape.
  */
-export function penPath(pts, width, path = new Path2D(), kind = undefined) {
-  const n = pts.length / STEP;
+export function penPath(samples, width, path = new Path2D(), kind = undefined) {
+  const pts = dense(samples), n = pts.length / STEP;
   if (n === 0) return path;
   const x = (i) => pts[i * STEP], y = (i) => pts[i * STEP + 1];
   const r = (i) => radiusAt(width, pts[i * STEP + 2], kind);
@@ -157,6 +187,19 @@ export function centerPath(pts, path = new Path2D()) {
   return path;
 }
 
+/**
+ * The pen trembles when it touches down and lifts off. A wide marker with straight ends
+ * would show that as hooks, so its ends follow the direction of the stroke.
+ */
+export function steadyEnds(pts, width) {
+  const n = pts.length / STEP, reach = width * 0.4, far = (i, k) => distance(pts[i * STEP], pts[i * STEP + 1], pts[k * STEP], pts[k * STEP + 1]) >= reach;
+  let first = 1, last = n - 2;
+  while (first < n && !far(first, 0)) first++;
+  while (last > 0 && !far(last, n - 1)) last--;
+  if (first > last || (first === 1 && last === n - 2)) return pts;
+  return [...pts.slice(0, STEP), ...pts.slice(first * STEP, (last + 1) * STEP), ...pts.slice(-STEP)];
+}
+
 function shapePath(item, path = new Path2D()) {
   const { x, y, w, h } = item;
   if (item.s === "ellipse") {
@@ -168,6 +211,8 @@ function shapePath(item, path = new Path2D()) {
     for (const [ax, ay, bx, by] of tableLines(item)) { path.moveTo(ax, ay); path.lineTo(bx, by); }
   } else if (item.s === "axes") {
     for (const [[ax, ay], [bx, by]] of axesOf(item)) arrow(path, ax, ay, bx, by, item.w0);
+  } else if (item.s === "wire") {
+    item.poly.forEach(([px, py], i) => (i ? path.lineTo(px, py) : path.moveTo(px, py)));
   } else if (item.s === "polygon") {
     item.poly.forEach(([px, py], i) => (i ? path.lineTo(px, py) : path.moveTo(px, py)));
     path.closePath();
@@ -203,7 +248,7 @@ const tableLines = ({ x, y, w, h, r, k }) => [
 const axesOf = ({ x, y, w, h }) => [[[x, y + h / 2], [x + w, y + h / 2]], [[x + w / 2, y + h], [x + w / 2, y]]];
 
 export function trace(item, path) {
-  return item.t === "pen" ? penPath(item.pts, item.w, path, item.k) : isStroke(item) ? centerPath(item.pts, path) : shapePath(item, path);
+  return item.t === "pen" ? penPath(item.pts, item.w, path, item.k) : isStroke(item) ? centerPath(item.t === "marker" ? steadyEnds(item.pts, item.w) : item.pts, path) : item.t === "fig" ? traceFigure(item, shapeOf(item)?.d || "", path) : shapePath(item, path);
 }
 
 export function pathOf(item) {
@@ -224,7 +269,7 @@ export function boundsOf(item) {
     for (const [x, y] of points) {
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
     }
-    const pad = (item.poly ? item.w0 * (item.s === "arrow" ? 3 : 1) : item.w * (item.k === "brush" ? 1.3 : 0.8)) + 0.5;
+    const pad = (item.poly ? item.w0 * (item.s === "arrow" ? 3 : 1) : item.w * (item.k === "brush" ? 1.3 : 0.8)) + 1;
     bounds = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
   } else if (item.t === "shape") {
     bounds = { x: item.x - item.w0, y: item.y - item.w0, w: item.w + 2 * item.w0, h: item.h + 2 * item.w0 };
@@ -232,6 +277,23 @@ export function boundsOf(item) {
     bounds = { x: item.x, y: item.y, w: item.w, h: item.h };
   }
   return (entry.bounds = bounds);
+}
+
+/** A figure as short straight lines, to find out what is touched. */
+function linesOf(item) {
+  let entry = cache.get(item);
+  if (!entry) cache.set(item, (entry = {}));
+  if (entry.lines) return entry.lines;
+  const lines = [];
+  let [x, y, sx, sy] = [0, 0, 0, 0];
+  const go = (nx, ny) => { lines.push([x, y, nx, ny]); [x, y] = [nx, ny]; }, curve = (at) => { for (let i = 1; i <= 6; i++) go(...at(i / 6)); };
+  trace(item, {
+    moveTo: (a, b) => { [x, y, sx, sy] = [a, b, a, b]; }, lineTo: go, closePath: () => go(sx, sy),
+    quadraticCurveTo: (a, b, c, d) => { const [ox, oy] = [x, y]; curve((t) => [(1 - t) ** 2 * ox + 2 * t * (1 - t) * a + t * t * c, (1 - t) ** 2 * oy + 2 * t * (1 - t) * b + t * t * d]); },
+    bezierCurveTo: (a, b, c, d, e, f) => { const [ox, oy] = [x, y]; curve((t) => { const u = 1 - t; return [u ** 3 * ox + 3 * u * u * t * a + 3 * u * t * t * c + t ** 3 * e, u ** 3 * oy + 3 * u * u * t * b + 3 * u * t * t * d + t ** 3 * f]; }); },
+    arc: (cx, cy, r) => { [x, y] = [cx + r, cy]; for (let i = 1; i <= 12; i++) go(cx + r * Math.cos((i * Math.PI) / 6), cy + r * Math.sin((i * Math.PI) / 6)); },
+  });
+  return (entry.lines = lines);
 }
 
 export function hits(item, x, y, radius) {
@@ -246,6 +308,7 @@ export function hits(item, x, y, radius) {
     return false;
   }
   if (item.t === "alt") return false; // frames of versions are used through their buttons
+  if (item.t === "fig" && shapeOf(item)?.flat) return linesOf(item).some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) <= radius + 1);
   if (item.t !== "shape") return true;
   const reach = radius + item.w0 / 2;
   if (item.poly) {
@@ -265,6 +328,41 @@ export function hits(item, x, y, radius) {
   const rx = Math.max(item.w / 2, 0.1), ry = Math.max(item.h / 2, 0.1);
   const d = Math.hypot((x - item.x - rx) / rx, (y - item.y - ry) / ry);
   return Math.abs(d - 1) * Math.min(rx, ry) <= reach;
+}
+
+/** Where wires can be connected: the pins of figures, and the ends and corners of wires. */
+export function connections(item) {
+  if (item.s === "wire") return item.poly;
+  const f = item.t === "fig" && shapeOf(item);
+  if (!f || f.flat) return [];
+  const at = placeIn(item, f);
+  return pinsOf(f).map(([x, y]) => at(x, y));
+}
+
+const pins = new Map();
+/** Pins are lines that end at the edge of a figure and lead straight into it. */
+function pinsOf(f) {
+  let found = pins.get(f.id);
+  if (found) return found;
+  pins.set(f.id, (found = []));
+  let [x, y] = [0, 0], start = 0;
+  for (const [c, ...v] of commands(f.d)) {
+    if (c === "M") start = found.length;
+    if (c === "Z") found.length = start; // an outline, not a line that ends
+    if (c === "Z" || c === "O") continue;
+    const [px, py] = [x, y];
+    [x, y] = c === "H" ? [v[0], y] : c === "V" ? [x, v[0]] : v.slice(-2);
+    if (c === "H") for (const end of [px, x]) if (end === 0 || end === f.w) found.push([end, y]);
+    if (c === "V") for (const end of [py, y]) if (end === 0 || end === f.h) found.push([x, end]);
+  }
+  return found;
+}
+
+/** The nearest connection, or else the nearest point of the grid. */
+export function snapped(items, x, y, reach = 9) {
+  let best = null, closest = reach;
+  for (const item of items) for (const [px, py] of connections(item)) { const d = distance(px, py, x, y); if (d < closest) [best, closest] = [[px, py], d]; }
+  return best || [Math.round(x / GRID) * GRID, Math.round(y / GRID) * GRID];
 }
 
 /** Rub out part of a stroke. Returns null if untouched, else what is left of it. */

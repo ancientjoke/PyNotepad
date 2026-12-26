@@ -83,6 +83,14 @@ export async function shareText(title, text) {
   else copyText(text);
 }
 
+/** Android can draw the line under the pen by itself, several pictures sooner than the page. */
+export const nativePen = {
+  there: Boolean(native?.penStyle),
+  style: (style) => native.penStyle(JSON.stringify(style)),
+  done: () => native.penDone(),
+  stop: () => native.penStop(),
+};
+
 /** The bars of the system get the same color as the app. */
 export const shellTheme = (light) => native?.setLight?.(light);
 

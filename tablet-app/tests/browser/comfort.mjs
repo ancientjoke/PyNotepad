@@ -7,6 +7,8 @@ const start = async (kind = "New Notebook", options) => { const t = await launch
 
 export async function favorite_pens_and_chosen_tools() {
   const t = await start();
+  await t.click("Saved Pens");
+  await t.click("Always Show at the Side");
   const [x, y] = await t.at(150, 150);
   await t.click("Favorite 3");
   await t.pen(line(x, y, x + 100, y));
@@ -243,4 +245,18 @@ export async function new_notes_get_a_name() {
   await t.click("OK");
   await t.page.locator(".card", { hasText: "Linear Algebra" }).first().waitFor();
   await done(t);
+}
+
+export async function library_fills_the_screen() {
+  for (const [width, height] of [[1280, 800], [834, 1112]]) {
+    const t = await launch({ width, height });
+    await t.page.evaluate(async () => { for (let i = 0; i < 3; i++) { await npp.create("notebook"); await npp.showLibrary(); } });
+    await t.wait(400);
+    const boxes = await t.page.evaluate(() => [".side", ".grid", ".library .bar", ".library .search"].map((s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); }));
+    const [side, grid, bar, search] = boxes;
+    assert.ok(side[0] === 0 && side[1] === 0 && side[3] === height, `the list of collections: ${side}`);
+    assert.ok(grid[0] === side[2] && grid[2] === width && grid[3] === height && grid[1] < 200, `the notes: ${grid}`);
+    assert.ok(bar[1] === 0 && bar[0] === side[2] && search[1] < 60, `the search: ${bar} ${search}`);
+    await done(t);
+  }
 }

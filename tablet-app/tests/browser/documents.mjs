@@ -237,7 +237,6 @@ export async function split_view_and_pages() {
   let s = await t.state();
   assert.equal(s.title, "Notebook", "touching a side makes it active");
   assert.equal(s.items.length, 1, "and draws there right away");
-  await t.click("More");
   await t.click("Close Other Side");
   assert.equal(await t.page.locator(".pane").count(), 1);
   await t.click("Pages");

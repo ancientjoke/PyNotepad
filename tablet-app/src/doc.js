@@ -1,6 +1,7 @@
 // A document: pages stacked below each other, or one endless board.
 // Items on pages use page coordinates, items on boards use board coordinates.
 
+import { Atlas } from "./atlas.js";
 import { contains, uid, union } from "./geometry.js";
 import { boundsOf, packed } from "./ink.js";
 import { cloned } from "./versions.js";
@@ -32,6 +33,8 @@ export class Doc {
     this.writing = content.writing || {}; // recognised handwriting: page id -> [{ text, box }]
     this.texts = content.texts || {}; // text of imported PDF pages: page id -> text
     this.marks = content.marks || []; // bookmarked page ids
+    this.columns = content.columns || 1; // pages side by side
+    this.spots = content.spots || []; // bookmarked places of a whiteboard: { id, x, y, w, h }
     this.revealed = new Set(content.revealed || []); // covers that are lifted at the moment
     this.exam = content.exam || null; // questions to practice, see exam.js
     this.audio = content.audio || []; // recordings: { id, file, name, length, at }
@@ -42,8 +45,8 @@ export class Doc {
   }
 
   get content() {
-    const { layout, pages, items, view, writing, texts, marks, audio, revealed, exam } = this;
-    return { layout, pages, items, view, writing, texts, marks, audio, revealed: [...revealed], exam };
+    const { layout, pages, items, view, writing, texts, marks, audio, revealed, exam, columns, spots } = this;
+    return { layout, pages, items, view, writing, texts, marks, audio, revealed: [...revealed], exam, columns, spots };
   }
 
   get isBoard() {
@@ -54,12 +57,19 @@ export class Doc {
   arrange() {
     this.rects = new Map();
     let y = 0;
-    for (const page of this.pages) {
-      this.rects.set(page.id, { x: -page.w / 2, y, w: page.w, h: page.h });
-      y += page.h + GAP;
+    for (let i = 0; i < this.pages.length; i += this.columns) {
+      const row = this.pages.slice(i, i + this.columns), space = 8;
+      // A short last row starts on the left like the others
+      const width = Math.max(row.reduce((sum, p) => sum + p.w + space, -space), i ? this.rowWidth : 0);
+      this.rowWidth = width;
+      let x = -width / 2;
+      for (const page of row) {
+        this.rects.set(page.id, { x, y, w: page.w, h: page.h });
+        x += page.w + space;
+      }
+      y += Math.max(...row.map((p) => p.h)) + GAP;
     }
   }
-
   origin(pageId) {
     return this.rects.get(pageId) || { x: 0, y: 0 };
   }
@@ -68,9 +78,16 @@ export class Doc {
     return this.pages.find((p) => contains(this.rects.get(p.id), x, y)) || null;
   }
 
-  /** The page at a height, even if the point is next to it or in a gap. */
-  nearestPage(y) {
-    return this.pages.find((p) => y < this.rects.get(p.id).y + p.h + GAP / 2) || this.pages[this.pages.length - 1] || null;
+  /** The page at a point, even if it is next to it or in a gap. */
+  nearestPage(y, x = -Infinity) {
+    const row = this.pages.findIndex((p) => y < this.rects.get(p.id).y + p.h + GAP / 2), first = row < 0 ? Math.floor((this.pages.length - 1) / this.columns) * this.columns : row - (row % this.columns);
+    const pages = this.pages.slice(first, first + this.columns);
+    return pages.find((p) => x < this.rects.get(p.id).x + p.w + 4) || (x === Infinity || x > 0 ? pages[pages.length - 1] : pages[0]) || null;
+  }
+
+  /** Where everything is, always up to date with the items. */
+  get atlas() {
+    return (this.atlas_ ??= new Atlas()).follow(this.items);
   }
 
   itemsOn(pageId) {
@@ -84,9 +101,9 @@ export class Doc {
 
   /** Everything there is, in world coordinates. */
   extent() {
+    if (this.isBoard) return this.atlas.extent;
     let box = null;
     for (const rect of this.rects.values()) box = union(box, rect);
-    if (this.isBoard) for (const item of this.items) box = union(box, this.worldBounds(item));
     return box;
   }
 

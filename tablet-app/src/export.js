@@ -6,8 +6,10 @@ import {
   setStrokingColor, StandardFonts, stroke, beginText, endText, setFontAndSize, setTextMatrix, showText, drawObject,
 } from "pdf-lib";
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from "fflate";
+import { Atlas } from "./atlas.js";
 import { Doc } from "./doc.js";
 import { loadElements, saveElements } from "./elements.js";
+import { placeIn, shapeOf } from "./figures.js";
 import { grow, uid } from "./geometry.js";
 import { round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
@@ -37,6 +39,11 @@ class PdfPath {
     const [ax, ay] = this.at;
     this.ops.push(appendBezierCurve(ax + ((cx - ax) * 2) / 3, ay + ((cy - ay) * 2) / 3, x + ((cx - x) * 2) / 3, y + ((cy - y) * 2) / 3, x, y));
     this.at = [x, y];
+  }
+
+  bezierCurveTo(...p) {
+    this.ops.push(appendBezierCurve(...p));
+    this.at = p.slice(-2);
   }
 
   arc(x, y, r, from, to) {
@@ -70,6 +77,8 @@ class PdfPath {
   }
 }
 
+const ruler = document.createElement("canvas").getContext("2d");
+const widthOf = (item) => { ruler.font = fontOf({ ...item, b: item.b || item.t === "title" }); return ruler.measureText(item.text).width; };
 const colorOf = (hex) => rgb(...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255));
 
 /** The opposite of a matrix [a, b, c, d, e, f]. */
@@ -135,6 +144,10 @@ class PdfPainter {
       const path = new PdfPath();
       trace(item, path);
       ops.push(setStrokingColor(colorOf(item.c)), setLineWidth(item.w), setLineCap(item.b ? 0 : 1), setLineJoin(1), ...path.ops, stroke());
+    } else if (item.t === "fig") {
+      ops.push(...(await this.figure(page, item)));
+    } else if (item.t === "title") {
+      ops.push(...(await this.text(page, { ...item, t: "text", b: true, x: item.x + (item.w - widthOf(item)) / 2, w: widthOf(item) + 4 })));
     } else if (item.t === "marker" || item.t === "shape") {
       const path = new PdfPath(), width = item.w0 ?? item.w;
       trace(item, path);
@@ -155,6 +168,20 @@ class PdfPainter {
       ops.push(...(await this.picture(page, item, item.t === "image" ? item.file : await this.card(item))));
     }
     page.pushOperators(...ops, popGraphicsState());
+  }
+
+  async figure(page, item) {
+    const f = shapeOf(item), path = new PdfPath();
+    if (!f) return [];
+    trace(item, path);
+    const ops = [setStrokingColor(colorOf(item.c)), setFillingColor(colorOf(item.c)), setLineWidth(item.w0 * (f.k || 1)), setLineCap(1), setLineJoin(1), ...path.ops, f.f ? fill() : stroke()];
+    const at = placeIn(item, f), words = (f.t || []).map(([text, x, y, size, align, b]) => ({ text, place: at(x, y), size: size * at.scale, align: item.r || item.m ? "center" : align, b }));
+    if (item.cap) words.push(item.w >= item.h ? { text: item.cap, place: [item.x + item.w / 2, item.y - 9], size: 13, align: "center" } : { text: item.cap, place: [item.x + item.w + 4, item.y + item.h / 2], size: 13, align: "left" });
+    for (const { text, place: [x, y], size, align, b } of words) {
+      const w = widthOf({ text, size, b });
+      ops.push(...(await this.text(page, { t: "text", text, size, b, c: item.c, x: align === "center" ? x - w / 2 : align === "right" ? x - w : x, y: y - size * 0.6, w: w + 4 })));
+    }
+    return ops;
   }
 
   async text(page, item) {
@@ -249,7 +276,7 @@ class PdfPainter {
     const page = item.t === "pdf" ? doc?.pages[item.page] : null;
     if (page?.pdf) await preparePdfPicture(page.pdf, item.w * scale);
     if (page) await loadImages(doc.itemsOn(page.id));
-    const only = { isBoard: true, items: [item] };
+    const only = { isBoard: true, items: [item], atlas: new Atlas().follow([item]) };
     return canvasBlob(paint(only, item, scale, { linked: this.linked, grid: false }), "image/jpeg");
   }
 }

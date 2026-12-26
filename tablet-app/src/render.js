@@ -4,12 +4,14 @@ import { grow, intersects } from "./geometry.js";
 import { boundsOf, pathOf } from "./ink.js";
 import { pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
 import { goodRange, parseFormula, tick } from "./formula.js";
+import { placeIn, shapeOf } from "./figures.js";
 import { store } from "./store.js";
 
-export const CANVAS = { light: "#e9ebee", dark: "#121314" };
+export const CANVAS = { light: "#e9ebee", dark: "#131416" };
 export const HEADER = 30;
 export const BLACK = "#1e1e1e";
 const BOARD = { light: "#ffffff", dark: "#1c1d20" };
+const TABLE = { light: "#f7f8fa", dark: "#131416" }; // whiteboards, below pages and notes
 const INVERTED = "invert(0.87) hue-rotate(180deg)"; // dark paper, but red stays red
 export const FONT = "Arial, 'Helvetica Neue', sans-serif";
 const LINE = 1.32;
@@ -202,6 +204,10 @@ export function drawItem(ctx, item, env = {}) {
     else { ctx.fillStyle = "#8883"; ctx.fillRect(item.x, item.y, item.w, item.h); }
   } else if (item.t === "clip") {
     drawClip(ctx, item, env);
+  } else if (item.t === "fig") {
+    drawFigure(ctx, item, env);
+  } else if (item.t === "title") {
+    drawTitle(ctx, item, env);
   } else if (item.t === "plot") {
     drawPlot(ctx, item, env);
   } else if (item.t === "pdf") {
@@ -209,6 +215,48 @@ export function drawItem(ctx, item, env = {}) {
   }
   ctx.restore();
   if (item.link && env.frames) drawLink(ctx, item, env);
+}
+
+function drawFigure(ctx, item, env) {
+  const f = shapeOf(item);
+  if (!f) return;
+  const at = placeIn(item, f), color = shown(item.c, env), straight = !item.r && !item.m;
+  ctx.strokeStyle = ctx.fillStyle = color;
+  ctx.lineWidth = item.w0 * (f.k || 1);
+  ctx.lineCap = ctx.lineJoin = "round";
+  if (item.o) ctx.globalAlpha = item.o;
+  if (!item.own) ctx.stroke(pathOf(item));
+  if (f.f) ctx.fill(pathOf(item));
+  for (const [text, x, y, size, align, bold] of f.t || []) {
+    ctx.font = `${bold ? "bold " : ""}${size * at.scale}px ${FONT}`;
+    ctx.textAlign = straight ? align : "center";
+    ctx.textBaseline = "middle";
+    const [px, py] = at(x, y);
+    ctx.fillText(text, px, py + size * at.scale * 0.06);
+  }
+  if (item.cap) {
+    // The value goes above parts that lie, and beside parts that stand
+    const lies = item.w >= item.h, size = 13 * Math.min(1.6, Math.max(0.8, at.scale));
+    ctx.font = `${size}px ${FONT}`;
+    ctx.textAlign = lies ? "center" : "left";
+    ctx.textBaseline = lies ? "bottom" : "middle";
+    ctx.fillText(item.cap, lies ? item.x + item.w / 2 : item.x + item.w + 4, lies ? item.y - 2 : item.y + item.h / 2);
+  }
+}
+
+/** The name of a section on a whiteboard. It never gets smaller than one can read. */
+function drawTitle(ctx, item, env) {
+  const size = Math.max(item.size, (14 * (env.ratio || 1)) / (env.pixels || 1)), x = item.x + item.w / 2, y = item.y + item.h;
+  ctx.font = `bold ${size}px ${FONT}`;
+  const w = ctx.measureText(item.text).width + size * 1.1, h = size * 1.7;
+  ctx.fillStyle = env.dark ? "#26282d" : "#e8ebf0";
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - h, w, h, size * 0.45);
+  ctx.fill();
+  ctx.fillStyle = shown(item.c, env);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(item.text, x, y - h / 2 + size * 0.05);
 }
 
 /** A small sign on everything that leads somewhere else. */
@@ -340,14 +388,68 @@ function drawFrame(ctx, { x, y, w, h }, env) {
   ctx.stroke();
 }
 
+const lying = new WeakMap(); // item -> the pictures it was compared with, and whether it lies on one
+const onPaper = (item, papers) => { let known = lying.get(item); if (known?.papers !== papers) lying.set(item, (known = { papers, on: middleIn(item, papers) })); return known.on; };
+const middleIn = (item, papers) => { const b = boundsOf(item), x = b.x + b.w / 2, y = b.y + b.h / 2; return papers.some((p) => x > p.x && y > p.y && x < p.x + p.w && y < p.y + p.h); };
+const THIN = 1.2; // pixels; the shape of a line that is not wider cannot be seen
+/** Writing seen from far away: many lines are drawn at once as plain thin strokes, with fewer points. */
+class ThinLines {
+  constructor(ctx, pixels) {
+    Object.assign(this, { ctx, pixels, count: 0, key: "" });
+  }
+
+  add(item, color) {
+    const { ctx, pixels } = this, { pts } = item, width = Math.max(0.55, item.w * pixels * (item.k === "brush" ? 0.9 : 1)), key = `${color} ${width.toFixed(2)} ${item.k === "pencil"}`;
+    if (key !== this.key || this.count > 400) {
+      this.flush();
+      this.key = key;
+      ctx.beginPath();
+      Object.assign(this, { color, width, alpha: item.k === "pencil" ? 0.72 : 1 });
+    }
+    this.count++;
+    const step = 0.8 / pixels, last = pts.length - 3;
+    let [x, y] = [pts[0], pts[1]];
+    ctx.moveTo(x, y);
+    for (let i = 3; i < last; i += 3) {
+      if (Math.abs(pts[i] - x) < step && Math.abs(pts[i + 1] - y) < step) continue;
+      [x, y] = [pts[i], pts[i + 1]];
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(pts[last] + (last ? 0 : 0.01), pts[last + 1]);
+  }
+
+  flush() {
+    if (!this.count) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.strokeStyle = this.color;
+    ctx.globalAlpha = this.alpha;
+    ctx.lineWidth = this.width / this.pixels;
+    ctx.lineCap = ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.restore();
+    this.count = 0;
+    this.key = "";
+  }
+}
+
+export const isPaper = (item) => item.t === "clip" || item.t === "image";
+
 /** Covers come last, whatever was drawn after them. */
 function drawItems(ctx, items, env) {
-  const covers = [];
+  const covers = [], titles = [], bright = { ...env, dark: false }, papers = env.dark && !env.darkPdf && env.papers?.length ? env.papers : null, thin = new ThinLines(ctx, env.pixels || 1);
   for (const item of items) {
-    if (env.hidden?.has(item.id) || (env.region && !intersects(boundsOf(item), env.region))) continue;
-    if (item.t === "tape") covers.push(item);
-    else drawItem(ctx, item, env);
+    if (item.t === "title") { titles.push(item); continue; }
+    if (env.hidden?.has(item.id)) continue;
+    if (item.t === "tape") { covers.push(item); continue; }
+    // Dark ink on a white piece of a PDF stays dark, also on a dark whiteboard
+    const look = papers && !isPaper(item) && onPaper(item, papers) ? bright : env;
+    if (item.t === "pen" && item.w * thin.pixels < THIN) { thin.add(item, shown(item.c, look)); continue; }
+    thin.flush();
+    drawItem(ctx, item, look);
   }
+  thin.flush();
+  for (const title of titles) if (!env.hidden?.has(title.id)) drawItem(ctx, title, env);
   for (const cover of covers) drawItem(ctx, cover, env);
 }
 
@@ -356,10 +458,11 @@ function drawClip(ctx, item, env) {
   const { x, y, w, h } = item;
   ctx.fillStyle = "rgba(0,0,0,.10)";
   ctx.fillRect(x + 1, y + 2, w, h);
-  ctx.fillStyle = env.dark ? BOARD.dark : "#fff";
+  const dark = env.dark && env.darkPdf;
+  ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(x, y, w, h);
   const picture = pdfPicture(item, w * (env.pixels || 1));
-  if (env.dark) ctx.filter = INVERTED;
+  if (dark) ctx.filter = INVERTED;
   if (picture) ctx.drawImage(picture, x, y, w, h);
   ctx.filter = "none";
   ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
@@ -481,14 +584,15 @@ export function drawPaper(ctx, page, env = {}) {
   }
 }
 
-/** One page with everything on it, at the origin of the context. */
+/** One page with everything on it, at the origin of the context. PDFs keep their colors, unless asked otherwise. */
 export function drawPage(ctx, doc, page, env = {}) {
+  if (page.pdf && env.dark && !env.darkPdf) env = { ...env, dark: false };
   drawPaper(ctx, page, env);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, page.w, page.h);
   ctx.clip();
-  drawItems(ctx, doc.items.filter((item) => item.p === page.id), { ...env, revealed: doc.revealed });
+  drawItems(ctx, env.region ? doc.atlas.near(page.id, env.region) : doc.itemsOn(page.id), { ...env, revealed: doc.revealed, papers: doc.atlas.papers.filter((i) => i.p === page.id) });
   ctx.restore();
 }
 
@@ -504,7 +608,7 @@ function drawGrid(ctx, region, scale, dark) {
   ctx.fill();
 }
 
-export const background = (doc, env) => (doc?.isBoard ? BOARD : CANVAS)[env.dark ? "dark" : "light"];
+export const background = (doc, env) => (doc?.isBoard ? TABLE : CANVAS)[env.dark ? "dark" : "light"];
 
 /**
  * Paint what is visible. `view` maps world units to pixels of the context:
@@ -529,7 +633,7 @@ function paintScene(ctx, doc, view, area, env) {
   const details = { ...env, pixels: view.scale };
   if (doc.isBoard) {
     if (env.grid !== false) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark);
-    drawItems(ctx, doc.items, { ...details, region: grow(region, 8), revealed: doc.revealed });
+    drawItems(ctx, doc.atlas.near(null, grow(region, 8)), { ...details, revealed: doc.revealed, papers: doc.atlas.papers });
     return;
   }
   for (const page of doc.pages) {

@@ -26,6 +26,7 @@ class Shell {
     private final MainActivity activity;
     private final WebView web;
     private final Recognizer recognizer;
+    private final WetInk ink;
     private final File folder; // files on their way out of the app
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private String savingId;
@@ -33,7 +34,8 @@ class Shell {
     private int counter;
     private boolean closed;
 
-    Shell(MainActivity activity, WebView web) {
+    Shell(MainActivity activity, WebView web, WetInk ink) {
+        this.ink = ink;
         this.activity = activity;
         this.web = web;
         folder = ShareProvider.folder(activity);
@@ -56,6 +58,32 @@ class Shell {
         File[] inside = file.listFiles();
         if (inside != null) for (File f : inside) delete(f);
         file.delete();
+    }
+
+    // The pen, see WetInk --------------------------------------------------------------
+
+    @JavascriptInterface
+    public void penStyle(String json) {
+        activity.runOnUiThread(() -> ink.setStyle(json));
+    }
+
+    /** The page has drawn a finished line: take away the one of Android with the picture that shows it. */
+    @JavascriptInterface
+    public void penDone() {
+        activity.runOnUiThread(() -> {
+            if (closed) return;
+            web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override
+                public void onComplete(long id) {
+                    ink.postOnAnimation(ink::done);
+                }
+            });
+        });
+    }
+
+    @JavascriptInterface
+    public void penStop() {
+        activity.runOnUiThread(ink::stop);
     }
 
     // Files ---------------------------------------------------------------------------

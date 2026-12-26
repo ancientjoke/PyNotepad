@@ -5,17 +5,25 @@ import { uid, union } from "./geometry.js";
 import { boundsOf, moved } from "./ink.js";
 import { setUpExam } from "./exampicker.js";
 import { importImage, readBackup, writeBackup } from "./export.js";
+import { contentOf, openNebo } from "./nebo.js";
+import { readSvg } from "./svg.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
-import { HEADER, thumbnail } from "./render.js";
+import { BLACK, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
-import { canRecognize, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
+import { canRecognize, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
-import { askText, button, closeTop, dialog, h, pickFiles, toast } from "./ui.js";
+import { askText, button, closeTop, dialog, h, pickFiles, segments, toast } from "./ui.js";
 import { Workspace } from "./workspace.js";
 import { updateWriting } from "./writing.js";
 
 const SAVE_AFTER = 500, READ_AFTER = 2500; // ms without a change
+
+/** A picture that is written into a drawing itself. */
+function blobOf(url) {
+  const [, type, coded, data] = url.match(/^data:([^;,]*)[^,]*?(;base64)?,(.*)$/s), text = coded ? atob(data) : decodeURIComponent(data);
+  return new Blob([Uint8Array.from(text, (c) => c.charCodeAt(0))], { type });
+}
 
 class App {
   constructor() {
@@ -149,7 +157,7 @@ class App {
       if (used.has(id) || entry.busy) continue;
       await this.save(entry);
       clearTimeout(entry.reading);
-      if (!entry.busy && !entry.dirty && !this.workspace.panes.some((p) => p.editor.doc === entry.doc)) this.open_.delete(id);
+      if (!entry.busy && !entry.dirty && !this.workspace.panes.some((p) => p.editor.doc === entry.doc)) { this.open_.delete(id); store.forget(id); }
     }
   }
 
@@ -246,11 +254,11 @@ class App {
   cardViews(editor, item, doc) {
     const page = doc.pages[Math.min(item.page, doc.pages.length - 1)], rect = doc.rects.get(page.id), { top } = editor;
     const [left, right] = editor.events.margins(), room = editor.width - left - right, middle = left + room / 2;
-    const scale = Math.min(2.2, (room - 24) / Math.max(...doc.pages.map((p) => p.w)));
+    const scale = Math.min(2.2, (room - 24) / doc.extent().w);
     const onBoard = (page.w * scale) / item.w;
     return {
       page: { scale, x: middle, y: top - rect.y * scale },
-      board: { scale: onBoard, x: middle - (page.w * scale) / 2 - item.x * onBoard, y: top - (item.y + HEADER) * onBoard },
+      board: { scale: onBoard, x: middle + rect.x * scale - item.x * onBoard, y: top - (item.y + HEADER) * onBoard },
     };
   }
 
@@ -308,6 +316,7 @@ class App {
   async switchTo(id) {
     const { workspace } = this, before = workspace.doc, doc = await this.load(id);
     if (!doc) return toast("This document could not be opened.");
+    if (!workspace.editor || !before) return this.open(id); // went back to the library in the meantime
     workspace.editor.finishText();
     workspace.active.stack = [];
     workspace.open(doc);
@@ -402,7 +411,7 @@ class App {
   // Files --------------------------------------------------------------------------------------------
 
   async importFiles(folder = "") {
-    const files = await pickFiles(".pdf,.zip,application/pdf,application/zip,image/*");
+    const files = await pickFiles("*/*");
     await this.take(files, folder);
   }
 
@@ -426,14 +435,97 @@ class App {
   async take(files, folder, show = false) {
     let last = null;
     for (const file of files) {
-      const kind = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : /\.zip$/i.test(file.name) ? "application/zip" : "");
+      const vague = !file.type || file.type === "application/octet-stream", kind = vague && /\.pdf$/i.test(file.name) ? "application/pdf" : vague && /\.zip$/i.test(file.name) ? "application/zip" : file.type;
       if (kind === "application/pdf") last = (await this.importPdf(file, folder)) || last;
+      else if (/\.nebo\w*$/i.test(file.name) || /nebo/i.test(kind) || (/zip|octet-stream|^$/.test(kind) && (await this.isNebo(file)))) last = (await this.importNebo(file, folder)) || last;
       else if (kind.includes("zip")) await this.restore(file);
+      else if (/svg/.test(kind) || /\.svg$/i.test(file.name)) last = (await this.importSvg(file, folder)) || last;
       else if (kind.startsWith("image/")) last = (await this.importPicture(file, folder)) || last;
-      else toast(`"${file.name}" is not a PDF, picture or backup.`);
+      else toast(`"${file.name}" is not a PDF, picture, Nebo file or backup.`);
     }
     if (last && (show || files.length === 1)) await this.open(last.id);
     else await this.library.refresh();
+  }
+
+  // Notes from Nebo ------------------------------------------------------------------------------
+
+  async isNebo(file) {
+    try { return openNebo(new Uint8Array(await file.arrayBuffer()), "").length > 0; } catch { return false; }
+  }
+
+  neboHelp() {
+    return dialog("Notes from Nebo", h("div", { class: "help" },
+      h("p", {}, "Your handwriting stays handwriting: every line can be erased, moved and colored here."),
+      h("p", {}, h("b", {}, "1. "), "In Nebo (now called MyScript Notes), open the menu of a board or notebook and choose Export, then the Nebo format (.nebo)."),
+      h("p", {}, h("b", {}, "2. "), "Share it to Notepad+++, or save it and choose it here. The backup of the whole library (.nebobackup) works as well, in its settings under Backup."),
+      h("p", { class: "info" }, "If something is missing afterwards, export the board as SVG and import that. PDFs work, too.")), [["Cancel", null], ["Choose Files", true]]);
+  }
+
+  async askNebo(folder = "") {
+    if (await this.neboHelp()) await this.take(await pickFiles("*/*"), folder);
+  }
+
+  /** One file can hold a single board or a whole library. */
+  async importNebo(file, folder = "") {
+    try {
+      const notes = openNebo(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.nebo\w*$/i, "") || "Nebo");
+      if (!notes.length) throw new Error("No notes were found in it.");
+      const chosen = new Set(notes);
+      let how = "auto";
+      if (notes.length > 1) {
+        const list = h("div", { class: "results" }, notes.map((n) => h("label", { class: "tick" }, h("input", { type: "checkbox", checked: true, onchange: (e) => (e.target.checked ? chosen.add(n) : chosen.delete(n)) }), n.folder ? `${n.title}  (${n.folder})` : n.title)));
+        const ok = await dialog(`${notes.length} notes from Nebo`, h("div", { class: "find" }, segments([["auto", "As They Are"], ["board", "Whiteboards"], ["notebook", "Notebooks"]], how, (v) => { how = v; }), list), [["Cancel", null], ["Import", true]]);
+        if (!ok) return null;
+      }
+      const totals = { lines: 0, unread: 0, failed: [] };
+      let last = null, done = 0;
+      for (const entry of chosen) {
+        if (chosen.size > 1) toast(`Importing ${++done} of ${chosen.size}...`);
+        try {
+          const note = entry.read(), kind = how === "auto" ? (note.size || note.pages.length > 1 ? "notebook" : "board") : how, { content, report } = await contentOf(note, kind, { uid, black: BLACK, picture: importImage });
+          totals.lines += report.lines;
+          totals.unread += report.unread;
+          if (report.problems.length || (!content.items.length && report.unread)) totals.failed.push(`${note.title}: ${report.problems[0] || "nothing in it could be read."}`);
+          if (!content.items.length && report.problems.length) continue;
+          if (!content.items.length && kind === "board") content.pages = [];
+          const meta = await store.create(kind, note.title, content, { folder: folder || (chosen.size > 1 ? entry.folder || "Nebo" : "") }), doc = await this.load(meta.id);
+          await this.makeThumb(doc).catch(() => {});
+          last = meta;
+        } catch (error) { totals.failed.push(`${entry.title}: ${error.message}`); }
+        await new Promise((resolve) => setTimeout(resolve)); // the screen stays alive
+      }
+      await this.released();
+      if (chosen.size > 1 && !folder) settings.folders = [...new Set([...(settings.folders || []), ...[...chosen].map((n) => n.folder || "Nebo")])];
+      await this.library.refresh();
+      if (totals.failed.length || totals.unread) {
+        await dialog(last ? "Imported, but not everything" : "This could not be imported", h("div", { class: "help" }, last && h("p", {}, `${totals.lines} lines were imported. ${totals.unread ? `${totals.unread} parts are of a kind that cannot be read, such as converted text.` : ""}`),
+          totals.failed.slice(0, 8).map((line) => h("p", {}, line)), h("p", {}, "What is missing can be brought over from Nebo as SVG or PDF: open the note there, choose Export, and import that file here.")), [["OK", true]]);
+      } else toast(totals.lines === 1 ? "1 line of ink imported." : `${totals.lines} lines of ink imported.`);
+      return last;
+    } catch (error) {
+      this.failed(`"${file.name}" could not be read`, error);
+      return null;
+    }
+  }
+
+  /** Items of an SVG: lines that can be edited, and the pictures in it. */
+  async readSvgFile(file) {
+    const { items, pictures, skipped } = readSvg(await file.text(), uid, BLACK), shown = [];
+    for (const { href, ...place } of pictures) shown.push({ ...(await importImage(blobOf(href))), ...place });
+    if (!items.length && !shown.length) return null;
+    if (skipped) toast(`${skipped} parts of the drawing could not be read.`);
+    return [...shown, ...items];
+  }
+
+  async importSvg(file, folder) {
+    try {
+      const items = await this.readSvgFile(file);
+      if (!items) throw new Error("There are no lines in it.");
+      return await store.create("board", file.name.replace(/\.svg$/i, "") || "Drawing", { ...newContent("board"), items }, { folder });
+    } catch (error) {
+      this.failed(`"${file.name}" could not be read`, error);
+      return null;
+    }
   }
 
   async importPicture(file, folder) {
@@ -592,10 +684,11 @@ class App {
     const known = languages();
     dialog("Settings", h("div", { class: "settings" },
       h("h3", {}, "Look"),
-      select("theme", "Colors:", [["dark", "Dark"], ["light", "Light"], ["system", "Like the tablet"]]), check("darkPages", "Dark pages (saved and shared files stay white)"), check("motion", "Smooth transitions"),
+      select("theme", "Colors:", [["dark", "Dark"], ["light", "Light"], ["system", "Like the tablet"]]), check("darkPages", "Dark pages (saved and shared files stay white)"), check("darkPdf", "Dark PDFs as well (turns their colors around)"), check("motion", "Smooth transitions"),
       h("h3", {}, "Writing"),
       select("calm", "Smoothing of lines:", [["off", "Off"], ["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]]),
       select("touch", "Pressure of my hand:", [["soft", "I write lightly"], ["normal", "Normal"], ["firm", "I press firmly"], ["off", "Ignore, even lines"]]),
+      nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"),
       select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
       check("holdShapes", "Hold the pen still to get a clean shape"), check("scratch", "Scribble over something to delete it"),

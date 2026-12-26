@@ -2,9 +2,12 @@
 
 import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, segmentDistance, uid, union } from "./geometry.js";
 import {
-  boundsOf, eraseFrom, hits, isScratch, isStroke, moved, penPath, pointsOf, recognizeShape, scaled, straightened, StrokeBuilder,
+  boundsOf, CALM, eraseFrom, hits, isScratch, isStroke, moved, penPath, pointsOf, recognizeShape, snapped, scaled, straightened, StrokeBuilder,
 } from "./ink.js";
 import { knownLines, onPdfPicture } from "./pdf.js";
+import { figure, GRID, newFigure } from "./figures.js";
+import { nativePen } from "./shell.js";
+import { changedItems } from "./atlas.js";
 import { adopt, framesOf, membersOf } from "./versions.js";
 import { background, BLACK, drawItem, drawScene, HEADER, onImage, OPEN, onRules, shown, spacing, textHeight, TICKED, toggleBox } from "./render.js";
 import { settings } from "./settings.js";
@@ -12,12 +15,12 @@ import { settings } from "./settings.js";
 const PALM_PAUSE = 500; // ms after the pen in which touches are ignored
 const HOLD_MS = 600;
 const SMALLEST_SHAPE = 64; // pixels: smaller than that it is a letter, not a shape
-const FROZEN = 160; // points after which the older part of a long line is drawn from memory
-const MIN_SCALE = 0.08, MAX_SCALE = 10;
+const SETTLE = 24; // points of a line that are painted once and left alone
+const MIN_SCALE = 0.08, MAX_SCALE = 10, SMALLEST_BOARD = 0.015;
 const HANDLE = 24;
 const ERASERS = [5, 11, 24]; // radius on the screen
-const OVER = ".text-editor, .versions, .scrub, .label, .guide"; // parts on the page with a life of their own
-const OVER_PEN = ".text-editor, .versions, .label"; // the pen writes through the rest
+const OVER = ".text-editor, .versions, .scrub, .guide"; // parts on the page with a life of their own
+const OVER_PEN = ".text-editor, .versions"; // the pen writes through the rest
 const DIFFERENT = 400; // with more changed items than this, painting everything is quicker
 
 export class Editor {
@@ -33,8 +36,9 @@ export class Editor {
     this.pointers = new Map();
     this.hidden = new Set();
     this.base = this.canvas("base");
-    this.live = this.canvas("live", { desynchronized: true });
-    this.tip = this.canvas("live", { desynchronized: true }); // where the pen will be in a moment
+    this.live = this.canvas("live");
+    this.tip = this.canvas("live"); // the end of the line, and where the pen will be in a moment
+    this.used = false;
     this.still = document.createElement("canvas"); // the last sharp picture, while zooming stretches it
     this.still.ctx = this.still.getContext("2d", { alpha: false });
     this.stillView = null;
@@ -85,6 +89,7 @@ export class Editor {
     this.finishText();
     this.cancelGesture();
     cancelAnimationFrame(this.gliding);
+    this.goal = null;
     if (this.doc) this.doc.view = { ...this.view };
     this.stopDoc?.();
     this.doc = null;
@@ -92,7 +97,7 @@ export class Editor {
 
   get env() {
     return {
-      linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages, frames: true, revealed: this.doc?.revealed,
+      linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages, darkPdf: settings.darkPdf, frames: true, revealed: this.doc?.revealed,
     };
   }
 
@@ -104,9 +109,10 @@ export class Editor {
     // Rotating the tablet or opening the page list keeps the page in the middle,
     // and a page that filled the width goes on doing so
     if (this.doc && before && this.width && before !== this.width) {
-      const widest = this.doc.isBoard ? 0 : Math.max(...this.doc.pages.map((p) => p.w));
-      const beside = this.width - this.span.w, filled = widest && Math.abs(this.view.scale - clamp((before - beside - 24) / widest, MIN_SCALE, 2.2)) < 0.01;
-      const scale = filled ? clamp((this.span.w - 24) / widest, MIN_SCALE, 2.2) : this.view.scale;
+      if (this.goal) { cancelAnimationFrame(this.gliding); this.view = this.goal; this.goal = null; } // on the way to a place that is already old
+      const widest = this.doc.isBoard ? 0 : this.doc.extent().w;
+      const beside = this.width - this.span.w, filled = widest && Math.abs(this.view.scale - clamp((before - beside - 24) / widest, this.least, 2.2)) < 0.01;
+      const scale = filled ? clamp((this.span.w - 24) / widest, this.least, 2.2) : this.view.scale;
       const middle = (before / 2 - this.view.x) / this.view.scale;
       this.view = { scale, x: this.width / 2 - middle * scale, y: this.top - (this.top - this.view.y) * (scale / this.view.scale) };
       this.view = this.limited(this.view);
@@ -126,9 +132,32 @@ export class Editor {
     if (!box) this.view = { scale: 1, x: this.width / 2, y: this.height / 2 };
     else if (this.doc.isBoard) this.view = this.viewFor(box);
     else {
-      const scale = clamp((this.span.w - 24) / Math.max(...this.doc.pages.map((p) => p.w)), MIN_SCALE, 2.2);
+      const scale = clamp((this.span.w - 24) / this.doc.extent().w, this.least, 2.2);
       this.view = { scale, x: this.span.middle, y: this.top };
     }
+  }
+
+  get least() {
+    return this.doc?.isBoard ? SMALLEST_BOARD : MIN_SCALE;
+  }
+
+  /** Layers without anything on them are hidden, so that the graphics chip has less to do. */
+  get used() {
+    return this.shown_ === true;
+  }
+
+  set used(on) {
+    if (this.shown_ === on) return;
+    this.shown_ = on;
+    this.live.style.visibility = this.tip.style.visibility = on ? "" : "hidden";
+  }
+
+  /** Whether the place is dark: PDFs can keep their white paper on a dark table. */
+  darkAt(pageId, x, y) {
+    if (!settings.darkPages) return false;
+    if (settings.darkPdf) return true;
+    if (pageId) return !this.doc.pages.find((p) => p.id === pageId)?.pdf;
+    return !this.doc.atlas.papers.some((i) => contains(i, x, y));
   }
 
   /** The part of the width that pages use; favorite pens may take some of it. */
@@ -151,9 +180,10 @@ export class Editor {
     return 14 + (this.events.room?.() || 0);
   }
 
+  /** Everything in a box, in the part of the screen that the toolbar leaves free. */
   viewFor(box, margin = 30, most = 2) {
-    const scale = clamp(Math.min((this.width - 2 * margin) / box.w, (this.height - 2 * margin) / box.h), MIN_SCALE, most);
-    return { scale, x: this.width / 2 - (box.x + box.w / 2) * scale, y: this.height / 2 - (box.y + box.h / 2) * scale };
+    const top = Math.min(this.top - 14, this.height / 3), scale = clamp(Math.min((this.width - 2 * margin) / box.w, (this.height - top - 2 * margin) / box.h), this.least, most);
+    return { scale, x: this.width / 2 - (box.x + box.w / 2) * scale, y: top + (this.height - top) / 2 - (box.y + box.h / 2) * scale };
   }
 
   toWorld(x, y) {
@@ -167,12 +197,14 @@ export class Editor {
   /** Move the view smoothly; any touch stops it. */
   glide(target, ms = 280, done) {
     cancelAnimationFrame(this.gliding);
+    this.goal = null;
     if (!settings.motion) {
       this.view = { ...target };
       this.redraw();
       done?.();
       return;
     }
+    this.goal = { ...target };
     const from = { ...this.view }, start = performance.now();
     const center = [this.width / 2, this.height / 2];
     const at = (v) => [(center[0] - v.x) / v.scale, (center[1] - v.y) / v.scale];
@@ -190,6 +222,7 @@ export class Editor {
         this.gliding = requestAnimationFrame(frame);
       } else {
         this.view = { ...target };
+        this.goal = null;
         this.redraw();
         done?.();
       }
@@ -204,8 +237,8 @@ export class Editor {
 
   get currentPage() {
     if (!this.doc || this.doc.isBoard) return -1;
-    const y = this.toWorld(0, this.height * 0.4)[1];
-    return this.doc.pages.indexOf(this.doc.nearestPage(y));
+    const [x, y] = this.toWorld(this.span.middle - 2, this.height * 0.4);
+    return this.doc.pages.indexOf(this.doc.nearestPage(y, x));
   }
 
   // Painting ----------------------------------------------------------------------
@@ -268,6 +301,7 @@ export class Editor {
     this.stillView = null;
     this.drawOverlay();
     this.painted = performance.now();
+    this.tellPen();
     this.placeFrames();
     this.placeGuide();
     if (areas === all) this.cost = this.painted - start;
@@ -313,7 +347,8 @@ export class Editor {
       ctx.rect(0, 0, origin.w, origin.h);
       ctx.clip();
     }
-    drawItem(ctx, item, this.env);
+    const b = boundsOf(item);
+    drawItem(ctx, item, { ...this.env, dark: this.darkAt(item.p, b.x + b.w / 2, b.y + b.h / 2) });
     ctx.restore();
   }
 
@@ -327,6 +362,7 @@ export class Editor {
   clearLive() {
     if (!this.used) return;
     this.used = false;
+    this.live.style.opacity = this.tip.style.opacity = "";
     for (const canvas of [this.live, this.tip]) {
       canvas.ctx.setTransform(1, 0, 0, 1, 0, 0);
       canvas.ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -334,8 +370,10 @@ export class Editor {
   }
 
   docChanged(info) {
-    const ids = new Set(this.doc.items.map((i) => i.id));
-    for (const id of this.selection) if (!ids.has(id)) this.selection.delete(id);
+    if (this.selection.size) {
+      const ids = new Set(this.doc.items.map((i) => i.id));
+      for (const id of this.selection) if (!ids.has(id)) this.selection.delete(id);
+    }
     if (info.painted === this) this.drawOverlay();
     else if (info.covers) this.repaint(this.doc.items.filter((i) => info.covers.includes(i.id)).map((i) => this.doc.worldBounds(i)));
     else this.repaintChanges();
@@ -397,16 +435,16 @@ export class Editor {
     const { items, pages } = this.known, { doc } = this;
     if (pages !== doc.pages) return this.redraw();
     if (items === doc.items) return;
-    const before = new Set(items), after = new Set(doc.items);
-    const changed = [...items.filter((i) => !after.has(i)), ...doc.items.filter((i) => !before.has(i))];
-    if (!changed.length || changed.length > DIFFERENT) return this.redraw(); // only the order changed, or a lot
+    const changed = changedItems(items, doc.items);
+    // Everything, if only the order changed, a lot did, or a title that is larger than its place
+    if (!changed.length || changed.length > DIFFERENT || changed.some((i) => i.t === "title")) return this.redraw();
     this.repaint(changed.map((i) => doc.worldBounds(i)));
   }
 
   // Selection --------------------------------------------------------------------------
 
   selected() {
-    return this.doc ? this.doc.items.filter((item) => this.selection.has(item.id)) : [];
+    return this.doc && this.selection.size ? this.doc.items.filter((item) => this.selection.has(item.id)) : [];
   }
 
   select(ids) {
@@ -451,13 +489,43 @@ export class Editor {
     setTimeout(() => mark.remove(), 1400);
   }
 
+  /**
+   * Tell Android how to draw under the pen: color, width, and where it may. The page
+   * and Android have to agree on that before the pen touches the glass.
+   */
+  tellPen() {
+    if (!nativePen.there || !this.events.overlays) return;
+    clearTimeout(this.telling);
+    this.telling = setTimeout(() => {
+      const style = this.penStyle(), text = JSON.stringify(style);
+      Editor.told = style.on ? this : Editor.told === this ? null : Editor.told;
+      if (text !== Editor.said) nativePen.style(style);
+      Editor.said = text;
+    }, 30);
+  }
+
+  penStyle() {
+    const free = settings.directInk && this.doc && this.tool === "pen" && !this.typing && !this.temporary && this.width && !document.querySelector(".cover, .picker");
+    if (!free) return { on: false };
+    const k = window.devicePixelRatio || 1, s = this.view.scale * k, host = this.host.getBoundingClientRect(), { c, w, k: kind } = settings.pen, dark = settings.darkPages, [rest, gain] = CALM[settings.calm] || CALM.normal;
+    const pixels = (r) => [r.left * k, r.top * k, r.right * k, r.bottom * k].map(Math.round);
+    const onScreen = ({ x, y, w: width, h }) => { const [px, py] = this.toScreen(x, y); return pixels({ left: host.left + px, top: host.top + py, right: host.left + px + width * this.view.scale, bottom: host.top + py + h * this.view.scale }); };
+    const seen = { x: -this.view.x / this.view.scale, y: -this.view.y / this.view.scale, w: this.width / this.view.scale, h: this.height / this.view.scale };
+    const papers = !dark || settings.darkPdf ? [] : this.doc.isBoard ? this.doc.atlas.papers.filter((i) => intersects(i, seen)) : this.doc.pages.filter((p) => p.pdf).map((p) => this.doc.rects.get(p.id)).filter((r) => intersects(r, seen));
+    return {
+      on: true, kind, touch: settings.touch, width: w * s, rest, gain: gain / s, spacing: 0.35 * s, alpha: kind === "pencil" ? 0.72 : 1,
+      color: shown(c, { dark }), paperColor: c, papers: papers.slice(0, 80).map(onScreen), region: pixels(host), holes: this.events.overlays().map(pixels),
+    };
+  }
+
   setTool(tool) {
     this.finishText();
     if (tool !== "lasso" && this.selection.size) this.select([]);
     this.tool = tool;
     if (tool === "pen" || tool === "marker") this.drawnWith = tool;
     if ((tool === "marker" || tool === "tape") && this.doc) this.doc.pages.slice(Math.max(0, this.currentPage - 1), this.currentPage + 3).forEach((p) => p.pdf && knownLines(p.pdf));
-    if (!this.temporary) settings.tool = tool;
+    if (!this.temporary && tool !== "stamp") settings.tool = tool;
+    this.tellPen();
     this.events.tool?.();
   }
 
@@ -499,6 +567,7 @@ export class Editor {
     this.hideCursor();
     event.preventDefault();
     cancelAnimationFrame(this.gliding);
+    this.goal = null;
     if (this.isPalm(event)) return;
     this.finishText();
     const [x, y] = this.position(event);
@@ -603,6 +672,7 @@ export class Editor {
     this.action = null;
     clearTimeout(this.holding);
     if (!action) return;
+    if (action.native) nativePen.stop();
     this.hidden.clear();
     if (action.type === "erase") this.doc.items = action.before;
     this.clearLive();
@@ -626,7 +696,7 @@ export class Editor {
     const now = distance(a.x, a.y, b.x, b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
     if (Math.abs(now - gap) > 8 || distance(cx, cy, x, y) > 8) this.action.moved = true;
     if (!this.action.moved) return;
-    const scale = settings.lockZoom && !this.temporary ? view.scale : clamp((view.scale * now) / gap, MIN_SCALE, MAX_SCALE);
+    const scale = settings.lockZoom && !this.temporary ? view.scale : clamp((view.scale * now) / gap, this.least, MAX_SCALE);
     this.view = this.limited({ scale, x: cx - ((x - view.x) / view.scale) * scale, y: cy - ((y - view.y) / view.scale) * scale });
     this.quick();
   }
@@ -687,6 +757,7 @@ export class Editor {
     if (!this.doc) return;
     event.preventDefault();
     cancelAnimationFrame(this.gliding);
+    this.goal = null;
     if (event.ctrlKey) this.zoomAt(this.view.scale * Math.exp(-event.deltaY * 0.0022), ...this.position(event));
     else this.view = this.limited({ ...this.view, x: this.view.x - (event.shiftKey ? event.deltaY : event.deltaX), y: this.view.y - (event.shiftKey ? 0 : event.deltaY) });
     this.quick();
@@ -695,7 +766,7 @@ export class Editor {
   }
 
   zoomAt(scale, x, y) {
-    const next = clamp(scale, MIN_SCALE, MAX_SCALE), [wx, wy] = this.toWorld(x, y);
+    const next = clamp(scale, this.least, MAX_SCALE), [wx, wy] = this.toWorld(x, y);
     this.view = this.limited({ scale: next, x: x - wx * next, y: y - wy * next });
   }
 
@@ -749,6 +820,13 @@ export class Editor {
       this.action.builder.add(place.x, place.y);
       return;
     }
+    if (tool === "wire" || tool === "stamp") {
+      if (!place) return;
+      const items = this.doc.itemsOn(place.page);
+      this.action = { type: tool, id, live: true, page: place.page, from: tool === "wire" ? snapped(items, place.x, place.y) : null, items };
+      if (tool === "stamp") this.drawPart(x, y);
+      return;
+    }
     if (tool === "laser") {
       this.laser(x, y, true);
       this.action = { type: "laser", id, live: true };
@@ -766,7 +844,7 @@ export class Editor {
     const style = settings[tool], paper = this.doc.pages.find((p) => p.id === place.page);
     if (tool === "marker" && paper?.pdf) knownLines(paper.pdf); // looked up while the line is drawn
     const builder = new StrokeBuilder(tool, style.c, style.w, { ...(style.k ? { k: style.k } : {}), ...(place.page ? { p: place.page } : {}) }, settings.calm);
-    this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), frozen: [], fixed: 0 };
+    this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), fixed: 0, dark: this.darkAt(place.page, place.x, place.y), native: tool === "pen" && event.pointerType === "pen" && Editor.told === this && nativePen.there };
     this.clearLive();
     this.addSamples([event]);
   }
@@ -792,37 +870,45 @@ export class Editor {
     this.drawLive(ahead);
   }
 
-  /**
-   * Draw the line exactly as it will stay, up to the tip of the pen. Only its own box
-   * is cleared, and the older part of a long line is not computed again.
-   */
+  /** Show the new end of the line with the next picture, however many samples arrive until then. */
   drawLive(ahead = []) {
-    const { action } = this, { builder, page, frozen } = action, line = builder.now(ahead), env = { onPaper: false, dark: settings.darkPages };
-    const { ctx } = this.live;
-    if (action.box) {
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(...action.box);
-    }
-    const view = this.pixelView(), o = this.doc.origin(page), item = line.t === "marker" && settings.marker.straight ? straightened(line) || line : line;
-    this.liveContext(page);
-    if (item.t === "pen") {
-      // Two parts share a few points, so that no seam can be seen
-      while (builder.item.pts.length / 3 - action.fixed > FROZEN * 1.5) {
-        frozen.push(penPath(builder.item.pts.slice(Math.max(0, action.fixed - 2) * 3, (action.fixed + FROZEN) * 3), item.w, new Path2D(), item.k));
-        action.fixed += FROZEN;
+    if (this.action.native) return; // Android draws it, see WetInk.java
+    this.action.ahead = ahead;
+    this.liveFrame ??= requestAnimationFrame(() => {
+      this.liveFrame = null;
+      if (this.action?.type === "draw" && !this.action.held && this.doc) this.paintLive(this.action);
+    });
+  }
+
+  /**
+   * Draw the line exactly as it will stay. The older part is painted once and left alone;
+   * only the last points are cleared and painted again, on a layer of their own.
+   */
+  paintLive(action) {
+    const { builder, page, ahead } = action, line = builder.now(ahead), env = { ...this.env, dark: action.dark, onPaper: false }, { tip, live } = this;
+    const view = this.pixelView(), o = this.doc.origin(page), pts = builder.item.pts;
+    this.used = true;
+    tip.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (action.box) tip.ctx.clearRect(...action.box);
+    const place = (ctx) => { ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale); ctx.fillStyle = shown(line.c, env); };
+    let end = line;
+    if (line.t === "pen") {
+      live.style.opacity = tip.style.opacity = line.k === "pencil" ? 0.72 : ""; // of the whole line, so that pieces may overlap
+      place(live.ctx);
+      while (pts.length / 3 - action.fixed > SETTLE * 2) {
+        live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k));
+        action.fixed += SETTLE;
       }
-      ctx.globalAlpha = item.k === "pencil" ? 0.72 : 1;
-      ctx.fillStyle = shown(item.c, env);
-      const whole = new Path2D();
-      frozen.forEach((part) => whole.addPath(part));
-      whole.addPath(penPath(item.pts.slice(Math.max(0, action.fixed - 2) * 3), item.w, new Path2D(), item.k));
-      ctx.fill(whole);
-      ctx.globalAlpha = 1;
-    } else drawItem(ctx, item, env);
-    // The box only grows: predicted points of the last picture have to be cleared as well
-    const b = boundsOf(item), pad = 4, x = (b.x + o.x) * view.scale + view.x - pad, y = (b.y + o.y) * view.scale + view.y - pad, right = x + b.w * view.scale + 2 * pad, bottom = y + b.h * view.scale + 2 * pad;
-    const [ax, ay, aw, ah] = action.box || [x, y, right - x, bottom - y], [nx, ny] = [Math.min(ax, x), Math.min(ay, y)];
-    action.box = [Math.floor(nx), Math.floor(ny), Math.ceil(Math.max(ax + aw, right) - Math.floor(nx)) + 1, Math.ceil(Math.max(ay + ah, bottom) - Math.floor(ny)) + 1];
+      end = { ...line, pts: line.pts.slice(Math.max(0, action.fixed - 3) * 3) };
+      place(tip.ctx);
+      tip.ctx.fill(penPath(end.pts, line.w, new Path2D(), line.k));
+    } else {
+      if (settings.marker.straight) end = straightened(line) || line;
+      place(tip.ctx);
+      drawItem(tip.ctx, end, env);
+    }
+    const b = boundsOf(end), x = Math.floor((b.x + o.x) * view.scale + view.x) - 3, y = Math.floor((b.y + o.y) * view.scale + view.y) - 3;
+    action.box = [x, y, Math.ceil(b.w * view.scale) + 7, Math.ceil(b.h * view.scale) + 7];
   }
 
   /** Where the system expects the pen in a moment. Showing that hides the delay of the screen. */
@@ -855,7 +941,8 @@ export class Editor {
         // Twice, because after a stutter of the tablet movements may still be waiting in line
         if (settings.holdShapes) this.holding = setTimeout(() => { this.holding = setTimeout(() => this.hold(), 60); }, HOLD_MS - 60);
       }
-    } else if (action.type === "room") this.drawRoom(y);
+    } else if (action.type === "wire" || action.type === "stamp") this.drawPart(x, y);
+    else if (action.type === "room") this.drawRoom(y);
     else if (action.type === "tape") this.drawTape(x, y);
     else if (action.type === "laser") this.laser(x, y);
     else if (action.type === "snip") this.drawSnip(x, y);
@@ -870,6 +957,7 @@ export class Editor {
     clearTimeout(this.holding);
     this.action = null;
     if (action.type === "draw") this.finishStroke(action, x, y);
+    else if (action.type === "wire" || action.type === "stamp") this.finishPart(action);
     else if (action.type === "room") this.finishRoom(action);
     else if (action.type === "tape") this.finishTape(action, x, y);
     else if (action.type === "snip") this.finishSnip(action);
@@ -918,7 +1006,8 @@ export class Editor {
       this.commit(action.held);
       return;
     }
-    if (this.tapWithPen(action, x, y)) return;
+    if (this.tapWithPen(action, x, y)) { if (action.native) nativePen.done(); return; }
+    if (action.native) requestAnimationFrame(() => nativePen.done()); // after the line is painted here
     const place = this.place(x, y, action.page);
     let stroke = action.builder.finish(place.x, place.y);
     if (stroke.t === "marker") stroke = this.alongText(stroke) || (settings.marker.straight && straightened(stroke)) || stroke;
@@ -944,7 +1033,7 @@ export class Editor {
     // What is written inside of a version belongs to it. Covers always lie on top, so with
     // covers the place is painted again instead of just adding the new line.
     if (!this.join([item])) {
-      const quick = !this.doc.items.some((i) => i.t === "tape") && item.t !== "tape";
+      const quick = !this.doc.atlas.of("tape").size && item.t !== "tape";
       if (quick) this.paintItem(item);
       this.doc.add([item], quick ? { painted: this } : {});
     }
@@ -973,9 +1062,10 @@ export class Editor {
     const shape = drawn.t === "marker" ? straightened(drawn) : recognizeShape(drawn);
     if (!shape) return;
     action.held = shape;
+    if (action.native) nativePen.stop();
     navigator.vibrate?.(12);
     this.clearLive();
-    drawItem(this.liveContext(action.page), shape, this.env);
+    drawItem(this.liveContext(action.page), shape, { ...this.env, dark: action.dark });
   }
 
   /** The end of a straight line can still be moved after it has snapped. */
@@ -991,7 +1081,7 @@ export class Editor {
     if (action.held.s !== "line") return;
     action.held = this.shapeFrom("line", ...action.held.poly[0], place.x, place.y, action.page, action.held);
     this.clearLive();
-    drawItem(this.liveContext(action.page), action.held, this.env);
+    drawItem(this.liveContext(action.page), action.held, { ...this.env, dark: action.dark });
   }
 
   shapeFrom(s, ax, ay, bx, by, page, style) {
@@ -1013,12 +1103,46 @@ export class Editor {
     }
     action.shape = this.shapeFrom(s, action.x, action.y, bx, by, action.page, settings.shape);
     this.clearLive();
-    drawItem(this.liveContext(action.page), action.shape, this.env);
+    drawItem(this.liveContext(action.page), action.shape, { ...this.env, dark: this.darkAt(action.page, action.x, action.y) });
   }
 
   finishShape({ shape }) {
     this.clearLive();
     if (shape && Math.max(shape.w, shape.h) * this.view.scale > 6) this.commit(shape);
+  }
+
+  // Circuits: figures and wires on a grid
+
+  drawPart(x, y) {
+    const { action } = this, place = this.place(x, y, action.page), p = action.page ? { p: action.page } : {};
+    if (action.type === "stamp") {
+      const { stamp } = this, item = { ...stamp, ...p, x: Math.round((place.x - stamp.w / 2) / GRID) * GRID, y: Math.round((place.y - stamp.h / 2) / GRID) * GRID };
+      action.item = { ...item, id: uid() };
+    } else {
+      const [ax, ay] = action.from, [bx, by] = snapped(action.items, place.x, place.y);
+      // The first movement decides whether the wire leaves sideways or up and down
+      if (action.level === undefined && Math.max(Math.abs(bx - ax), Math.abs(by - ay)) >= GRID / 2) action.level = Math.abs(bx - ax) >= Math.abs(by - ay);
+      const corner = action.level ? [bx, ay] : [ax, by], poly = [[ax, ay], corner, [bx, by]].filter(([px, py], i, all) => !i || px !== all[i - 1][0] || py !== all[i - 1][1]);
+      const xs = poly.map((q) => q[0]), ys = poly.map((q) => q[1]), [left, top] = [Math.min(...xs), Math.min(...ys)];
+      action.item = poly.length < 2 ? null : { id: uid(), t: "shape", s: "wire", c: settings.shape.c, w0: 1.6, f: null, poly, x: left, y: top, w: Math.max(...xs) - left, h: Math.max(...ys) - top, ...p };
+    }
+    this.clearLive();
+    if (action.item) drawItem(this.liveContext(action.page), action.item, { ...this.env, dark: this.darkAt(action.page, place.x, place.y) });
+  }
+
+  finishPart({ type, item, items, page }) {
+    this.clearLive();
+    if (!item) return;
+    const added = [item];
+    if (type === "wire") {
+      // A dot where a wire meets the middle of another one
+      for (const [x, y] of [item.poly[0], item.poly[item.poly.length - 1]]) {
+        const meets = items.some((o) => o.s === "wire" && o.poly.slice(1).some(([bx, by], i) => { const [ax, ay] = o.poly[i]; return segmentDistance(x, y, ax, ay, bx, by) < 0.5 && Math.hypot(x - ax, y - ay) > 1 && Math.hypot(x - bx, y - by) > 1; }));
+        const corner = items.filter((o) => o.s === "wire" && o.poly.some(([px, py]) => Math.hypot(px - x, py - y) < 1)).length > 1;
+        if (meets || corner) added.push({ ...newFigure("node", item.c), id: uid(), x: x - 12, y: y - 12, ...(page ? { p: page } : {}) });
+      }
+    }
+    if (!this.join(added)) this.doc.add(added);
   }
 
   // Making room between lines
@@ -1133,7 +1257,7 @@ export class Editor {
 
   finishSnip({ page, box }) {
     this.clearLive();
-    if (box && Math.min(box.w, box.h) * this.view.scale > 12) this.events.snip?.(page, box);
+    if (box && this.doc.pages.some((p) => p.id === page) && Math.min(box.w, box.h) * this.view.scale > 12) this.events.snip?.(page, box);
   }
 
   // Pointing at something: the line fades away and is never saved
@@ -1143,6 +1267,7 @@ export class Editor {
     this.trail.push({ x, y, begin, time: performance.now() });
     if (this.fading) return;
     const frame = () => {
+      this.used = true;
       const now = performance.now(), ctx = this.tip.ctx, r = this.ratio;
       this.trail = this.trail.filter((p) => now - p.time < 900);
       ctx.setTransform(r, 0, 0, r, 0, 0);
@@ -1177,16 +1302,17 @@ export class Editor {
     const place = this.place(x, y);
     if (!place) return;
     const { mode, size, markers } = settings.eraser, radius = ERASERS[size - 1] / this.view.scale;
-    const changed = [], items = [], { action } = this;
+    const changed = [], { action } = this, near = this.doc.atlas.near(place.page, { x: place.x - radius, y: place.y - radius, w: 2 * radius, h: 2 * radius }), left = new Map();
     // Whoever rubs out a cover does not want to lose what is below it
     const onCover = (item) => item.t === "tape" && !markers && !this.doc.revealed.has(item.id) && (item.p || null) === place.page && hits(item, place.x, place.y, 0);
-    action.covers ||= this.doc.items.some(onCover);
-    for (const item of this.doc.items) {
-      const erasable = (markers ? item.t === "marker" : action.covers ? item.t === "tape" : isStroke(item) || item.t === "shape") && !item.lock && (item.p || null) === place.page;
+    action.covers ||= near.some(onCover);
+    for (const item of near) {
+      const erasable = (markers ? item.t === "marker" : action.covers ? item.t === "tape" : isStroke(item) || item.t === "shape" || (item.t === "fig" && (item.own || !figure(item.fig)?.flat))) && !item.lock && (item.p || null) === place.page;
       const rest = erasable && (mode === "part" && item.t !== "tape" ? eraseFrom(item, place.x, place.y, radius) : hits(item, place.x, place.y, radius) ? [] : null);
-      if (rest) { items.push(...rest); changed.push(this.doc.worldBounds(item)); } else items.push(item);
+      if (rest) { left.set(item, rest); changed.push(this.doc.worldBounds(item)); }
     }
     if (changed.length) {
+      const items = this.doc.items.flatMap((item) => left.get(item) ?? item);
       this.doc.items = items;
       this.known = { items, pages: this.doc.pages };
       this.repaint(changed);
@@ -1300,8 +1426,10 @@ export class Editor {
     this.hidden.clear();
     this.clearLive();
     if (!wasMoved) return this.tap(x, y);
+    // Parts of circuits stay on their grid
+    if (type === "move" && items.every((i) => i.fig || i.s === "wire")) [dx, dy] = [Math.round(dx / GRID) * GRID, Math.round(dy / GRID) * GRID];
     // Dropped on another page: everything goes there together
-    const target = type === "move" && !this.doc.isBoard ? this.doc.nearestPage(box.y + box.h / 2 + dy) : null;
+    const target = type === "move" && !this.doc.isBoard ? this.doc.nearestPage(box.y + box.h / 2 + dy, box.x + box.w / 2 + dx) : null;
     const changes = new Map(items.map((item) => {
       const o = this.doc.origin(item.p);
       if (type === "scale") return [item.id, this.refit(scaled(item, box.x - o.x, box.y - o.y, factor, factor))];
@@ -1359,10 +1487,10 @@ export class Editor {
 
   /** Tapping twice switches between the whole width and a closer look. */
   zoomedOut() {
-    const box = this.doc.isBoard ? this.doc.extent() : this.doc.rects.get(this.doc.pages[Math.max(0, this.currentPage)].id);
+    const box = this.doc.isBoard ? this.doc.extent() : this.doc.extent();
     if (!box) return this.view;
     if (this.doc.isBoard) return this.viewFor(box);
-    const scale = clamp((this.span.w - 24) / box.w, MIN_SCALE, 2.2), [, wy] = this.toWorld(0, this.height / 2);
+    const scale = clamp((this.span.w - 24) / box.w, this.least, 2.2), [, wy] = this.toWorld(0, this.height / 2);
     return this.limited({ scale, x: this.span.middle, y: this.height / 2 - wy * scale });
   }
 
@@ -1401,7 +1529,7 @@ export class Editor {
     const pad = item.t === "note" ? 10 : 0;
     Object.assign(area.style, {
       width: `${item.w}px`, minHeight: `${item.h}px`, fontSize: `${item.size}px`, padding: `${pad}px`,
-      color: item.t === "note" ? item.c : shown(item.c, this.env), background: item.f || (settings.darkPages ? "#202020ee" : "#ffffffee"),
+      color: item.t === "note" ? item.c : shown(item.c, { dark: this.darkAt(item.p, item.x, item.y) }), background: item.f || (this.darkAt(item.p, item.x, item.y) ? "#202020ee" : "#ffffffee"),
     });
     const fitHeight = () => { area.style.height = "auto"; area.style.height = `${Math.max(item.h, area.scrollHeight)}px`; this.keepTypingVisible(); };
     area.addEventListener("input", fitHeight);
@@ -1445,14 +1573,14 @@ export class Editor {
   /** Change color, size or weight of the text that is being typed or selected. */
   styleText(values) {
     if (this.typing) {
-      const { area, fitHeight } = this.typing;
+      const { area, fitHeight, item } = this.typing;
       const { lh, ...plain } = { ...this.typing.item, ...values }, page = this.doc.pages.find((p) => p.id === plain.p);
       this.typing.item = { ...plain, ...(plain.t === "text" && lh ? onRules(page, plain.y, plain.size) : {}) };
       area.style.lineHeight = `${spacing(this.typing.item)}px`;
       this.placeEditor();
       this.typing.styled = true;
       const { size, c, b } = this.typing.item;
-      Object.assign(area.style, { fontSize: `${size}px`, color: shown(c, this.env), fontWeight: b ? "bold" : "normal" });
+      Object.assign(area.style, { fontSize: `${size}px`, color: shown(c, { dark: this.darkAt(item.p, item.x, item.y) }), fontWeight: b ? "bold" : "normal" });
       fitHeight();
     } else {
       const texts = this.selected().filter((i) => i.text !== undefined);
@@ -1479,6 +1607,7 @@ export class Editor {
   }
 
   finishText() {
+    this.tellPen();
     if (!this.typing) return;
     const { area, item, isNew, styled } = this.typing;
     this.typing = null;
@@ -1501,6 +1630,12 @@ export class Editor {
   deleteSelection() {
     this.doc.remove(new Set(this.selection));
     this.select([]);
+  }
+
+  /** Change every selected item with a function. */
+  alter(change) {
+    this.doc.replace(new Map(this.selected().map((i) => [i.id, change(i)])));
+    this.events.selection?.();
   }
 
   recolor(color) {
@@ -1553,7 +1688,7 @@ export class Editor {
       const spot = { x: cx - box.w / 2, y: cy - box.h / 2, w: box.w, h: box.h }, all = this.doc.extent();
       if (all && this.doc.items.some((i) => intersects(boundsOf(i), spot))) cx = all.x + all.w + 60 + box.w / 2;
     }
-    const page = this.doc.isBoard ? null : this.doc.nearestPage(cy), o = this.doc.origin(page?.id);
+    const page = this.doc.isBoard ? null : this.doc.nearestPage(cy, cx), o = this.doc.origin(page?.id);
     const fits = page ? Math.min(1, (page.w - 40) / box.w, (page.h - 40) / box.h) : 1;
     if (fits < 1) {
       items = items.map((item) => scaled(item, box.x, box.y, fits, fits));

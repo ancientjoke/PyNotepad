@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { StrokeBuilder } from "../../src/ink.js";
+import { dense, steadyEnds, StrokeBuilder } from "../../src/ink.js";
 
 /** Small loops as in handwriting, sampled 240 times a second, with the jitter of a digitizer. */
 function write(calm, speed) {
@@ -36,4 +36,24 @@ test("the line reaches the pen, and a dot is a dot", () => {
   for (let i = 1; i < 20; i++) builder.add(10 + i * 3, 10, 0.4, i * 8);
   assert.deepEqual(builder.now().pts.slice(-3, -1), [67, 10]);
   assert.deepEqual([...builder.finish(70, 10).pts.slice(-3, -1)], [70, 10]);
+});
+
+test("the drawn line passes where the pen was, also at sharp turns of quick writing", () => {
+  const zigzag = Array.from({ length: 13 }, (_, i) => [i * 4, i % 2 ? 12 : 0, 0.5]), drawn = dense(zigzag.flat()), near = (x, y) => { let best = Infinity; for (let i = 0; i < drawn.length; i += 3) best = Math.min(best, Math.hypot(drawn[i] - x, drawn[i + 1] - y)); return best; };
+  assert.ok(zigzag.every(([x, y]) => near(x, y) < 1e-9));
+  // The outline smooths between middles of points; it may not be further than that from a corner
+  let corner = 0;
+  for (let i = 3; i < drawn.length - 3; i += 3) corner = Math.max(corner, Math.hypot(drawn[i - 3] - 2 * drawn[i] + drawn[i + 3], drawn[i - 2] - 2 * drawn[i + 1] + drawn[i + 4]) / 8);
+  assert.ok(corner < 0.35, `${corner} beside the corner`);
+  const straight = Array.from({ length: 30 }, (_, i) => [i * 9, i * 4, 0.5]).flat();
+  assert.equal(dense(straight).length, straight.length, "straight lines need no more points");
+});
+
+test("a marker has straight ends, also if the pen trembled there", () => {
+  const middle = Array.from({ length: 30 }, (_, i) => [i * 5, 0, 0.5]), shaky = [[0, 0, 0.5], [-1, 2, 0.5], [0.5, 3, 0.5], [1, 1, 0.5], ...middle.slice(1, -1), [145, 0, 0.5], [146, -3, 0.5], [145, -2, 0.5]].flat();
+  const calm = steadyEnds(shaky, 20), angle = Math.atan2(calm[4] - calm[1], calm[3] - calm[0]), end = Math.atan2(calm.at(-2) - calm.at(-5), calm.at(-3) - calm.at(-6));
+  assert.ok(Math.abs(angle) < 0.05 && Math.abs(end) < 0.3, `${angle} ${end}`);
+  assert.deepEqual([calm.slice(0, 2), calm.slice(-3, -1)], [[0, 0], [145, -2]], "as long as before");
+  assert.equal(steadyEnds(middle.flat(), 2).length, 90, "calm lines are left alone");
+  assert.deepEqual(steadyEnds([0, 0, 0.5, 1, 0, 0.5], 20), [0, 0, 0.5, 1, 0, 0.5], "short marks stay");
 });

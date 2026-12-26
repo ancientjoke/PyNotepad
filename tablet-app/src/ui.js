@@ -43,11 +43,13 @@ export function layer(element, close) {
       if (index < 0) return;
       layers.splice(index, 1);
       element.remove();
+      dispatchEvent(new Event("layers"));
       close?.();
     },
   };
   layers.push(entry);
   document.body.append(element);
+  dispatchEvent(new Event("layers"));
   return entry;
 }
 

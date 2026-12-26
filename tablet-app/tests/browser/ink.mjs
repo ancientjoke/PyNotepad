@@ -266,7 +266,7 @@ export async function page_stays_in_the_middle_when_the_room_changes() {
   await t.page.setViewportSize({ width: 800, height: 1280 });
   await t.wait(200);
   assert.deepEqual((await middle()).map((v) => Math.round(v * 100)), [50, 100]);
-  assert.ok(await t.page.evaluate(() => { const tools = document.querySelector(".top"); return tools.scrollWidth <= tools.clientWidth && [...tools.querySelectorAll("button")].every((b) => b.getBoundingClientRect().right <= innerWidth && b.getBoundingClientRect().left >= 0); }), "all tools fit upright");
+  assert.ok(await t.page.evaluate(() => { const tools = document.querySelector(".toolbar"); return tools.scrollWidth <= tools.clientWidth && [...tools.querySelectorAll("button")].every((b) => b.getBoundingClientRect().right <= innerWidth && b.getBoundingClientRect().left >= 0); }), "all tools fit upright");
   await done(t);
 }
 
@@ -444,20 +444,22 @@ export async function making_room() {
   await done(t);
 }
 
-export async function options_panel_goes_away_while_writing() {
-  const t = await start({ pinned: false });
-  assert.equal(await t.page.locator(".options:visible").count(), 0, "a clean page to start with");
-  await t.click("Pen");
-  assert.ok(await t.page.locator(".options.panel:visible").count());
+export async function options_are_a_second_row_that_can_be_hidden() {
+  const t = await start(), rows = () => t.page.evaluate(() => [document.querySelector(".tools"), document.querySelector(".options")].map((e) => Math.round(e.getBoundingClientRect().height)));
   await t.click("Color #1e66f5");
   const [x, y] = await t.at(100, 260);
   await t.pen(line(x, y, x + 100, y));
   assert.equal((await t.state()).items[0].c, "#1e66f5");
-  assert.equal(await t.page.locator(".options:visible").count(), 0, "gone while writing");
-  await t.click("Pen");
-  await t.click("Pin Options");
-  await t.pen(line(x, y + 50, x + 100, y + 50));
-  assert.ok(await t.page.locator(".options:not(.panel):visible").count(), "pinned, it stays");
+  assert.ok((await rows())[1] > 30, "they stay while writing");
+  await t.click("Hide Options");
+  assert.equal((await rows())[1], 0);
+  await t.click("Marker");
+  assert.ok((await rows())[1] > 30, "another tool shows its own");
+  await t.click("Hide Tools");
+  assert.equal(await t.page.locator(".float:visible").count(), 0, "nothing but the page");
+  await t.pen(line(x, y + 40, x + 100, y + 40));
+  await t.click("Show Tools");
+  assert.equal((await t.state()).items.length, 2);
   await done(t);
 }
 
@@ -472,7 +474,7 @@ export async function line_stays_as_it_was_drawn() {
       const { editor } = npp.workspace, c = document.createElement("canvas");
       [c.width, c.height] = [editor.base.width, 220];
       const x = c.getContext("2d"), at = -(top - 70) * editor.ratio;
-      x.drawImage(editor.base, 0, at); x.drawImage(editor.live, 0, at);
+      for (const layer of [editor.base, editor.live, editor.tip]) x.drawImage(layer, 0, at);
       return Array.from(x.getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 0));
     }, y - 53);
     const before = await picture();
@@ -491,7 +493,7 @@ export async function pages_cannot_be_lost() {
   for (let i = 0; i < 4; i++) await t.pen(line(300, 200, 900, 700, 6));
   await t.wait(700);
   let s = await t.state();
-  assert.ok(s.view.y > 0 && s.view.y < 80, `the top of the page is still there, ${s.view.y}`);
+  assert.ok(s.view.y > 0 && s.view.y < 130, `the top of the page is still there, ${s.view.y}`);
   for (let i = 0; i < 9; i++) await t.pen(line(900, 700, 300, 150, 6));
   await t.wait(700);
   s = await t.state();

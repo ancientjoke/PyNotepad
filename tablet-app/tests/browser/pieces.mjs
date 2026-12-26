@@ -114,7 +114,7 @@ export async function pieces_of_rotated_pages_export_correctly() {
   await t.click("Column");
   await add(t);
   const s = await t.state();
-  assert.equal(s.items.length, 4);
+  assert.deepEqual([s.items.filter((i) => i.t === "clip").length, s.items.at(-1).text], [4, "rotated"], "four pages with their name above them");
   // What the PDF looks like has to match what the board looks like
   const path = await saved(t, "Save as PDF...");
   const result = JSON.parse(await python(`
@@ -233,6 +233,6 @@ export async function many_pages_can_be_chosen() {
   await t.click("Page 1");
   await t.page.locator('.picker .page[aria-label="Page 90"]').click();
   await add(t);
-  assert.equal((await t.state()).items.length, 2);
+  assert.deepEqual((await t.state()).items.map((i) => i.t), ["clip", "clip", "title"]);
   await done(t);
 }

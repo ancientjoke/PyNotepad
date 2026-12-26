@@ -1,6 +1,6 @@
 // Preferences, kept in localStorage.
 
-const VERSION = 2;
+const VERSION = 3;
 const DEFAULTS = {
   theme: "dark", // dark, light or system
   calm: "normal", // how much a line is smoothed: off, light, normal, strong
@@ -17,15 +17,20 @@ const DEFAULTS = {
   paper: "lined",
   language: (navigator.language || "en-US").replace("_", "-"),
   tool: "pen",
-  dock: true, // favorite pens at the side
+  darkPdf: false, // PDFs keep their own colors on a dark table
+  directInk: true, // Android draws the line under the pen
+  rail: true, // bookmarks at the side
+  map: true, // small overview of a whiteboard
+  windows: {}, // where calculator and figures were
+  recentFigures: [], favoriteFigures: [],
+  dock: false, // favorite pens at the side
   favorites: [
     { tool: "pen", k: "fountain", c: "#1e1e1e", w: 2 }, { tool: "pen", k: "fountain", c: "#1e66f5", w: 2 }, { tool: "pen", k: "fountain", c: "#d62828", w: 2 },
     { tool: "pen", k: "ball", c: "#2e9e44", w: 3.5 }, { tool: "marker", c: "#ffe600", w: 16 },
   ],
   hiddenTools: [],
   lockZoom: false,
-  options: false, // show the options of the chosen tool
-  pinned: false, // keep them as a bar instead of a panel that goes away
+  options: true, // show the second row of the toolbar
   preview: true, // show what was recognised above the writing
   covers: true, // notebooks have colored covers in the library
   pen: { k: "fountain", c: "#1e1e1e", w: 2 },
@@ -43,6 +48,8 @@ try {
   const stored = JSON.parse(localStorage.getItem("settings") || "{}");
   // Since version 2 the app is dark unless one chooses otherwise
   if (Object.keys(stored).length && (stored.version || 1) < 2) { delete stored.darkPages; delete stored.theme; }
+  // Version 3 brought the floating toolbars
+  if ((stored.version || 1) < 3) { delete stored.dock; delete stored.options; delete stored.hiddenTools; }
   values = { ...values, ...stored, version: VERSION };
 } catch { /* damaged settings: start with the defaults */ }
 

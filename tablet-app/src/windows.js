@@ -1,0 +1,42 @@
+// Small windows above the page that can be moved, resized, folded and closed.
+
+import { settings } from "./settings.js";
+import { h, iconButton } from "./ui.js";
+
+const open = new Map();
+
+export const isOpen = (id) => open.has(id);
+export const closeWindow = (id) => open.get(id)?.close();
+
+/** Open a window, or close it if it is there. `build(body)` fills it and may return what to do on closing. */
+export function toggleWindow(id, title, { w, h: height, least = [240, 180], right = false }, build, parent) {
+  if (open.has(id)) return closeWindow(id);
+  const kept = settings.windows[id] || {}, place = { x: kept.x ?? (right ? parent.clientWidth - w - 16 : 16), y: kept.y ?? 120, w: kept.w ?? w, h: kept.h ?? height };
+  const body = h("div", { class: "window-body" }), handle = h("div", { class: "window-bar" }, h("span", { class: "grip" }), h("strong", {}, title), iconButton("minus", "Fold", () => { root.classList.toggle("folded"); tell(); }), iconButton("close", `Close ${title}`, () => entry.close()));
+  const corner = h("span", { class: "corner", "aria-hidden": "true" }), root = h("div", { class: "window", role: "dialog", "aria-label": title }, handle, body, corner);
+  const tell = () => dispatchEvent(new Event("layers")); // the pen may not draw where a window is
+  const put = () => {
+    const area = parent.getBoundingClientRect();
+    place.w = Math.max(least[0], Math.min(place.w, area.width - 16));
+    place.h = Math.max(least[1], Math.min(place.h, area.height - 16));
+    place.x = Math.max(8, Math.min(place.x, area.width - place.w - 8));
+    place.y = Math.max(8, Math.min(place.y, area.height - 60));
+    Object.assign(root.style, { transform: `translate(${place.x}px, ${place.y}px)`, width: `${place.w}px`, height: `${place.h}px` });
+  };
+  const drag = (element, move) => {
+    let from = null;
+    element.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) return; e.preventDefault(); element.setPointerCapture(e.pointerId); from = { x: e.clientX, y: e.clientY, ...{ ox: place.x, oy: place.y, ow: place.w, oh: place.h } }; });
+    element.addEventListener("pointermove", (e) => { if (from) { move(from, e.clientX - from.x, e.clientY - from.y); put(); } });
+    for (const type of ["pointerup", "pointercancel"]) element.addEventListener(type, () => { if (from) { from = null; settings.windows = { ...settings.windows, [id]: { ...place } }; tell(); } });
+  };
+  drag(handle, (f, dx, dy) => { place.x = f.ox + dx; place.y = f.oy + dy; });
+  drag(corner, (f, dx, dy) => { place.w = f.ow + dx; place.h = f.oh + dy; });
+  const entry = { close: () => { open.delete(id); root.remove(); removeEventListener("resize", put); left?.(); tell(); } };
+  open.set(id, entry);
+  parent.append(root);
+  put();
+  addEventListener("resize", put);
+  const left = build(body);
+  tell();
+  return entry;
+}

@@ -98,6 +98,7 @@ export class Library {
       { icon: "pdf", label: "PDF to write on...", action: () => this.app.importFiles(this.folder) },
       { icon: "exam", label: "Practice an exam paper...", action: () => this.app.practiceExam(null, this.folder) },
       { icon: "snip", label: "Whiteboard from parts of PDFs...", action: async () => { const files = await pickFiles("application/pdf"); if (files.length) await this.app.piecesToBoard(files); } },
+      { icon: "import", label: "Notes from Nebo...", action: () => this.app.askNebo(this.folder) },
       "-", { icon: "folder", label: "Collection...", action: () => this.newFolder() },
       { label: `Paper: ${PAPERS[settings.paper]}...`, action: () => menu(anchor, Object.entries(PAPERS).map(([key, label]) => ({ label, checked: settings.paper === key, action: () => { settings.paper = key; this.newMenu(anchor); } }))) },
     ]);

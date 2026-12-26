@@ -11,7 +11,7 @@ const PAD = 10;
 
 export const letter = (index) => (index < 26 ? String.fromCharCode(65 + index) : String(index + 1));
 export const membersOf = (doc, frame) => doc.items.filter((item) => item.g === frame.id);
-export const framesOf = (doc) => doc.items.filter((item) => item.t === "alt");
+export const framesOf = (doc) => [...doc.atlas.of("alt")];
 const box = (items) => items.reduce((all, item) => union(all, boundsOf(item)), null);
 const sameBox = (frame, b) => ({ ...frame, x: b.x, y: b.y, w: b.w, h: b.h });
 
