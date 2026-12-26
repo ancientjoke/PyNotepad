@@ -8,8 +8,11 @@ to the view that was used last.
 from __future__ import annotations
 from typing import List, Optional
 
+from PyQt6 import sip
 from PyQt6.QtCore import QPoint, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QSplitter, QTabWidget, QWidget
+
+from ui import motion
 
 
 class _Tabs(QTabWidget):
@@ -23,10 +26,20 @@ class _Tabs(QTabWidget):
         bar = self.tabBar()
         bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         bar.customContextMenuRequested.connect(lambda pos: self._show_menu(area, pos))
-        bar.installEventFilter(self)
         self._area = area
+        bar.installEventFilter(self)
         self.tabCloseRequested.connect(lambda index: area.close_requested.emit(self.widget(index)))
-        self.currentChanged.connect(lambda _: area.activate(self))
+        self._shown: Optional[QWidget] = None
+        self.currentChanged.connect(self._on_current_changed)
+
+    def _on_current_changed(self, _index: int) -> None:
+        """Let the previous document dissolve into the new one."""
+        old, new = self._shown, self.currentWidget()
+        self._shown = new
+        alive = old is not None and not sip.isdeleted(old) and self.indexOf(old) >= 0
+        if alive and new is not None and old is not new and motion.enabled() and self.isVisible():
+            motion.fade(new, old.grab())
+        self._area.activate(self)
 
     def _show_menu(self, area: TabArea, pos: QPoint) -> None:
         index = self.tabBar().tabAt(pos)

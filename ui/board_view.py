@@ -7,25 +7,30 @@ connecting and dropping files. What is on the board is owned by BoardWidget.
 
 from __future__ import annotations
 import math
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QEvent, QLineF, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QTransform
 from PyQt6.QtWidgets import QFrame, QGraphicsScene, QGraphicsView
 
 from core.ink import PATH_KINDS, InkItem, color_str, constrain_end, erase_items, simplify_points
 from core.page_image import PageImage, PageImageCache
+from ui import motion
 from ui.board_items import (
     BUCKETS,
+    Card,
     ConnectorItem,
     InkGraphicsItem,
     PdfCard,
     TextCard,
+    united_rect,
 )
+from ui.minimap import Minimap
 from ui.tool_state import SHAPES
 from ui.viewer_widget import ERASER_RADIUS, SELECTION_COLOR, eraser_cursor
 
 GRID = 20
+GUIDE_COLOR = QColor(255, 64, 160)
 BACKGROUNDS = {"dark": QColor(64, 64, 64), "light": QColor(245, 245, 245), "black": QColor(24, 24, 24)}
 
 
@@ -38,6 +43,7 @@ class BoardScene(QGraphicsScene):
         self.setSceneRect(-400_000, -400_000, 800_000, 800_000)
         self.setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
         self.exporting = False
+        self.focus_view: Optional[QGraphicsView] = None  # a presentation, while one is running
         self._images = PageImageCache(256 * 1024 * 1024)
         self._wanted: Dict[Tuple, Tuple] = {}
         self._timer = QTimer(self)
@@ -69,6 +75,13 @@ class BoardScene(QGraphicsScene):
         self._images.put((id(card.session), card.page, bucket), image)
         return image
 
+    def prepare(self, card: PdfCard, pixels: float) -> None:
+        """Render a card right away, sharp enough for the given width on screen."""
+        if card.session is not None:
+            bucket = card.wanted_width(pixels)
+            if self._images.get((id(card.session), card.page, bucket)) is None:
+                self._render(card, bucket)
+
     def request(self, card: PdfCard, detail_pixels: int = 0) -> None:
         """Ask for the PDF to be opened, or for a sharp close-up of what is visible."""
         if self.exporting and not detail_pixels:
@@ -98,7 +111,7 @@ class BoardScene(QGraphicsScene):
     def _render_detail(self, card: PdfCard, pixels: int) -> None:
         if card.session is None or not self.views():
             return
-        view = self.views()[0]
+        view = self.focus_view or self.views()[0]
         seen = view.mapToScene(view.viewport().rect()).boundingRect()
         size = card.session.page_sizes[card.page]
         whole = QRectF(0, 0, size.width(), size.height())
@@ -118,7 +131,48 @@ class BoardScene(QGraphicsScene):
                 self._images.discard(key)
 
 
-class BoardView(QGraphicsView):
+class GlidingView(QGraphicsView):
+    """A view of the board that can travel smoothly from one place to another."""
+
+    def __init__(self, scene: BoardScene):
+        super().__init__(scene)
+        self._glide = motion.Glide(self)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+
+    @property
+    def zoom(self) -> float:
+        return self.transform().m11()
+
+    def visible_rect(self) -> QRectF:
+        return self.mapToScene(self.viewport().rect()).boundingRect()
+
+    def look_at(self, center: QPointF, zoom: float) -> None:
+        self.setTransform(QTransform.fromScale(zoom, zoom))
+        self.centerOn(center)
+
+    def fly_to(self, center: QPointF, zoom: float, duration: int = 340, done=None) -> None:
+        """Zoom and pan together, so that the way there is one straight movement."""
+        origin, wide, narrow = self.visible_rect().center(), 1 / self.zoom, 1 / zoom
+
+        def step(value: float) -> None:
+            width = wide * (narrow / wide) ** value
+            progress = (width - wide) / (narrow - wide) if abs(narrow - wide) > wide * 1e-3 else value
+            self.look_at(origin + (center - origin) * progress, 1 / width)
+
+        self._glide.start(step, duration, done, QEasingCurve.Type.InOutCubic)
+
+    def zoom_for(self, rect: QRectF, max_zoom: float, margin: float = 1.08) -> float:
+        """Zoom level at which a part of the board fills the view."""
+        view = self.viewport().size()
+        return min(view.width() / (rect.width() * margin), view.height() / (rect.height() * margin), max_zoom)
+
+
+class BoardView(GlidingView):
     """
     Signals:
         zoom_changed: Zoom level changed
@@ -153,13 +207,13 @@ class BoardView(QGraphicsView):
         self._handle_offset = QPointF()
         self._resizing: Optional[Tuple[Any, QRectF]] = None
         self._connect_from: Any = None
+        self._neighbours: List[QRectF] = []  # what moving items can line up with
+        self._moving_rect = QRectF()
+        self._guides: List[QLineF] = []
+        self._zoom_target = 1.0
+        self._pan_target = QPoint()
+        self.minimap = Minimap(board, self)
 
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
-        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.SmartViewportUpdate)
         self.setOptimizationFlag(QGraphicsView.OptimizationFlag.DontSavePainterState, True)
         self.setAcceptDrops(True)
@@ -171,19 +225,36 @@ class BoardView(QGraphicsView):
     # View
     # ------------------------------------------------------------------
 
-    @property
-    def zoom(self) -> float:
-        return self.transform().m11()
+    def _limited(self, zoom: float) -> float:
+        return max(self.MIN_ZOOM, min(zoom, self.MAX_ZOOM))
 
-    def set_zoom(self, zoom: float, anchor: Optional[QPoint] = None) -> None:
-        zoom = max(self.MIN_ZOOM, min(zoom, self.MAX_ZOOM))
-        anchor = anchor or self.viewport().rect().center()
-        before = self.mapToScene(anchor)
-        self.setTransform(QTransform.fromScale(zoom, zoom))
-        moved = self.mapFromScene(before) - anchor
-        self._pan(-moved)
+    def look_at(self, center: QPointF, zoom: float) -> None:
+        super().look_at(center, zoom)
         self.zoom_changed.emit(zoom)
         self.view_moved.emit()
+
+    def set_zoom(self, zoom: float, anchor: Optional[QPoint] = None) -> None:
+        self._glide.stop()
+        anchor = anchor or self.viewport().rect().center()
+        self._zoom_around(self._limited(zoom), anchor, self.mapToScene(anchor))
+
+    @property
+    def zoom_target(self) -> float:
+        return self._zoom_target if self._glide.active else self.zoom
+
+    def zoom_to(self, zoom: float, anchor: Optional[QPoint] = None) -> None:
+        """Zoom in one smooth movement."""
+        start, target = self.zoom, self._limited(zoom)
+        self._zoom_target = target
+        anchor = anchor or self.viewport().rect().center()
+        fixed = self.mapToScene(anchor)
+        self._glide.start(lambda value: self._zoom_around(start * (target / start) ** value, anchor, fixed), 170)
+
+    def _zoom_around(self, zoom: float, anchor: QPoint, fixed: QPointF) -> None:
+        """Zoom so that a point of the board stays at a position of the view."""
+        self.setTransform(QTransform.fromScale(zoom, zoom))
+        self._pan(anchor - self.mapFromScene(fixed))
+        self.zoom_changed.emit(zoom)
 
     def _pan(self, delta: QPoint) -> None:
         self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
@@ -192,16 +263,14 @@ class BoardView(QGraphicsView):
 
     def show_rect(self, rect: QRectF, max_zoom: float = 1.5) -> None:
         """Zoom and pan so that a part of the board fills the view."""
-        if rect.isEmpty():
-            return
-        view = self.viewport().size()
-        zoom = min(view.width() / (rect.width() * 1.08), view.height() / (rect.height() * 1.08), max_zoom)
-        self.set_zoom(zoom)
-        self.centerOn(rect.center())
-        self.view_moved.emit()
+        if not rect.isEmpty():
+            self._zoom_target = self._limited(self.zoom_for(rect, max_zoom))
+            self.fly_to(rect.center(), self._zoom_target)
 
-    def visible_rect(self) -> QRectF:
-        return self.mapToScene(self.viewport().rect()).boundingRect()
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.minimap.place()
+        self.minimap.refresh()
 
     def background_color(self) -> QColor:
         return BACKGROUNDS.get(self.background, BACKGROUNDS["dark"])
@@ -264,6 +333,9 @@ class BoardView(QGraphicsView):
             painter.setBrush(QColor(255, 255, 255))
             for point in selected[0].handles().values():
                 painter.drawRect(QRectF(point - QPointF(4.5, 4.5) * pixel, QSizeF(9, 9) * pixel))
+        if self._guides:
+            painter.setPen(QPen(GUIDE_COLOR, 1.2 * pixel))
+            painter.drawLines(self._guides)
         if self._action == "band":
             painter.setPen(QPen(SELECTION_COLOR, pixel))
             painter.setBrush(QColor(0, 120, 212, 40))
@@ -331,9 +403,9 @@ class BoardView(QGraphicsView):
                 return name
         return ""
 
-    def _button_at(self, pos: QPoint) -> Tuple[Optional[PdfCard], str]:
+    def _button_at(self, pos: QPoint) -> Tuple[Optional[Card], str]:
         item = self.item_at(pos)
-        if isinstance(item, PdfCard) and self.zoom * 28 >= 9:
+        if isinstance(item, Card) and self.zoom * 28 >= 9:
             return item, item.button_at(self.mapToScene(pos))
         return None, ""
 
@@ -345,6 +417,7 @@ class BoardView(QGraphicsView):
     # Mouse ----------------------------------------------------------------------
 
     def mousePressEvent(self, event) -> None:
+        self._glide.stop()
         pos = event.position().toPoint()
         scene_pos = self.mapToScene(pos)
         self._press = self._last_mouse = pos
@@ -356,6 +429,7 @@ class BoardView(QGraphicsView):
             self.update_cursor()
             return
         if not left:
+            event.ignore()  # the window uses the back and forward buttons
             return
         editing = self._board.editing_card
         if editing is not None:
@@ -442,7 +516,7 @@ class BoardView(QGraphicsView):
             self._board.route_connectors()
             self.viewport().update()
         if self._action == "move":
-            self._move_items(scene_pos)
+            self._move_items(scene_pos, free=bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier))
         self._last_mouse = pos
 
     def mouseReleaseEvent(self, event) -> None:
@@ -466,6 +540,7 @@ class BoardView(QGraphicsView):
                 if isinstance(item, InkGraphicsItem):
                     item.settle()
             self._moving = {}
+            self._guides = []
             self._board.record("Move", self._before)
         elif action == "resize":
             self._resizing = None
@@ -584,12 +659,50 @@ class BoardView(QGraphicsView):
         self._action = "move"
         self._moving = {item: item.pos() for item in items}
         self._before = self._board.snapshot(items)
+        self._moving_rect = united_rect(items)
+        seen, moving = self.visible_rect(), set(items)
+        self._neighbours = [
+            item.rect() for item in self._board.items()
+            if isinstance(item, Card) and item not in moving and item.rect().intersects(seen)
+        ][:80]
 
-    def _move_items(self, scene_pos: QPointF) -> None:
+    def _line_up(self, rect: QRectF) -> QPointF:
+        """
+        Offset that lines edges or centers up with a neighbour that is close
+        to it already. Also remembers the guide lines to show.
+        """
+        reach = 7 / self.zoom
+        best: Dict[str, Tuple[float, float, QRectF]] = {}
+        for other in self._neighbours:
+            for axis, mine, theirs in (
+                ("x", (rect.left(), rect.center().x(), rect.right()),
+                 (other.left(), other.center().x(), other.right())),
+                ("y", (rect.top(), rect.center().y(), rect.bottom()),
+                 (other.top(), other.center().y(), other.bottom())),
+            ):
+                for a in mine:
+                    for b in theirs:
+                        if abs(b - a) < min(reach, abs(best[axis][0]) if axis in best else reach):
+                            best[axis] = (b - a, b, other)
+        offset = QPointF(best["x"][0] if "x" in best else 0, best["y"][0] if "y" in best else 0)
+        moved = rect.translated(offset)
+        self._guides = []
+        if "x" in best:
+            both = moved.united(best["x"][2])
+            self._guides.append(QLineF(best["x"][1], both.top(), best["x"][1], both.bottom()))
+        if "y" in best:
+            both = moved.united(best["y"][2])
+            self._guides.append(QLineF(both.left(), best["y"][1], both.right(), best["y"][1]))
+        return offset
+
+    def _move_items(self, scene_pos: QPointF, free: bool = False) -> None:
         delta = scene_pos - self._press_scene
+        self._guides = []
         if self.snap and self._moving:
             anchor = next(iter(self._moving.values()))
             delta = self.snapped(anchor + delta) - anchor
+        elif not free:
+            delta += self._line_up(self._moving_rect.translated(delta))
         for item, start in self._moving.items():
             item.setPos(start + delta)
         self._board.route_connectors()
@@ -601,12 +714,34 @@ class BoardView(QGraphicsView):
         angle = event.angleDelta().y()
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if angle:
-                self.set_zoom(self.zoom * 1.0015 ** angle, event.position().toPoint())
+                # Small steps come from touchpads, which are smooth on their own
+                change = self.zoom_to if abs(angle) >= 60 else self.set_zoom
+                change(self.zoom_target * 1.0015 ** angle, event.position().toPoint())
             return
-        delta = event.pixelDelta() if not event.pixelDelta().isNull() else event.angleDelta() / 2
+        touchpad = not event.pixelDelta().isNull()
+        delta = event.pixelDelta() if touchpad else event.angleDelta() / 2
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and not delta.x():
             delta = QPoint(delta.y(), 0)
-        self._pan(delta)
+        if touchpad:
+            self._glide.stop()
+            self._pan(delta)
+        else:
+            self.pan_smoothly(delta)
+
+    def pan_smoothly(self, delta: QPoint) -> None:
+        """Pan in one movement; turning the wheel further just extends it."""
+        across, down = self.horizontalScrollBar(), self.verticalScrollBar()
+        now = QPoint(across.value(), down.value())
+        self._pan_target = (self._pan_target if self._glide.active else now) - delta
+        self._zoom_target = self.zoom
+        way = self._pan_target - now
+
+        def step(value: float) -> None:
+            across.setValue(round(now.x() + way.x() * value))
+            down.setValue(round(now.y() + way.y() * value))
+            self.view_moved.emit()
+
+        self._glide.start(step, 150)
 
     def viewportEvent(self, event) -> bool:
         if event.type() == QEvent.Type.NativeGesture:
@@ -637,7 +772,7 @@ class BoardView(QGraphicsView):
                 step = 10 if modifiers & Qt.KeyboardModifier.ShiftModifier else GRID if self.snap else 1
                 self._board.nudge(arrows[key] * step)
             else:
-                self._pan((arrows[key] * -60).toPoint())
+                self.pan_smoothly((arrows[key] * -60).toPoint())
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             selected = self._board.selected_items()
             if len(selected) == 1:
@@ -667,6 +802,7 @@ class BoardView(QGraphicsView):
         self._action = ""
         self._live = self._live_card = self._connect_from = None
         self._moving = {}
+        self._guides = []
         self.scene().clearSelection()
         self.viewport().update()
 
@@ -698,5 +834,6 @@ class BoardView(QGraphicsView):
         self.setFocus()
 
     def shutdown(self) -> None:
+        self._glide.stop()
         self._tools.tool_changed.disconnect(self._on_tool_changed)
 

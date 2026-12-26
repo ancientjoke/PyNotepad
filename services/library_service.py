@@ -391,6 +391,20 @@ class LibraryService(QObject):
         }
         self._documents.session.commit()
 
+    # Bookmarks ----------------------------------------------------------
+
+    def bookmarks(self, document_id: int) -> Dict[int, str]:
+        record = self._documents.get_by_id(document_id).unwrap_or(None)
+        stored = (record.custom_metadata or {}).get("bookmarks", {}) if record else {}
+        return {int(page): title for page, title in stored.items()}
+
+    def set_bookmarks(self, document_id: int, bookmarks: Dict[int, str]) -> None:
+        record = self._documents.get_by_id(document_id).unwrap_or(None)
+        if record is not None:
+            entries = {str(page): title for page, title in sorted(bookmarks.items())}
+            record.custom_metadata = {**(record.custom_metadata or {}), "bookmarks": entries}
+            self._documents.session.commit()
+
     # Favorites and tags --------------------------------------------------
 
     def favorites(self) -> List[Path]:

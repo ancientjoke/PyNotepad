@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QMarginsF, QMimeData, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QMarginsF, QMimeData, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QCursor,
@@ -56,6 +56,7 @@ from ui.board_items import (
     create_item,
     united_rect,
 )
+from ui import motion
 from ui.board_view import BoardScene, BoardView
 from ui.clipboard import clipboard_data
 from ui.editor_base import EditorBase
@@ -91,11 +92,15 @@ class BoardWidget(EditorBase, QWidget):
     """
     Signals:
         open_requested: Something should open in its own tab (path)
+        source_requested: Show where an excerpt was taken from (source)
+        editor_switched: An editor was opened or closed inside the board
         cursor_position_changed: Text formatting at the cursor may differ
         state_changed / status_message: see EditorBase
     """
 
     open_requested = pyqtSignal(str)
+    source_requested = pyqtSignal(dict)
+    editor_switched = pyqtSignal()
     cursor_position_changed = pyqtSignal()
     state_changed = pyqtSignal()
     status_message = pyqtSignal(str)
@@ -185,6 +190,7 @@ class BoardWidget(EditorBase, QWidget):
                 self._unreadable.append(state)
         self._loading = False
         self.route_connectors()
+        self._view.minimap.mark_dirty()
         view = data.get("view", {})
         self._view.background = view.get("background", "dark")
         self._view.grid = view.get("grid", "dots")
@@ -207,6 +213,8 @@ class BoardWidget(EditorBase, QWidget):
         if not self._loading:
             self._dirty = True
             self._save_timer.start(AUTOSAVE_MS)
+            if self._editing is None:
+                self._view.minimap.mark_dirty()
 
     def _save_now(self) -> bool:
         if self._deleted:
@@ -216,6 +224,7 @@ class BoardWidget(EditorBase, QWidget):
             return True
         try:
             items = sorted(self._items.values(), key=lambda item: item.zValue())
+            self._services["history"].keep(self._file_path)
             entries = [to_json(state) for state in self._unreadable] + [item.to_json() for item in items]
             self._services["boards"].save(self._file_path, self._view_state(), entries)
         except OSError as error:
@@ -945,8 +954,10 @@ class BoardWidget(EditorBase, QWidget):
     # Opening items in place
     # ------------------------------------------------------------------
 
-    def press_card_button(self, card: PdfCard, button: str) -> None:
-        if button == "edit":
+    def press_card_button(self, card: Any, button: str) -> None:
+        if button == "source":
+            self.go_to_source(card)
+        elif button == "edit":
             self.open_item(card)
         elif card.session is not None:
             before = self.snapshot([card])
@@ -977,7 +988,10 @@ class BoardWidget(EditorBase, QWidget):
                 item.update()
                 self.record("Rename Frame", before)
         elif isinstance(item, ImageCard):
-            self._view.show_rect(item.rect(), max_zoom=4)
+            if item.source:
+                self.go_to_source(item)
+            else:
+                self._view.show_rect(item.rect(), max_zoom=4)
 
     def _locate(self, item: Any) -> None:
         name, _ = QFileDialog.getOpenFileName(self, f"Locate {item.path.name}", "", OPEN_FILTER)
@@ -995,10 +1009,98 @@ class BoardWidget(EditorBase, QWidget):
     def active_editor(self) -> Any:
         return self._hosted if self._hosted is not None else self
 
-    def open_editor(self, card: Any) -> None:
-        """Open the full editor of a card inside this tab."""
+    # Excerpts ---------------------------------------------------------------
+
+    def add_excerpt(self, excerpt: Dict[str, Any]) -> None:
+        """Add a piece of a PDF, next to that PDF if it is on this board."""
+        source = excerpt["source"]
+        if excerpt.get("image") is not None:
+            card: Any = self._image_card(excerpt["image"])
+            if card is None:
+                return
+            width = max(160.0, min(480.0, source["rect"][2] * 0.9))
+            card.set_rect(QRectF(0, 0, width, width * card.rect().height() / card.rect().width()))
+        else:
+            card = self._new_text_card(QPointF(0, 0), is_note=True)
+            card.set_rect(QRectF(0, 0, 260, 40))
+            card.text_item.setPlainText(" ".join(excerpt["text"].split()))
+        card.set_source(source)
+        origin = self._card_showing(source["path"])
+        card.set_rect(self._free_place(card.rect(), origin.rect() if origin is not None else None))
+        self._add([card], "Add Excerpt", select=False)
+
+    def _card_showing(self, path: str) -> Optional[PdfCard]:
+        return next((i for i in self._items.values() if isinstance(i, PdfCard) and str(i.path) == path), None)
+
+    def _free_place(self, rect: QRectF, near: Optional[QRectF]) -> QRectF:
+        """First free spot to the right of a card, going down and then on to the next column."""
+        if near is None:
+            seen = self._view.visible_rect()
+            near = QRectF(seen.topLeft() + QPointF(GAP, GAP), QSizeF(1, 1))
+        taken = [
+            i.rect().adjusted(-8, -8, 8, 26) for i in self._items.values()
+            if not isinstance(i, (ConnectorItem, FrameCard, InkGraphicsItem))
+        ]
+        spot = QRectF(near.right() + GAP, near.top(), rect.width(), rect.height())
+        for _ in range(400):
+            blocking = next((other for other in taken if other.intersects(spot)), None)
+            if blocking is None:
+                break
+            spot.moveTop(blocking.bottom() + 6)
+            if spot.top() > near.top() + 1600:
+                spot.moveTo(spot.right() + GAP, near.top())
+        return spot
+
+    def go_to_source(self, card: Any) -> None:
+        """Open the PDF an excerpt comes from, at the right place."""
+        source = dict(card.source)
+        source["path"] = str(self._services["library"].resolve(source["path"], source.get("doc")))
+        origin = self._card_showing(source["path"])
+        if origin is not None:
+            self.open_editor(origin, source["page"], QRectF(*source["rect"]))
+        else:
+            self.source_requested.emit(source)
+
+    # Zooming in and out of editors --------------------------------------------
+
+    def _place_on_stack(self, card: Any) -> QRectF:
+        """Where the content of a card is on screen."""
+        area = self._view.mapFromScene(card.mapRectToScene(card.content_area())).boundingRect()
+        return QRectF(area.translated(self._view.viewport().mapTo(self._stack, QPoint(0, 0))))
+
+    def _editor_place(self, editor: Any) -> QRectF:
+        if hasattr(editor, "page_place"):
+            place, surface = editor.page_place(), editor.viewport()
+        else:
+            place, surface = QRectF(editor.rect()), editor
+        return place.translated(QPointF(surface.mapTo(self._stack, QPoint(0, 0))))
+
+    def _screen_picture(self) -> Optional[tuple]:
+        """What this tab looks like now, and where it is on screen."""
+        if not motion.enabled() or not self.isVisible():
+            return None
+        motion.end_all(self._stack)
+        return self._stack.grab(), self._stack.mapToGlobal(QPoint(0, 0))
+
+    def _morph(self, before: Optional[tuple], part: QRectF, place: QRectF, opening: bool) -> None:
+        """Zoom from the earlier picture into the current one."""
+        if before is None:
+            return
+        picture, origin = before
+        # Toolbars may have come or gone meanwhile, which moves this tab a little
+        shift = QPointF(origin - self._stack.mapToGlobal(QPoint(0, 0)))
+        old = motion.Picture(picture, part, part.translated(shift))
+        new = motion.Picture(self._stack.grab(), place, place)
+        board, editor = (old, new) if opening else (new, old)
+        motion.morph(self._stack, board, editor, opening, self._view.background_color())
+
+    def open_editor(self, card: Any, page: Optional[int] = None, region: Optional[QRectF] = None) -> None:
+        """Open the full editor of a card inside this tab, optionally at a certain place."""
         self.finish_text()
-        page = card.page if isinstance(card, PdfCard) else None
+        self._view._glide.finish()
+        before, part = self._screen_picture(), self._place_on_stack(card)
+        if page is None and isinstance(card, PdfCard):
+            page = card.page
         editor = self._services["create_editor"](card.path, page)
         if editor is None:
             return
@@ -1013,6 +1115,12 @@ class BoardWidget(EditorBase, QWidget):
         self.setFocusProxy(editor)
         editor.setFocus()
         self.state_changed.emit()
+        self.editor_switched.emit()
+        if hasattr(editor, "prepare"):
+            editor.prepare()
+        self._morph(before, part, self._editor_place(editor), opening=True)
+        if region is not None:
+            editor.show_region(page, region)
 
     def show_board(self) -> None:
         """Close the hosted editor and go back to the canvas, keeping all changes."""
@@ -1021,6 +1129,7 @@ class BoardWidget(EditorBase, QWidget):
             return
         if editor.has_unsaved_changes() and not editor.save():
             return
+        before, part = self._screen_picture(), self._editor_place(editor)
         self._hosted = self._hosted_card = None
         page = getattr(editor, "current_page", 0)
         editor.state_changed.disconnect(self.state_changed)
@@ -1041,6 +1150,80 @@ class BoardWidget(EditorBase, QWidget):
         self._view.setFocus()
         self._view.update_cursor()
         self.state_changed.emit()
+        self.editor_switched.emit()
+        if before is not None and card.uid in self._items:
+            if isinstance(card, PdfCard):
+                pixels = card.rect().width() * self._view.zoom * self.devicePixelRatioF()
+                self._scene.prepare(card, pixels)
+            self._morph(before, part, self._place_on_stack(card), opening=False)
+
+    # Places -----------------------------------------------------------------
+
+    def place(self) -> Dict[str, Any]:
+        if self._hosted is not None:
+            return {"card": self._hosted_card.uid, "inside": self._hosted.place()}
+        center = self._view.visible_rect().center()
+        return {"center": (center.x(), center.y()), "zoom": self._view.zoom}
+
+    def go_to_place(self, place: Dict[str, Any]) -> None:
+        if "card" in place:
+            card = self._items.get(place["card"])
+            if card is None:
+                return
+            if self._hosted_card is not card:
+                self.show_board()
+                self.open_editor(card, place["inside"].get("page"))
+            if self._hosted is not None:
+                self._hosted.go_to_place(place["inside"])
+        else:
+            self.show_board()
+            if "center" in place:
+                self._view.fly_to(QPointF(*place["center"]), place["zoom"])
+
+    def outline(self) -> List[tuple]:
+        """Frames with what is inside them, then everything else."""
+        def name(item: Any) -> str:
+            if isinstance(item, FrameCard):
+                return item.title
+            if isinstance(item, TextCard):
+                return " ".join(item.plain_text().split())[:60]
+            return item.path.name if isinstance(item, (PdfCard, DocumentCard)) else ""
+
+        named = [item for item in self.in_reading_order(self.items()) if name(item)]
+        entries, done = [], set()
+        for frame in (item for item in named if isinstance(item, FrameCard)):
+            entries.append((1, name(frame), frame.uid))
+            done.add(frame.uid)
+            for item in named:
+                if item.uid not in done and not isinstance(item, FrameCard) and frame.rect().contains(item.rect()):
+                    entries.append((2, name(item), item.uid))
+                    done.add(item.uid)
+        return entries + [(1, name(item), item.uid) for item in named if item.uid not in done]
+
+    def go_to_outline(self, target: str) -> None:
+        item = self._items.get(target)
+        if item is not None:
+            self._scene.clearSelection()
+            item.setSelected(True)
+            self._view.show_rect(item.rect(), max_zoom=1.2)
+
+    @staticmethod
+    def in_reading_order(items: List[Any]) -> List[Any]:
+        """Row by row from the top, like reading a page."""
+        rows: List[List[Any]] = []
+        for item in sorted(items, key=lambda i: i.rect().top()):
+            row = rows[-1] if rows else None
+            if row and item.rect().top() < row[0].rect().top() + min(row[0].rect().height(), item.rect().height()) / 2:
+                row.append(item)
+            else:
+                rows.append([item])
+        return [item for row in rows for item in sorted(row, key=lambda i: i.rect().left())]
+
+    def presentation_stops(self) -> List[QRectF]:
+        """What a presentation shows one after the other: frames, or else all cards."""
+        frames = [item for item in self._items.values() if isinstance(item, FrameCard)]
+        cards = [i for i in self._items.values() if not isinstance(i, (ConnectorItem, InkGraphicsItem, FrameCard))]
+        return [item.rect() for item in self.in_reading_order(frames or cards)]
 
     def _move_editor_to_tab(self) -> None:
         path = self._hosted_card.path
@@ -1085,6 +1268,13 @@ class BoardWidget(EditorBase, QWidget):
         else:
             self._view.set_zoom(zoom)
 
+    @property
+    def zoom_target(self) -> float:
+        return self._hosted.zoom_target if self._hosted is not None else self._view.zoom_target
+
+    def zoom_to(self, zoom: float) -> None:
+        (self._hosted if self._hosted is not None else self._view).zoom_to(zoom)
+
     def fit_page(self) -> None:
         """Show the selection, or everything."""
         if self._hosted is not None:
@@ -1109,6 +1299,10 @@ class BoardWidget(EditorBase, QWidget):
         self._view.grid = name
         self._view.viewport().update()
         self._schedule_save()
+
+    def set_minimap(self, visible: bool) -> None:
+        self._view.minimap.wanted = visible
+        self._view.minimap.refresh()
 
     def set_snap(self, enabled: bool) -> None:
         self._view.snap = enabled
@@ -1232,6 +1426,8 @@ class BoardWidget(EditorBase, QWidget):
                 menu.addSeparator()
             elif isinstance(item, (TextCard, FrameCard)):
                 menu.addAction("Edit", lambda: self.open_item(item))
+            if getattr(item, "source", None):
+                menu.addAction("Go to Source", lambda: self.go_to_source(item))
             menu.addAction("Cut", self.cut)
             menu.addAction("Copy", self.copy)
             menu.addAction("Duplicate", self.duplicate)

@@ -46,6 +46,9 @@ def isolated(tmp_path, monkeypatch, app):
     for name in ("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"):
         monkeypatch.setenv(name, str(tmp_path / name.lower()))
     monkeypatch.setenv("HOME", str(tmp_path))
+    from ui import motion
+
+    motion.set_enabled(False, remember=False)  # test_motion.py switches it on
     # Any unexpected dialog would block forever: fail instead
     for name in ("question", "warning", "critical", "information"):
         def unexpected(*args, _name=name, **_kwargs):

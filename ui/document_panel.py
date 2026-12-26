@@ -1,8 +1,9 @@
 """
 Document Panel
 
-Side panel for the open PDF: page thumbnails, outline, and a list of all notes
-and highlights. Clicking an entry goes there.
+Side panel for the open document: headings, functions, frames or bookmarks,
+and for PDFs also page thumbnails and a list of all notes and highlights.
+Clicking an entry goes there.
 """
 
 from __future__ import annotations
@@ -32,11 +33,13 @@ KIND_NAMES = {"note": "Note", "text": "Text", "markup": "Marked"}
 class DocumentPanel(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self._viewer = None
+        self._editor = None
+        self._viewer = None  # the editor, if it is a PDF
         self._session = None
+        self._shown_outline: Optional[list] = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self._hint = QLabel("Open a PDF to see its pages, outline and notes.")
+        self._hint = QLabel("Open something to see its pages, headings, functions or notes.")
         self._hint.setWordWrap(True)
         self._hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._hint)
@@ -56,7 +59,7 @@ class DocumentPanel(QWidget):
         self._tabs.addTab(self._pages, "Pages")
         self._outline = QTreeWidget()
         self._outline.setHeaderHidden(True)
-        self._outline.itemClicked.connect(lambda item, _: self._go(item.data(0, DATA)))
+        self._outline.itemClicked.connect(self._go_to_outline)
         self._tabs.addTab(self._outline, "Outline")
         self._notes = QListWidget()
         self._notes.setWordWrap(True)
@@ -72,19 +75,27 @@ class DocumentPanel(QWidget):
         self._notes_timer = QTimer(self)
         self._notes_timer.setSingleShot(True)
         self._notes_timer.timeout.connect(self._fill_notes)
+        self._outline_timer = QTimer(self)
+        self._outline_timer.setSingleShot(True)
+        self._outline_timer.timeout.connect(self._fill_outline)
 
-    def set_viewer(self, viewer) -> None:
-        """Show another PDF, or nothing."""
-        session = viewer.session if viewer is not None else None
-        if viewer is self._viewer and session is self._session:
+    def set_editor(self, editor) -> None:
+        """Follow the active document. Called whenever something about it may have changed."""
+        session = getattr(editor, "session", None)
+        if editor is self._editor and session is self._session:
+            if editor is not None and self.isVisible() and not self._outline_timer.isActive():
+                self._outline_timer.start(400)
             return
         self._disconnect()
-        self._viewer, self._session = viewer, session
+        self._editor, self._session = editor, session
+        self._viewer = editor if session is not None else None
         if session is not None:
             session.page_changed.connect(self._on_page_changed)
             session.structure_changed.connect(self._fill)
-        self._tabs.setVisible(session is not None)
-        self._hint.setVisible(session is None)
+        self._tabs.setVisible(editor is not None)
+        self._hint.setVisible(editor is None)
+        for index in (0, 2):  # pages and notes exist only in PDFs
+            self._tabs.setTabVisible(index, session is not None)
         self._fill()
 
     def _disconnect(self) -> None:
@@ -101,8 +112,9 @@ class DocumentPanel(QWidget):
 
     def _fill(self) -> None:
         self._pages.clear()
-        self._outline.clear()
         self._notes.clear()
+        self._shown_outline = None
+        self._fill_outline()
         if self._session is None:
             return
         blank = QPixmap(THUMB, THUMB)
@@ -112,18 +124,34 @@ class DocumentPanel(QWidget):
             item = QListWidgetItem(icon, str(page + 1))
             item.setData(DATA, page)
             self._pages.addItem(item)
-        parents = [self._outline.invisibleRootItem()]
-        for level, title, page in self._session.outline():
-            item = QTreeWidgetItem([title])
-            item.setData(0, DATA, page)
-            item.setToolTip(0, f"{title} (page {page + 1})")
-            del parents[max(1, level):]
-            parents[-1].addChild(item)
-            parents.append(item)
-        self._tabs.setTabEnabled(1, self._outline.topLevelItemCount() > 0)
         self._fill_notes()
         self.set_page(self._viewer.current_page)
         self._timer.start(0)
+
+    def _fill_outline(self) -> None:
+        """Rebuild the outline, but only if it really is a different one."""
+        entries = self._editor.outline() if self._editor is not None else []
+        if entries == self._shown_outline:
+            return
+        self._shown_outline = entries
+        self._outline.clear()
+        parents = [self._outline.invisibleRootItem()]
+        for level, title, target in entries:
+            item = QTreeWidgetItem([title])
+            item.setData(0, DATA, target)
+            item.setToolTip(0, f"{title} (page {target + 1})" if self._session and target is not None else title)
+            del parents[max(1, level):]
+            parents[-1].addChild(item)
+            parents.append(item)
+        self._outline.expandToDepth(1)
+        if not entries:
+            empty = QTreeWidgetItem(["Nothing to show yet"])
+            empty.setDisabled(True)
+            self._outline.addTopLevelItem(empty)
+
+    def _go_to_outline(self, item: QTreeWidgetItem, _column: int) -> None:
+        if self._editor is not None and not item.isDisabled():
+            self._editor.go_to_outline(item.data(0, DATA))
 
     def _fill_notes(self) -> None:
         self._notes.clear()
@@ -148,6 +176,7 @@ class DocumentPanel(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._timer.start(0)
+        self._outline_timer.start(0)
 
     def _draw_next(self) -> None:
         if self._session is None or not self._pages.isVisible():

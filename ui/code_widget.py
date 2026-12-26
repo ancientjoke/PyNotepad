@@ -84,6 +84,15 @@ DARK = {
     "bracket": "#5a3a3a", "word": "#33452f", "match": "#6b5a1f",
 }
 
+OUTLINE = {
+    "python": re.compile(r"(?P<indent>\s*)(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)"),
+    # Definitions start in the first column and do not end with a semicolon
+    "c": re.compile(
+        r"(?:(?P<type>(?:typedef\s+)?(?:struct|enum|union|class)\s+\w+)[^;()]*$)"
+        r"|(?:[A-Za-z_][\w\s*&:<>,]*?[\s*&:](?P<name>~?\w+)\s*\([^;]*$)"
+    ),
+}
+
 STATE_NONE, STATE_SINGLE, STATE_DOUBLE, STATE_COMMENT = 0, 1, 2, 3
 _NUMBER = r"(?P<number>\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*\.?\d*(?:[eE][+-]?\d+)?)[uUlLfFjJ]*\b)"
 PYTHON_TOKENS = re.compile("|".join((
@@ -724,6 +733,7 @@ class CodeWidget(DraftMixin, EditorBase, QWidget):
             self._encoding = "utf-8"  # the old encoding cannot hold the new characters
             data = text.replace("\n", self._newline).encode("utf-8")
         try:
+            self._services["history"].keep(self._file_path)
             write_atomic(self._file_path, data)
             self._disk_time = self._file_path.stat().st_mtime
         except OSError as error:
@@ -850,6 +860,37 @@ class CodeWidget(DraftMixin, EditorBase, QWidget):
         )
         if ok:
             self.edit.go_to_line(line)
+
+    # Places and functions ------------------------------------------------------------------
+
+    def place(self) -> Dict[str, Any]:
+        return {"line": self.edit.textCursor().blockNumber() + 1}
+
+    def go_to_place(self, place: Dict[str, Any]) -> None:
+        self.edit.go_to_line(place.get("line", 1))
+
+    def outline(self) -> List[Tuple[int, str, Any]]:
+        """Classes and functions with their line."""
+        entries: List[Tuple[int, str, Any]] = []
+        if self.edit.language not in OUTLINE:
+            return entries
+        for number, line in enumerate(self.edit.toPlainText().split("\n"), 1):
+            match = OUTLINE[self.edit.language].match(line)
+            if match is None:
+                continue
+            groups = match.groupdict()
+            if self.edit.language == "python":
+                indent = len(groups["indent"].expandtabs(self.edit.indent_width))
+                level = indent // max(1, self.edit.indent_width) + 1
+                entries.append((level, f"{groups['kind']} {groups['name']}", number))
+            elif groups["name"] and groups["name"] not in C_KEYWORDS:
+                entries.append((1, f"{groups['name']}()", number))
+            elif groups["type"]:
+                entries.append((1, groups["type"], number))
+        return entries
+
+    def go_to_outline(self, target: Any) -> None:
+        self.edit.go_to_line(target)
 
     # Finding -----------------------------------------------------------------------------
 

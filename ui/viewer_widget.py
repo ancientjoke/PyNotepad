@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -24,6 +24,7 @@ from PyQt6.QtGui import (
     QPainter,
     QPen,
     QPixmap,
+    QPolygonF,
     QTransform,
 )
 from PyQt6.QtWidgets import (
@@ -57,6 +58,7 @@ from core.ink import (
 )
 from core.page_image import PageImage, PageImageCache
 from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
+from ui import motion
 from ui.clipboard import clipboard_data
 from ui.editor_base import EditorBase
 from ui.tool_state import SHAPES
@@ -131,9 +133,11 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
     Signals:
         page_changed: Current page changed (page, total)
         zoom_changed: Zoom level changed
+        excerpt_requested: Put a piece of this PDF on a whiteboard (dict)
         state_changed / status_message: see EditorBase
     """
 
+    excerpt_requested = pyqtSignal(dict)
     page_changed = pyqtSignal(int, int)
     zoom_changed = pyqtSignal(float)
     state_changed = pyqtSignal()
@@ -182,7 +186,16 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         self._editor: Optional[InlineTextEditor] = None
         self._editing: Optional[Tuple[int, InkItem, bool]] = None
         self._link = None
-        self._last_click_ms = 0
+        self._word_click: Optional[int] = None  # when a word was double-clicked
+
+        # Movement
+        self._zoom_glide = motion.Glide(self)
+        self._zoom_target = 1.0
+        self._scroll_glide = motion.Glide(self)
+        self._scroll_target = 0
+        self._flash_glide = motion.Glide(self)
+        self._flash: Optional[Tuple[int, QRectF, float]] = None
+        self._snip: Optional[Tuple[int, QRectF]] = None
 
         # Lens
         self._lens_pos = QPointF(0.5, 0.5)
@@ -227,7 +240,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             ("Highlight", lambda: self.mark_selection("highlight")),
             ("Underline", lambda: self.mark_selection("underline")),
             ("Strikeout", lambda: self.mark_selection("strikeout")),
-            ("Note", self.note_from_selection),
+            ("Note", self.note_from_selection), ("To Board", self.selection_to_board),
         ):
             button = QToolButton()
             button.setText(text)
@@ -283,6 +296,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         self._session.structure_changed.connect(self._on_structure_changed)
         self._session.pending_changed.connect(self._on_pending_changed)
         self._session.path_changed.connect(self._on_path_changed)
+        self._session.bookmarks_changed.connect(self._on_bookmarks_changed)
         self._session.undo_stack.indexChanged.connect(self._on_undo_index_changed)
 
         state = self._services["library"].view_state(self._session.path)
@@ -317,6 +331,8 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if self._session is None:
             return
         self._finish_editor()
+        for glide in (self._zoom_glide, self._scroll_glide, self._flash_glide):
+            glide.stop()
         self._render_timer.stop()
         self._find_timer.stop()
         session, self._session = self._session, None
@@ -329,6 +345,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         session.structure_changed.disconnect(self._on_structure_changed)
         session.pending_changed.disconnect(self._on_pending_changed)
         session.path_changed.disconnect(self._on_path_changed)
+        session.bookmarks_changed.disconnect(self._on_bookmarks_changed)
         session.undo_stack.indexChanged.disconnect(self._on_undo_index_changed)
         self._tools.tool_changed.disconnect(self._on_tool_changed)
         self._tools.style_changed.disconnect(self._on_style_changed)
@@ -346,7 +363,13 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
     def _on_pending_changed(self, _pending: bool) -> None:
         self.state_changed.emit()
 
+    def _on_bookmarks_changed(self) -> None:
+        self.viewport().update()
+        self.state_changed.emit()
+
     def _on_structure_changed(self) -> None:
+        self._zoom_glide.stop()
+        self._scroll_glide.stop()
         self._images.clear()
         self._detail = None
         self._lens_image = None
@@ -568,11 +591,15 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             return
         page = max(0, min(page, self.page_count - 1))
         if self._mode == "continuous":
-            self.verticalScrollBar().setValue(int(self._tops[page]) - MARGIN)
-            self._set_current_page(page)
+            near = abs(page - self._page) <= 3
+            self._scroll_to(int(self._tops[page]) - MARGIN, smooth=near, duration=260)
+            if not self._scroll_glide.active:
+                self._set_current_page(page)
             return
         if page == self._page:
             return
+        self._scroll_glide.stop()
+        old_page, picture = self._page, self._picture_for_transition()
         self._finish_editor()
         self._clear_selection()
         self._text_range = None
@@ -582,6 +609,54 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         bar = self.verticalScrollBar()
         bar.setValue(bar.maximum() if bottom else 0)
         self.page_changed.emit(page, self.page_count)
+        if picture is not None:
+            if abs(page - old_page) == 1:
+                self.prepare()
+                motion.slide(self.viewport(), picture, self.viewport().grab(), page > old_page, CANVAS_COLOR)
+            else:
+                motion.fade(self.viewport(), picture, 160)
+
+    def _picture_for_transition(self) -> Optional[QPixmap]:
+        """What is on screen now, or None when things should just happen."""
+        view = self.viewport()
+        if not motion.enabled() or not self.isVisible():
+            return None
+        if motion.running(view):  # flipping through quickly
+            motion.end_all(view)
+            return None
+        return view.grab()
+
+    def page_place(self) -> QRectF:
+        """Where the current page is, in viewport coordinates."""
+        return self._page_rect(self._page)
+
+    def prepare(self) -> None:
+        """Make sure the visible page is rendered, without waiting for the queue."""
+        if self._session is not None:
+            for page in self._visible_pages()[:2]:
+                if not self._is_current(page, self._images.get(page)):
+                    self._render_now(page)
+
+    def _scroll_to(self, target: float, smooth: bool = True, duration: int = 150) -> None:
+        bar = self.verticalScrollBar()
+        start, end = bar.value(), max(0, min(int(target), bar.maximum()))
+        self._scroll_target = end
+        if not smooth or start == end:
+            self._scroll_glide.stop()
+            bar.setValue(end)
+            return
+        self._scroll_glide.start(lambda value: bar.setValue(round(start + (end - start) * value)), duration)
+
+    def _scroll_position(self) -> int:
+        """Where the view is, or is about to be."""
+        return self._scroll_target if self._scroll_glide.active else self.verticalScrollBar().value()
+
+    def _coming_page(self) -> int:
+        """Current page, or the one a movement is heading for."""
+        if self._mode == "continuous" and self._scroll_glide.active:
+            middle = self._scroll_target + self.viewport().height() / 3
+            return max(0, bisect.bisect_right(self._tops, middle) - 1)
+        return self._page
 
     def _set_current_page(self, page: int) -> None:
         if page != self._page:
@@ -595,10 +670,10 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         self.go_to_page(self.page_count - 1)
 
     def go_to_previous_page(self) -> None:
-        self.go_to_page(self._page - 1)
+        self.go_to_page(self._coming_page() - 1)
 
     def go_to_next_page(self) -> None:
-        self.go_to_page(self._page + 1)
+        self.go_to_page(self._coming_page() + 1)
 
     def show_go_to_page_dialog(self) -> None:
         page, ok = QInputDialog.getInt(
@@ -620,13 +695,14 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
 
     def _ensure_visible(self, page: int, rect: QRectF) -> None:
         """Scroll so that a rectangle on a page can be seen."""
-        if self._mode != "continuous" or page not in self._visible_pages():
+        far = page not in self._visible_pages()
+        if self._mode != "continuous":
             self.go_to_page(page)
         area = self._transform(page).mapRect(rect)
         view = QRectF(self.viewport().rect()).adjusted(40, 60, -40, -60)
         if not view.contains(area):
-            self.verticalScrollBar().setValue(int(
-                self.verticalScrollBar().value() + area.center().y() - self.viewport().height() / 2))
+            target = self.verticalScrollBar().value() + area.center().y() - self.viewport().height() / 2
+            self._scroll_to(target, smooth=not far or abs(page - self._page) <= 3, duration=260)
             if area.left() < view.left() or area.right() > view.right():
                 self.horizontalScrollBar().setValue(int(
                     self.horizontalScrollBar().value() + area.center().x() - self.viewport().width() / 2))
@@ -636,6 +712,8 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         """Set view mode: 'single' or 'continuous'."""
         if mode == self._mode or self._session is None:
             return
+        self._zoom_glide.stop()
+        self._scroll_glide.stop()
         page = self._page
         self._mode = mode
         self._relayout()
@@ -645,9 +723,68 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
     def rotate(self, degrees: int) -> None:
         """Rotate the view; the file itself is not changed."""
         self._finish_editor()
+        self._zoom_glide.stop()
+        self._scroll_glide.stop()
+        picture = self._picture_for_transition()
         self._rotation = (self._rotation + degrees) % 360
         self._detail = None
         self._relayout()
+        if picture is not None:
+            self.prepare()
+            motion.fade(self.viewport(), picture, 170)
+
+    # Places and bookmarks -------------------------------------------------
+
+    def place(self) -> Dict[str, Any]:
+        return {"page": self._coming_page(), "y": self.verticalScrollBar().value() if self._mode == "single" else None}
+
+    def go_to_place(self, place: Dict[str, Any]) -> None:
+        self.go_to_page(place.get("page", 0))
+        if place.get("y") is not None and self._mode == "single":
+            self.verticalScrollBar().setValue(place["y"])
+
+    def outline(self) -> List[Tuple[int, str, Any]]:
+        """Bookmarks first, then the table of contents of the PDF."""
+        marks = [(2, title, page) for page, title in sorted(self._session.bookmarks.items())]
+        return ([(1, "Bookmarks", None)] if marks else []) + marks + self._session.outline()
+
+    def go_to_outline(self, target: Any) -> None:
+        if target is not None:
+            self.go_to_page(target)
+
+    def toggle_bookmark(self) -> None:
+        """Bookmark the current page, or remove its bookmark."""
+        if self._page in self._session.bookmarks:
+            self._session.set_bookmark(self._page, None)
+            return
+        words = " ".join(self._session.page_text(self._page).split())
+        name, ok = QInputDialog.getText(
+            self, "Bookmark", f"Name for page {self._page + 1}:", text=words[:50] or f"Page {self._page + 1}"
+        )
+        if ok:
+            self._session.set_bookmark(self._page, name.strip() or f"Page {self._page + 1}")
+
+    def go_to_bookmark(self, direction: int) -> None:
+        """Next or previous bookmarked page, starting over at the end."""
+        pages = sorted(self._session.bookmarks)
+        if not pages:
+            self.status_message.emit("This PDF has no bookmarks yet")
+            return
+        if direction > 0:
+            self.go_to_page(next((page for page in pages if page > self._page), pages[0]))
+        else:
+            self.go_to_page(next((page for page in reversed(pages) if page < self._page), pages[-1]))
+
+    def show_region(self, page: int, area: QRectF) -> None:
+        """Go to a part of a page and light it up for a moment."""
+        self._ensure_visible(page, area)
+        self._flash = (page, QRectF(area), 1.0)
+
+        def step(value: float) -> None:
+            self._flash = (page, QRectF(area), 1.0 - value) if value < 1 else None
+            self.viewport().update()
+
+        self._flash_glide.start(step, 1600, easing=QEasingCurve.Type.InQuad, always=True)
 
     # ------------------------------------------------------------------
     # Zoom
@@ -655,13 +792,40 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
 
     def set_zoom(self, zoom: float, anchor: Optional[QPoint] = None) -> None:
         """Set the zoom level, keeping the point under `anchor` in place."""
-        zoom = max(self.MIN_ZOOM, min(zoom, self.MAX_ZOOM))
-        if self._session is None or abs(zoom - self._zoom) < 1e-4:
+        self._zoom_glide.stop()
+        if self._session is not None:
+            anchor, page, point = self._zoom_anchor(anchor)
+            self._apply_zoom(self._limited(zoom), anchor, page, point)
+
+    @property
+    def zoom_target(self) -> float:
+        return self._zoom_target if self._zoom_glide.active else self._zoom
+
+    def zoom_to(self, zoom: float, anchor: Optional[QPoint] = None) -> None:
+        """Zoom in one smooth movement."""
+        if self._session is None:
             return
+        self._scroll_glide.stop()
+        target, start = self._limited(zoom), self._zoom
+        self._zoom_target = target
+        anchor, page, point = self._zoom_anchor(anchor)
+        self._zoom_glide.start(
+            lambda value: self._apply_zoom(start * (target / start) ** value, anchor, page, point), 170
+        )
+
+    def _limited(self, zoom: float) -> float:
+        return max(self.MIN_ZOOM, min(zoom, self.MAX_ZOOM))
+
+    def _zoom_anchor(self, anchor: Optional[QPoint]) -> Tuple[QPoint, int, QPointF]:
+        """Viewport position to zoom around, and the page point that lies there."""
         anchor = anchor or self.viewport().rect().center()
         page = self._page_at(anchor)
         page = self._page if page is None else page
-        point = self._to_page(page, anchor)
+        return anchor, page, self._to_page(page, anchor)
+
+    def _apply_zoom(self, zoom: float, anchor: QPoint, page: int, point: QPointF) -> None:
+        if abs(zoom - self._zoom) < 1e-4:
+            return
         self._zoom = zoom
         self._relayout()
         moved = self._transform(page).map(point) - QPointF(anchor)
@@ -675,11 +839,11 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         size = self._view_size(self._page) / self._zoom
         bar = self.style().pixelMetric(self.style().PixelMetric.PM_ScrollBarExtent)
         spare = 0 if self.verticalScrollBar().isVisible() else bar
-        self.set_zoom((self.viewport().width() - spare - 2 * MARGIN) / size.width())
+        self.zoom_to((self.viewport().width() - spare - 2 * MARGIN) / size.width())
 
     def fit_page(self) -> None:
         size = self._view_size(self._page) / self._zoom
-        self.set_zoom(min(
+        self.zoom_to(min(
             (self.viewport().width() - 2 * MARGIN) / size.width(),
             (self.viewport().height() - 2 * MARGIN) / size.height(),
         ))
@@ -709,6 +873,9 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
     def _render_next(self) -> None:
         """Render one queued page, then give the UI a chance to breathe."""
         if self._session is None:
+            return
+        if self._zoom_glide.active:  # the scaled picture will do until the zoom has settled
+            self._render_timer.start(40)
             return
         visible = self._visible_pages()
         wanted = [page for page in visible if not self._is_current(page, self._images.get(page))]
@@ -801,6 +968,17 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if self._text_range and self._text_range[0] == page:
             for rect in self._selected_text_rects():
                 painter.fillRect(transform.mapRect(rect), QColor(0, 120, 212, 90))
+        if page in self._session.bookmarks:
+            self._paint_ribbon(painter, self._page_rect(page))
+        if self._flash and self._flash[0] == page:
+            area, strength = transform.mapRect(self._flash[1]).adjusted(-4, -4, 4, 4), self._flash[2]
+            painter.setPen(QPen(QColor(255, 140, 0, int(230 * strength)), 2.5))
+            painter.setBrush(QColor(255, 170, 0, int(70 * strength)))
+            painter.drawRoundedRect(area, 4, 4)
+        if self._snip and self._snip[0] == page:
+            painter.setPen(QPen(SELECTION_COLOR, 1.6, Qt.PenStyle.DashLine))
+            painter.setBrush(QColor(0, 120, 212, 30))
+            painter.drawRect(transform.mapRect(self._snip[1]))
         painter.save()
         painter.setTransform(transform, True)
         if self._press_page == page and self._live is not None:
@@ -815,6 +993,16 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
                 painter.setPen(QPen(SELECTION_COLOR, 1))
                 painter.setBrush(QColor(0, 120, 212, 40))
                 painter.drawRect(transform.mapRect(self._band))
+
+    @staticmethod
+    def _paint_ribbon(painter: QPainter, page: QRectF) -> None:
+        """Bookmark ribbon in the corner of a page."""
+        x, y = page.right() - 34, page.top()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(200, 40, 40, 220))
+        painter.drawPolygon(QPolygonF([
+            QPointF(x, y), QPointF(x + 16, y), QPointF(x + 16, y + 30), QPointF(x + 8, y + 23), QPointF(x, y + 30),
+        ]))
 
     def _paint_selection(self, painter: QPainter, transform: QTransform) -> None:
         items = self.selected_items()
@@ -988,6 +1176,8 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if self._session is None:
             return
         self._finish_editor()
+        self._zoom_glide.finish()
+        self._scroll_glide.stop()
         pos = event.position().toPoint()
         self._press = self._last_mouse = pos
         tool = self._tools.tool
@@ -999,6 +1189,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             self._update_cursor()
             return
         if event.button() != Qt.MouseButton.LeftButton:
+            event.ignore()  # the window uses the back and forward buttons
             return
         if tool == "lens":
             thumb, _ = self._lens_layout()
@@ -1031,6 +1222,9 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             self._action = "erase"
             self._session.begin_live(page)
             self._erase(pos)
+        elif tool == "snip":
+            self._action = "snip"
+            self._snip = (page, QRectF(point, point))
         elif tool in TEXT_KINDS:
             existing = self._item_at(page, point)
             if existing is not None and existing.kind in TEXT_KINDS:
@@ -1047,8 +1241,9 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             self._action, self._handle = "resize", handle
             self._start_preview()
             return
-        repeat = event.timestamp() - self._last_click_ms < QApplication.doubleClickInterval() * 1.5
-        self._last_click_ms = 0
+        limit = QApplication.doubleClickInterval() * 1.5
+        repeat = self._word_click is not None and event.timestamp() - self._word_click < limit
+        self._word_click = None
         item = self._item_at(page, point)
         shift = bool(event.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
         if item is not None and item.kind != "markup":
@@ -1112,6 +1307,10 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         elif action == "band":
             self._band = QRectF(self._press_point, self._to_page(self._press_page, pos)).normalized()
             self.viewport().update()
+        elif action == "snip":
+            corner = self._to_page(self._press_page, pos, clamp=True)
+            self._snip = (self._press_page, QRectF(self._press_point, corner).normalized())
+            self.viewport().update()
         if self._action in ("move", "resize"):
             self._drag_preview(pos, event.modifiers())
         self._last_mouse = pos
@@ -1139,6 +1338,8 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             self.state_changed.emit()
         elif action == "text" and self._text_range:
             self._place_selection_bar(show=True)
+        elif action == "snip":
+            self._offer_snip(event.globalPosition().toPoint())
         if self._link and not moved:
             self._follow_link(self._link)
         self._link = None
@@ -1161,7 +1362,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         char = self._char_at(page, point, strict=True)
         if char is not None:
             self._select_word(page, char)
-            self._last_click_ms = event.timestamp()
+            self._word_click = event.timestamp()
 
     def _extend_live(self, pos: QPoint, modifiers) -> None:
         if self._live is None:
@@ -1473,6 +1674,58 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         self.mark_selection("highlight")
         self._new_text(page, QPointF(last.right() + 10, last.top()), "note")
 
+    # Pieces for whiteboards ----------------------------------------------------
+
+    def _excerpt(self, page: int, area: QRectF, **content) -> Dict[str, Any]:
+        """A piece of this PDF together with where it comes from."""
+        source = {
+            "path": str(self._session.path), "doc": self._session.document_id, "page": page,
+            "rect": [round(v, 1) for v in (area.x(), area.y(), area.width(), area.height())],
+        }
+        return {"source": source, **content}
+
+    def selection_to_board(self) -> None:
+        """Put the selected text on a whiteboard and mark it here."""
+        if not self._text_range:
+            return
+        page, text = self._text_range[0], self.selected_text()
+        area = QRectF()
+        for rect in self._selected_text_rects():
+            area = area.united(rect)
+        self.mark_selection("highlight")
+        self.excerpt_requested.emit(self._excerpt(page, area, text=text))
+
+    def region_picture(self, page: int, area: QRectF, dpi: int = 220) -> QPixmap:
+        return PageImage(self._session, page, dpi / 72, self._rotation, area).pixmap()
+
+    def _offer_snip(self, position: QPoint) -> None:
+        """What to do with the area that was just framed."""
+        page, area = self._snip
+        if min(area.width(), area.height()) * self._zoom < 6:
+            self._snip = None
+            return
+        menu = QMenu(self)
+        menu.addAction("Send to Whiteboard", lambda: self.excerpt_requested.emit(
+            self._excerpt(page, area, image=self.region_picture(page, area).toImage())))
+        menu.addAction("Copy as Picture", lambda: self._copy_region(page, area))
+        text = self._session.region_text(page, area)
+        menu.addAction("Copy Text", lambda: QGuiApplication.clipboard().setText(text)).setEnabled(bool(text))
+        menu.addAction("Save as Picture...", lambda: self._save_region(page, area))
+        menu.exec(position)
+        self._snip = None
+        self.viewport().update()
+
+    def _copy_region(self, page: int, area: QRectF) -> None:
+        QGuiApplication.clipboard().setPixmap(self.region_picture(page, area))
+        self.status_message.emit("Picture copied")
+
+    def _save_region(self, page: int, area: QRectF) -> None:
+        start = self._session.path.with_name(f"{self._session.path.stem} p{page + 1}.png")
+        name, _ = QFileDialog.getSaveFileName(self, "Save Picture", str(start), "Pictures (*.png)")
+        if name:
+            self.region_picture(page, area).save(str(Path(name).with_suffix(".png")))
+            self.status_message.emit(f"Saved {name}")
+
     def _link_at(self, pos) -> Optional[tuple]:
         page = self._page_at(pos)
         if page is None:
@@ -1709,8 +1962,11 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             return
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if angle:
-                self.set_zoom(self._zoom * 1.0015 ** angle, event.position().toPoint())
+                # Small steps come from touchpads, which are smooth on their own
+                change = self.zoom_to if abs(angle) >= 60 else self.set_zoom
+                change(self.zoom_target * 1.0015 ** angle, event.position().toPoint())
             return
+        self._zoom_glide.finish()
         dx, dy = delta.x(), delta.y()
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier and not dx:
             dx, dy = dy, 0
@@ -1719,10 +1975,11 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if not dy:
             return
         bar = self.verticalScrollBar()
-        before = bar.value()
-        bar.setValue(before - dy)
-        if self._mode == "continuous" or bar.value() != before:
+        before = self._scroll_position()
+        target = max(0, min(before - dy, bar.maximum()))
+        if self._mode == "continuous" or target != before:
             self._overscroll = 0
+            self._scroll_to(target, smooth=event.pixelDelta().isNull())
             return
         # Single page: scrolling past the edge turns the page
         self._overscroll = self._overscroll + dy if self._overscroll * dy > 0 else dy
@@ -1742,7 +1999,6 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
-        bar = self.verticalScrollBar()
         arrows = {
             Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
             Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1),
@@ -1763,9 +2019,9 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         elif key == Qt.Key.Key_Right:
             self.go_to_next_page()
         elif key == Qt.Key.Key_Up:
-            bar.setValue(bar.value() - 60)
+            self._scroll_to(self._scroll_position() - 60, duration=110)
         elif key == Qt.Key.Key_Down:
-            bar.setValue(bar.value() + 60)
+            self._scroll_to(self._scroll_position() + 60, duration=110)
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and len(self._selected) == 1:
             item = self.selected_items()[0]
             if item.kind in TEXT_KINDS:
@@ -1785,7 +2041,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if self._action == "erase":
             self._session.end_live("Erase")
         self._action = ""
-        self._live = None
+        self._live = self._snip = None
         self._preview = {}
         self._set_text_range(None)
         self._clear_selection()
@@ -1812,6 +2068,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             menu.addAction("Underline", lambda: self.mark_selection("underline"))
             menu.addAction("Strikeout", lambda: self.mark_selection("strikeout"))
             menu.addAction("Add Note", self.note_from_selection)
+            menu.addAction("Send to Whiteboard", self.selection_to_board)
             menu.addSeparator()
         elif page is not None:
             point = self._to_page(page, event.pos())
@@ -1829,6 +2086,9 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         paste = menu.addAction("Paste", self.paste)
         paste.setEnabled(mime.hasFormat(INK_MIME) or mime.hasText())
         menu.addAction("Select All", self.select_all)
+        menu.addAction(
+            "Remove Bookmark" if self._page in self._session.bookmarks else "Bookmark This Page...", self.toggle_bookmark
+        )
         menu.addSeparator()
         insert = menu.addMenu("Insert Page After This")
         for name, style in (("Blank", "blank"), ("Lined", "lined"), ("Grid", "grid"), ("Dots", "dots")):

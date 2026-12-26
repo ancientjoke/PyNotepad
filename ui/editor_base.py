@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QTimer
 
@@ -94,6 +94,22 @@ class EditorBase:
     def select_all(self) -> None:
         pass
 
+    # Places ---------------------------------------------------------------
+
+    def place(self) -> Dict[str, Any]:
+        """Where the user is in this document, for going back later."""
+        return {}
+
+    def go_to_place(self, place: Dict[str, Any]) -> None:
+        pass
+
+    def outline(self) -> List[Tuple[int, str, Any]]:
+        """Headings, functions or similar as (level from 1, title, target)."""
+        return []
+
+    def go_to_outline(self, target: Any) -> None:
+        pass
+
     # Finding --------------------------------------------------------------
 
     def find(self, text: str, backward: bool = False) -> None:
@@ -111,14 +127,23 @@ class EditorBase:
     def set_zoom(self, zoom: float) -> None:
         pass
 
+    @property
+    def zoom_target(self) -> float:
+        """Zoom level a movement in progress is heading for."""
+        return self.zoom_level
+
+    def zoom_to(self, zoom: float) -> None:
+        """Like set_zoom, but as a smooth movement where the editor can do that."""
+        self.set_zoom(zoom)
+
     def zoom_in(self) -> None:
-        self.set_zoom(self.zoom_level * 1.1)
+        self.zoom_to(self.zoom_target * 1.15)
 
     def zoom_out(self) -> None:
-        self.set_zoom(self.zoom_level / 1.1)
+        self.zoom_to(self.zoom_target / 1.15)
 
     def zoom_reset(self) -> None:
-        self.set_zoom(1.0)
+        self.zoom_to(1.0)
 
     def fit_width(self) -> None:
         pass

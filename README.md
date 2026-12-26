@@ -18,13 +18,18 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 
 **Whiteboards** (`Ctrl+Shift+N`)
 - Infinite canvas. Drop PDFs, whole folders, pictures, notes and code files on it.
-- Double-click a PDF (or press *Edit*) to open it in the full editor. *Back to Board* or `Esc` returns, and every change is kept.
+- Double-click a PDF (or press *Edit*): the board zooms into it and opens the full editor. `Esc` zooms back out, and every change is kept.
 - Draw directly on a PDF on the board: the ink belongs to that PDF page and also shows up in its own tab.
 - Sticky notes, text, checklists, shapes, frames, arrows between cards, *Spread All Pages*, export to PDF or PNG.
+- Collect excerpts: send selected text or a snipped area of a PDF (`S`) to the board. Each one links back to the exact spot it came from.
+- *Present* (`Shift+F11`) flies from frame to frame in full screen. `L` turns the mouse into a laser pointer.
+- Cards line up with their neighbours while you move them, and a small map shows where you are.
 
 **PDFs**
 - Pen, text marker, shapes, text boxes, sticky notes, eraser (whole drawing or only what it touches), lens.
 - Select text to copy, highlight, underline or strike it out. Search, outline, thumbnails, list of all notes.
+- Five pens on the keys `1` to `5`; right-click one to replace it with the current pen.
+- Bookmarks (`Ctrl+F2`, then `F2` for the next one).
 - Insert empty, lined or grid pages, or start an empty notebook.
 - Annotations save themselves. The PDF file stays clean; *Export* writes a copy with everything drawn in.
 
@@ -36,7 +41,8 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 
 **Documents**
 - Headings, lists, checklists, tables, pictures, links, code blocks, LaTeX equations. Markdown-style typing (`# `, `- `, `1. `, `[] `).
-- Unsaved text comes back after a crash.
+- Unsaved text comes back after a crash. *Version History* keeps earlier versions of documents, whiteboards and code.
+- One note per day with `Ctrl+Alt+D`.
 
 **Code** (Python, C, C++)
 - Syntax colors, line numbers, auto-indent, brackets, completion, comments, line commands, find and replace.
@@ -47,6 +53,9 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 **Layout**
 - Drag, float, tab or hide every panel and toolbar. *View > Layout* has presets and saves your own.
 - Two documents side by side with `Ctrl+Alt+M`. Light and dark theme.
+- `Alt+Left` and `Alt+Right` (or the side buttons of the mouse) go back and forward between the places you have been.
+- The *Document* panel (`F10`) shows pages, headings, functions or frames of whatever is open.
+- Smooth zooming, scrolling and page turns. Switch them off with *View > Smooth Transitions*.
 
 `Ctrl+K` opens any file or command by name. `F1` lists all shortcuts.
 

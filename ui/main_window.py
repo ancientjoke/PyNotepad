@@ -8,10 +8,11 @@ be rearranged freely, saved under a name and reset.
 
 from __future__ import annotations
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QSettings, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QRectF, QSettings, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QGuiApplication, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
@@ -33,14 +34,16 @@ from PyQt6.QtWidgets import (
 )
 
 from core.filetypes import BOARD, BOARD_SUFFIX, IMAGE, NOTE, OPEN_FILTER, PDF, kind_of, looks_like_text
-from core.pdf_session import create_notebook
+from core.pdf_session import create_notebook, write_atomic
 from services.library_service import remap_path, unique_path, valid_name
 from services.shell_service import RUNNABLE, RunError, open_external, run_command
+from ui import motion
 from ui.annotation_toolbar import AnnotationToolBar
 from ui.board_toolbar import BoardToolBar
 from ui.board_widget import BoardWidget
 from ui.code_widget import CodeWidget
 from ui.dialogs.equation_dialog import EquationDialog
+from ui.dialogs.history_dialog import HistoryDialog
 from ui.dialogs.quick_open import QuickOpenDialog
 from ui.dialogs.replace_dialog import ReplaceDialog
 from ui.dialogs.search_dialog import SearchDialog
@@ -48,6 +51,7 @@ from ui.document_panel import DocumentPanel
 from ui.editor_base import DraftMixin
 from ui.latex import LatexUnavailable, render_latex
 from ui.library_panel import LibraryPanel, show_in_file_manager
+from ui.presentation import BoardPresentation, PdfPresentation
 from ui.tab_area import TabArea
 from ui.terminal_panel import TerminalPanel
 from ui.theme import THEMES, apply_theme, bold_label
@@ -69,6 +73,8 @@ SHORTCUT_HINTS = (
         ("Middle button or Space + drag", "Move the view"), ("Double-click a note", "Edit it"),
         ("Double-click a PDF on a whiteboard", "Edit it; Esc goes back"),
         ("Double-click empty whiteboard", "New note"), ("Alt + drag", "Move a card without what lies on it"),
+        ("Ctrl + drag", "Move without lining up with other cards"),
+        ("Back and forward buttons", "Go to the previous or next place"),
         ("Shift while drawing", "Straight lines, squares and circles"),
         ("Middle-click a tab", "Close it"), ("Double-click an error in the terminal", "Go to that line"),
     )),
@@ -101,6 +107,11 @@ class MainWindow(QMainWindow):
         self._settings = QSettings()
         self._closed: List[str] = []
         self._run_arguments: Dict[str, str] = {}
+        self._last_board: Optional[BoardWidget] = None
+        self._back: List[Dict[str, Any]] = []
+        self._forward: List[Dict[str, Any]] = []
+        self._place: Optional[Dict[str, Any]] = None
+        self._presentation: Optional[QWidget] = None
         self._replace_dialog: Optional[ReplaceDialog] = None
         self._search_dialog: Optional[SearchDialog] = None
         self._shutting_down = False
@@ -110,7 +121,7 @@ class MainWindow(QMainWindow):
         
         self.setAcceptDrops(True)
         self.setDockNestingEnabled(True)
-        self.setAnimated(False)
+        self.setAnimated(motion.enabled())
         self._setup_ui()
         self._create_toolbars()
         self._create_menus()
@@ -216,6 +227,7 @@ class MainWindow(QMainWindow):
         new_menu = menu.addMenu("&New")
         self._add_action(new_menu, "&Document", self.new_document, "Ctrl+N")
         self._add_action(new_menu, "&Whiteboard", self.new_board, "Ctrl+Shift+N")
+        self._add_action(new_menu, "Today's &Note", self.open_daily_note, "Ctrl+Alt+D")
         notebook_menu = new_menu.addMenu("&Notebook (PDF)")
         for style in PAPER_STYLES:
             self._add_action(notebook_menu, f"{style} Paper...", lambda s=style: self.new_notebook(s.lower()))
@@ -238,6 +250,7 @@ class MainWindow(QMainWindow):
         self._add_action(menu, "Add to &Collection...", self._on_add_to_collection, "Ctrl+Shift+C", enabled_for="file")
         self._add_action(menu, "Add to W&hiteboard", self._on_add_to_board, "Ctrl+Shift+B", enabled_for="file")
         self._add_action(menu, "Show in Fol&der", self._on_show_in_folder, enabled_for="file")
+        self._add_action(menu, "&Version History...", self._on_history, enabled_for="versioned")
         menu.addSeparator()
         self._add_action(menu, "&Export...", self._on_export, "Ctrl+E", enabled_for="any")
         self._add_action(menu, "&Print...", self._on_print, keys.Print, enabled_for="print")
@@ -346,9 +359,15 @@ class MainWindow(QMainWindow):
             action = self._add_action(theme_menu, name, lambda _on, n=name: self._set_theme(n), checkable=True)
             self._theme_actions[name] = action
         self._set_theme(self._settings.value("Theme", "System"))
+        smooth = self._add_action(menu, "Smooth &Transitions", self._set_motion, checkable=True)
+        smooth.setChecked(motion.enabled())
+        self._add_action(menu, "Pr&esent", self.present, "Shift+F11", enabled_for="pdf board")
         self._action_fullscreen = self._add_action(menu, "&Full Screen", self._on_fullscreen, "F11", checkable=True)
     
     def _create_document_menu(self, menu: QMenu) -> None:
+        self._action_back = self._add_action(menu, "&Back", self.go_back, "Alt+Left")
+        self._action_forward = self._add_action(menu, "F&orward", self.go_forward, "Alt+Right")
+        menu.addSeparator()
         for text, method, shortcut in (
             ("&First Page", "go_to_first_page", QKeySequence.StandardKey.MoveToStartOfDocument),
             ("&Previous Page", "go_to_previous_page", "PgUp"), ("&Next Page", "go_to_next_page", "PgDown"),
@@ -357,6 +376,12 @@ class MainWindow(QMainWindow):
             self._add_action(menu, text, lambda m=method: self._viewer_call(m), shortcut, enabled_for="pdf")
         menu.addSeparator()
         self._add_action(menu, "&Go to Page or Line...", self._on_go_to, "Ctrl+G", enabled_for="pdf code")
+        self._add_action(menu, "Book&mark This Page...", lambda: self._viewer_call("toggle_bookmark"), "Ctrl+F2",
+                         enabled_for="pdf")
+        self._add_action(menu, "Next Bookmark", lambda: self._viewer_call("go_to_bookmark", 1), "F2",
+                         enabled_for="pdf")
+        self._add_action(menu, "Previous Bookmark", lambda: self._viewer_call("go_to_bookmark", -1), "Shift+F2",
+                         enabled_for="pdf")
         menu.addSeparator()
         insert = menu.addMenu("&Insert Page")
         for style in ("Blank", "Lined", "Grid", "Dots"):
@@ -370,13 +395,20 @@ class MainWindow(QMainWindow):
             ("&Select", "select", "V"), ("&Hand", "hand", "H"), ("&Draw", "draw", "D"),
             ("High&lighter", "highlighter", "M"), ("&Rectangle", "rectangle", "R"), ("Ell&ipse", "ellipse", "O"),
             ("Li&ne", "line", "L"), ("&Arrow", "arrow", "A"), ("&Text", "text", "T"), ("N&ote", "note", "N"),
-            ("&Connect", "connector", "C"), ("&Eraser", "eraser", "E"), ("Lens", "lens", "Z"),
+            ("&Snip", "snip", "S"), ("&Connect", "connector", "C"), ("&Eraser", "eraser", "E"), ("Lens", "lens", "Z"),
         ):
             action = self._add_action(menu, text, lambda _on, t=tool: self._select_tool(t), key, checkable=True)
             # Plain letters must only work on documents, never in lists or input fields
             action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             self._tabs.addAction(action)
             self._tool_actions[tool] = action
+        pens = menu.addMenu("&Pens")
+        self._pen_actions = []
+        for index in range(len(self._tools.pens)):
+            action = self._add_action(pens, f"Pen {index + 1}", lambda i=index: self._tools.use_pen(i), str(index + 1))
+            action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self._tabs.addAction(action)
+            self._pen_actions.append(action)
         menu.addSeparator()
         self._add_action(menu, "&Clear All Drawings", self._on_clear_drawings, enabled_for="pdf board")
     
@@ -402,7 +434,7 @@ class MainWindow(QMainWindow):
         self._writer_toolbar = WriterToolBar(self)
         self.addToolBar(self._writer_toolbar)
         self.addToolBarBreak()
-        self._board_toolbar = BoardToolBar(self.current_board, self)
+        self._board_toolbar = BoardToolBar(self.current_board, lambda _board: self.present(), self)
         self.addToolBar(self._board_toolbar)
     
     def _create_statusbar(self) -> None:
@@ -536,6 +568,9 @@ class MainWindow(QMainWindow):
     def _sync_ui(self) -> None:
         """Update toolbars, menus, tab titles and status bar in one place."""
         widget, editor = self.current_widget(), self.active_editor()
+        if isinstance(widget, BoardWidget):
+            self._last_board = widget
+        self._track_place(widget)
         self._center.setCurrentIndex(1 if self._tabs.widgets() else 0)
         is_pdf = isinstance(editor, ViewerWidget)
         is_board = isinstance(editor, BoardWidget)
@@ -545,6 +580,7 @@ class MainWindow(QMainWindow):
         states = {
             "any": editor is not None, "file": editor is not None and editor.file_path is not None,
             "pdf": is_pdf, "board": is_board, "code": is_code,
+            "versioned": editor is not None and editor.file_path is not None and not is_pdf,
             "text": editor is not None and editor.can_replace, "zoom": editor is not None and editor.can_zoom,
             "find": editor is not None and editor.can_find, "print": editor is not None and (editor.can_print or is_board),
         }
@@ -558,6 +594,11 @@ class MainWindow(QMainWindow):
             action.setEnabled(drawing)
         self._tool_actions["connector"].setEnabled(is_board and drawing)
         self._tool_actions["lens"].setEnabled(is_pdf)
+        self._tool_actions["snip"].setEnabled(is_pdf)
+        for action in self._pen_actions:
+            action.setEnabled(drawing)
+        self._action_back.setEnabled(bool(self._back))
+        self._action_forward.setEnabled(bool(self._forward))
         
         self._show_toolbar(self._main_toolbar, True)
         self._show_toolbar(self._annotation_toolbar, formatting is None and not is_code)
@@ -577,7 +618,7 @@ class MainWindow(QMainWindow):
             self._action_single_page.setChecked(editor.view_mode == "single")
         if states["zoom"]:
             self._main_toolbar.set_zoom_level(editor.zoom_level)
-        self._document_panel.set_viewer(editor if is_pdf else None)
+        self._document_panel.set_editor(editor)
         if is_pdf:
             self._document_panel.set_page(editor.current_page)
         
@@ -678,6 +719,7 @@ class MainWindow(QMainWindow):
         if kind == PDF:
             editor: Any = ViewerWidget(path, self._services)
             opened = editor.open_document(page)
+            editor.excerpt_requested.connect(lambda excerpt, e=editor: self._add_excerpt(e, excerpt))
         else:
             editor = {NOTE: WriterWidget, BOARD: BoardWidget}.get(kind, CodeWidget)(path, self._services)
             opened = editor.open_document()
@@ -709,6 +751,8 @@ class MainWindow(QMainWindow):
             editor.cursor_position_changed.connect(self._queue_sync)
         if isinstance(editor, BoardWidget):
             editor.open_requested.connect(self.open_path)
+            editor.source_requested.connect(self._show_source)
+            editor.editor_switched.connect(self._on_editor_switched)
         self._tabs.add(editor, editor.title(), view)
         self._sync_ui()
     
@@ -787,6 +831,21 @@ class MainWindow(QMainWindow):
         writer = WriterWidget(None, self._services)
         self._add_tab(writer)
     
+    def open_daily_note(self) -> None:
+        """One note per day, created when it is first opened."""
+        today = date.today()
+        path = self._library.subfolder("Journal") / f"{today.isoformat()}.npp"
+        if not path.exists():
+            heading = f"<h1>{today.strftime('%A, %d %B %Y')}</h1><p></p>"
+            path.write_text(
+                json.dumps({"title": path.stem, "content": heading, "version": "1.0"}), encoding="utf-8"
+            )
+            self._library.changed.emit()
+        if self.open_path(path):
+            writer = self.get_current_writer()
+            if writer is not None:
+                writer.go_to_place({"position": writer.editor.document().characterCount()})
+    
     def new_code(self, suffix: str = ".py") -> None:
         editor = CodeWidget(None, self._services, suffix=suffix)
         template = CODE_TEMPLATES.get(suffix)
@@ -849,11 +908,7 @@ class MainWindow(QMainWindow):
     
     def _put_on_board(self, paths: List[str], new_board: bool) -> None:
         """Add files to the whiteboard in front, the last used one, or a new one."""
-        board = None
-        if not new_board:
-            boards = [w for w in self._tabs.widgets() if isinstance(w, BoardWidget)]
-            current = self.current_widget()
-            board = current if current in boards else boards[-1] if boards else None
+        board = None if new_board else self._known_board()
         if board is None:
             board = self.new_board()
         if board is None:
@@ -862,6 +917,128 @@ class MainWindow(QMainWindow):
         if board.hosted_editor is not None:
             board.show_board()
         board.add_paths([Path(path) for path in paths])
+    
+    def _known_board(self) -> Optional[BoardWidget]:
+        """The whiteboard in front, or the one used last."""
+        boards = [widget for widget in self._tabs.widgets() if isinstance(widget, BoardWidget)]
+        for candidate in (self.current_widget(), self._last_board):
+            if candidate in boards:
+                return candidate
+        return boards[-1] if boards else None
+    
+    def _add_excerpt(self, viewer: ViewerWidget, excerpt: Dict[str, Any]) -> None:
+        """Put a piece of a PDF on a whiteboard while the PDF stays in front."""
+        front = self.current_widget()
+        board = self._known_board()
+        if board is None:
+            board = self.new_board()
+            if board is None:
+                return
+            self._tabs.show_widget(front)
+        board.add_excerpt(excerpt)
+        self._message(f"Added to '{board.title()}'")
+        viewer.setFocus()
+    
+    def _show_source(self, source: Dict[str, Any]) -> None:
+        """Open the PDF that an excerpt was taken from."""
+        if self.open_path(source["path"], page=source["page"]):
+            viewer = self.get_current_viewer()
+            if viewer is not None:
+                viewer.show_region(source["page"], QRectF(*source["rect"]))
+    
+    def _on_editor_switched(self) -> None:
+        """Rearrange the toolbars now, so that a transition starts from the final layout."""
+        self._sync_timer.stop()
+        self._sync_ui()
+        self.layout().activate()
+    
+    # ------------------------------------------------------------------
+    # Back and forward
+    # ------------------------------------------------------------------
+    
+    def _where(self, widget: Any) -> Optional[Dict[str, Any]]:
+        if widget is None or widget.file_path is None:
+            return None
+        return {"path": str(widget.file_path), "place": widget.place()}
+    
+    @staticmethod
+    def _is_jump(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
+        """Whether going from one place to the other is worth remembering."""
+        if old["path"] != new["path"]:
+            return True
+        a, b = old["place"], new["place"]
+        if a.get("card") != b.get("card"):
+            return True
+        a, b = a.get("inside", a), b.get("inside", b)
+        return abs(a.get("page", 0) - b.get("page", 0)) > 1 or abs(a.get("line", 0) - b.get("line", 0)) > 30
+    
+    def _track_place(self, widget: Any) -> None:
+        place = self._where(widget)
+        if place is None:
+            return
+        if self._place is not None and self._is_jump(self._place, place):
+            self._back = (self._back + [self._place])[-100:]
+            self._forward.clear()
+        self._place = place
+    
+    def go_back(self) -> None:
+        self._travel(self._back, self._forward)
+    
+    def go_forward(self) -> None:
+        self._travel(self._forward, self._back)
+    
+    def _travel(self, source: List[Dict[str, Any]], target: List[Dict[str, Any]]) -> None:
+        self._sync_ui()  # notice the latest jump before leaving
+        while source:
+            place = source.pop()
+            if not Path(place["path"]).exists():
+                continue
+            here, self._place = self._place, None  # travelling itself is not a jump
+            back, forward = list(self._back), list(self._forward)
+            if self.open_path(place["path"]):
+                self.current_widget().go_to_place(place["place"])
+            self._back[:], self._forward[:] = back, forward
+            if here is not None:
+                target.append(here)
+            self._place = place
+            break
+        self._sync_ui()
+    
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.BackButton:
+            self.go_back()
+        elif event.button() == Qt.MouseButton.ForwardButton:
+            self.go_forward()
+        else:
+            super().mousePressEvent(event)
+    
+    # ------------------------------------------------------------------
+    # Presenting
+    # ------------------------------------------------------------------
+    
+    def present(self) -> None:
+        """Show the whiteboard or PDF in front on the whole screen."""
+        editor = self.active_editor()
+        if isinstance(editor, BoardWidget):
+            editor.finish_text()
+            if not editor.presentation_stops():
+                self._message("There is nothing on this whiteboard to present")
+                return
+            stage: QWidget = BoardPresentation(editor)
+        elif isinstance(editor, ViewerWidget):
+            stage = PdfPresentation(editor)
+            stage.finished.connect(editor.go_to_page)
+        else:
+            return
+        self._presentation = stage
+        stage.destroyed.connect(lambda: setattr(self, "_presentation", None))
+        stage.setGeometry(self.screen().geometry())  # the screen this window is on
+        stage.showFullScreen()
+        stage.setFocus()
+    
+    def _set_motion(self, enabled: bool) -> None:
+        motion.set_enabled(enabled)
+        self.setAnimated(enabled)
     
     def _on_add_to_board(self) -> None:
         editor = self.active_editor()
@@ -940,6 +1117,33 @@ class MainWindow(QMainWindow):
         for widget in self._tabs.widgets():
             if not self.close_tab(widget):
                 break
+    
+    def _on_history(self) -> None:
+        """Look at earlier versions of a file and bring one back."""
+        editor = self.active_editor()
+        if editor is None or editor.file_path is None or not editor.save():
+            return
+        path, history = editor.file_path, self._services["history"]
+        dialog = HistoryDialog(path, history, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.restored is not None:
+            self.restore_version(path, dialog.restored)
+    
+    def restore_version(self, path: Path, content: bytes) -> None:
+        """Replace a file by an earlier version; the current one goes into the history."""
+        widget = self._find_open(path)
+        if widget is not None:
+            if isinstance(widget, BoardWidget) and widget.file_path != path:
+                widget.show_board()  # the file is open inside this whiteboard
+            else:
+                if isinstance(widget, BoardWidget):
+                    widget.show_board()
+                    widget.save()
+                    widget.forget_file()
+                self.close_tab(widget)
+        self._services["history"].keep(path, force=True)
+        write_atomic(path, content)
+        self.open_path(path)
+        self._message(f"Restored an earlier version of {path.name}")
     
     def _on_reopen_closed(self) -> None:
         while self._closed:
@@ -1492,7 +1696,9 @@ class MainWindow(QMainWindow):
         self._store_session()
         self._shutting_down = True
         self._sync_timer.stop()
-        self._document_panel.set_viewer(None)
+        if self._presentation is not None:
+            self._presentation.close()
+        self._document_panel.set_editor(None)
         for widget in self._tabs.widgets():
             widget.shutdown()
         self._terminal.shutdown()

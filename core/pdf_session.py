@@ -71,12 +71,14 @@ class PdfSession(QObject):
         structure_changed: Pages were added or removed
         pending_changed: There are (or are no longer) unsaved drawings (bool)
         path_changed: The file was moved or renamed
+        bookmarks_changed: A bookmark was added or removed
     """
 
     page_changed = pyqtSignal(int)
     structure_changed = pyqtSignal()
     pending_changed = pyqtSignal(bool)
     path_changed = pyqtSignal()
+    bookmarks_changed = pyqtSignal()
 
     def __init__(self, path: Path, library, store, password: Optional[str] = None):
         super().__init__()
@@ -91,6 +93,7 @@ class PdfSession(QObject):
         self.document_id = library.register(path, file_hash, self.page_count, self._doc.metadata or {})
         self._items: Dict[int, List[InkItem]] = store.load(self.document_id)
         self._saved: Dict[int, List[InkItem]] = {p: list(i) for p, i in self._items.items()}
+        self.bookmarks: Dict[int, str] = library.bookmarks(self.document_id)
         self._revisions: Dict[int, int] = {}
         self._dirty: set[int] = set()
         self._live: Dict[int, List[InkItem]] = {}
@@ -243,6 +246,23 @@ class PdfSession(QObject):
         """Table of contents as (level, title, page index)."""
         return [(entry[0], entry[1], max(0, entry[2] - 1)) for entry in self._doc.get_toc()]
 
+    def region_text(self, page: int, area: QRectF) -> str:
+        """Text inside a rectangle, line by line."""
+        lines: Dict[int, str] = {}
+        for char in self.chars(page):
+            if area.contains((char.x0 + char.x1) / 2, (char.y0 + char.y1) / 2):
+                lines[char.line] = lines.get(char.line, "") + char.text
+        return "\n".join(line.strip() for line in lines.values()).strip()
+
+    def set_bookmark(self, page: int, title: Optional[str]) -> None:
+        """Bookmark a page, or remove its bookmark with None."""
+        if title is None:
+            self.bookmarks.pop(page, None)
+        else:
+            self.bookmarks[page] = title
+        self._library.set_bookmarks(self.document_id, self.bookmarks)
+        self.bookmarks_changed.emit()
+
     # ------------------------------------------------------------------
     # Drawings
     # ------------------------------------------------------------------
@@ -340,6 +360,9 @@ class PdfSession(QObject):
         self._library.register(self.path, file_hash, self.page_count, self._doc.metadata or {})
         moved = {remap(page): items for page, items in self._items.items() if items}
         self._items = {page: items for page, items in moved.items() if page is not None}
+        marks = {remap(page): title for page, title in self.bookmarks.items()}
+        self.bookmarks = {page: title for page, title in marks.items() if page is not None}
+        self._library.set_bookmarks(self.document_id, self.bookmarks)
         self._saved = {page: list(items) for page, items in self._items.items()}
         self._store.replace_all(self.document_id, self._items)
         self._dirty.clear()

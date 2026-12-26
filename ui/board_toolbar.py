@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QMenu, QToolBar, QToolButton, QWidget
 class BoardToolBar(QToolBar):
     """Runs its commands on whichever whiteboard is open."""
 
-    def __init__(self, get_board: Callable, parent: Optional[QWidget] = None):
+    def __init__(self, get_board: Callable, present: Callable, parent: Optional[QWidget] = None):
         super().__init__("Whiteboard Toolbar", parent)
         self.setObjectName("BoardToolBar")
         self.setFloatable(False)
@@ -34,7 +34,13 @@ class BoardToolBar(QToolBar):
                                 lambda b, value: b.set_grid(value))
         self._background = self._menu("Background", (("Dark", "dark"), ("Black", "black"), ("Light", "light")),
                                       lambda b, value: b.set_background(value))
+        self._map = QAction("Map", self)
+        self._map.setCheckable(True)
+        self._map.setToolTip("Show an overview when the board is larger than the window")
+        self._map.triggered.connect(lambda checked: self._run(lambda b: b.set_minimap(checked)))
+        self.addAction(self._map)
         self.addSeparator()
+        self._add("Present", "Full screen, frame by frame (Shift+F11)", lambda b: present(b))
         self._add("Export", "Export the whiteboard as PDF or picture (Ctrl+E)", lambda b: b.export())
 
     def _run(self, command: Callable) -> None:
@@ -68,6 +74,7 @@ class BoardToolBar(QToolBar):
         if board is None:
             return
         self._snap.setChecked(board.view.snap)
+        self._map.setChecked(board.view.minimap.wanted)
         for value, action in self._grid.items():
             action.setChecked(value == board.view.grid)
         for value, action in self._background.items():

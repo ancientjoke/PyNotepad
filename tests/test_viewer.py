@@ -156,6 +156,15 @@ def test_double_click_selects_a_word(viewer):
     assert viewer.selected_text() == "beta"
 
 
+def test_triple_click_selects_a_line_but_a_plain_drag_does_not(viewer):
+    draw(viewer, "select", (74, 196), (113, 196))
+    assert viewer.selected_text() == "Alpha b"
+    spot = QPoint(*at(viewer, 115, 196))
+    QTest.mouseDClick(viewer.viewport(), Qt.MouseButton.LeftButton, pos=spot)
+    QTest.mouseClick(viewer.viewport(), Qt.MouseButton.LeftButton, pos=spot)
+    assert viewer.selected_text() == "Alpha beta gamma delta"
+
+
 def test_highlighter_key_marks_the_selection(viewer):
     draw(viewer, "select", (74, 196), (200, 196))
     viewer._tools.set_tool("highlighter")

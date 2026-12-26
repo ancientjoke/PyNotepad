@@ -34,6 +34,7 @@ from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
 from services.board_store import to_json
 
 HEADER = 28.0
+SOURCE_TAG = 18.0
 HEADER_COLOR = QColor(45, 45, 45)
 HEADER_TEXT = QColor(220, 220, 220)
 MUTED = QColor(150, 150, 150)
@@ -111,10 +112,15 @@ class Card(BoardItem, QGraphicsItem):
     def __init__(self, uid: Optional[str] = None):
         super().__init__()
         self._size = QSizeF(200, 140)
+        self.source: Optional[Dict[str, Any]] = None  # where an excerpt was taken from
         self._init_item(uid)
 
     def rect(self) -> QRectF:
         return QRectF(self.pos(), self._size)
+
+    def content_area(self) -> QRectF:
+        """What is below the title bar, in item coordinates."""
+        return QRectF(0, HEADER, self._size.width(), max(1.0, self._size.height() - HEADER))
 
     def set_rect(self, rect: QRectF) -> None:
         self.prepareGeometryChange()
@@ -123,24 +129,57 @@ class Card(BoardItem, QGraphicsItem):
         self.update()
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-2, -2, self._size.width() + 9, self._size.height() + 9)
+        below = SOURCE_TAG if self.source else 0
+        return QRectF(-2, -2, max(self._size.width(), 170 if self.source else 0) + 9, self._size.height() + 9 + below)
 
     def shape(self) -> QPainterPath:
         path = QPainterPath()
         path.addRect(QRectF(QPointF(0, 0), self._size))
+        if self.source:
+            path.addRect(self._source_area())
         return path
 
+    def _source_area(self) -> QRectF:
+        """The small link under an excerpt."""
+        return QRectF(0, self._size.height() + 3, max(60.0, min(self._size.width(), 260.0)), SOURCE_TAG - 3)
+
+    def button_at(self, scene_pos: QPointF) -> str:
+        """Name of the button at a position, if there is one."""
+        return "source" if self.source and self._source_area().contains(self.mapFromScene(scene_pos)) else ""
+
+    def set_source(self, source: Optional[Dict[str, Any]]) -> None:
+        self.prepareGeometryChange()
+        self.source = source
+        self.update()
+
+    def _paint_source(self, painter: QPainter) -> None:
+        if not self.source or self._pixels(painter, SOURCE_TAG) < 9:
+            return
+        area = self._source_area()
+        font = QFont()
+        font.setPixelSize(11)
+        font.setUnderline(True)
+        painter.setFont(font)
+        painter.setPen(QColor(74, 163, 255))
+        text = f"{Path(self.source['path']).name}, p. {self.source['page'] + 1}"
+        elided = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, int(area.width()))
+        painter.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
+
     def _base_state(self) -> Dict[str, Any]:
-        return {
+        state = {
             "type": self.kind, "uid": self.uid, "z": self.zValue(),
             "x": round(self.x(), 2), "y": round(self.y(), 2),
             "w": round(self._size.width(), 2), "h": round(self._size.height(), 2),
         }
+        if self.source:
+            state["source"] = self.source
+        return state
 
     def _load_base(self, state: Dict[str, Any]) -> None:
         self.prepareGeometryChange()
         self.setPos(state["x"], state["y"])
         self._size = QSizeF(state["w"], state["h"])
+        self.source = state.get("source")
         self.setZValue(state.get("z", 0))
 
     def _paint_shadow(self, painter: QPainter) -> None:
@@ -283,6 +322,9 @@ class PdfCard(Card):
         self._fit_height()
         self.update()
 
+    def content_area(self) -> QRectF:
+        return self.page_area()
+
     def page_area(self) -> QRectF:
         """The paper, in item coordinates."""
         return QRectF(0, HEADER, self._size.width(), max(1.0, self._size.height() - HEADER))
@@ -320,20 +362,21 @@ class PdfCard(Card):
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         self._paint_shadow(painter)
-        buttons = self._buttons()
-        space = self._size.width() - min(area.left() for area in buttons.values())
+        scene = self.scene()
+        # Nothing to press on paper or in front of an audience
+        buttons = {} if scene.exporting or scene.focus_view is not None else self._buttons()
+        space = self._size.width() - min((area.left() for area in buttons.values()), default=self._size.width())
         name = self.path.name
         if self.fixed_page:
             name = f"{self.path.stem}  p. {self.page + 1}"
         self._paint_header(painter, name, space)
-        if self._pixels(painter, HEADER) >= 9:
+        if buttons and self._pixels(painter, HEADER) >= 9:
             self._paint_buttons(painter, buttons)
         area = self.page_area()
         if self.error:
             self._paint_message(painter, area, self.error)
             return
         painter.fillRect(area, QColor(255, 255, 255))
-        scene = self.scene()
         if self.session is None:
             scene.request(self)
             return
@@ -464,6 +507,7 @@ class TextCard(Card):
             painter.setPen(QPen(self.fill.darker(115), 1))
             painter.setBrush(self.fill)
             painter.drawRect(QRectF(QPointF(0, 0), self._size))
+        self._paint_source(painter)
 
 
 class ImageCard(Card):
@@ -507,6 +551,7 @@ class ImageCard(Card):
             source = self._scaled
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawPixmap(area, source, QRectF(source.rect()))
+        self._paint_source(painter)
 
 
 class DocumentCard(Card):

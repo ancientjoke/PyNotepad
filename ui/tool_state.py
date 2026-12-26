@@ -28,12 +28,25 @@ DEFAULTS: Dict[str, Dict] = {
 }
 
 
+# Ready-made pens on the keys 1 to 5
+DEFAULT_PENS = (
+    {"tool": "draw", "stroke": "#ffff0000", "width": 2},
+    {"tool": "draw", "stroke": "#ff1e66f5", "width": 2},
+    {"tool": "draw", "stroke": "#ff1e1e1e", "width": 3},
+    {"tool": "highlighter", "stroke": "#80ffeb00", "width": 16},
+    {"tool": "highlighter", "stroke": "#8072e07a", "width": 16},
+)
+
+
 class ToolState(QObject):
     """
     Signals:
         tool_changed: Another tool was selected (tool name)
         style_changed: Color, fill or width of the current tool changed (property)
+        pens_changed: A ready-made pen was replaced
     """
+
+    pens_changed = pyqtSignal()
 
     tool_changed = pyqtSignal(str)
     style_changed = pyqtSignal(str)
@@ -45,6 +58,10 @@ class ToolState(QObject):
         self.drawings_visible = True
         self.partial_eraser = False
         self._styles = {group: dict(style) for group, style in DEFAULTS.items()}
+        self.pens = [dict(pen) for pen in DEFAULT_PENS]
+        pens = QSettings().value("Tools/pens")
+        if isinstance(pens, list) and len(pens) == len(DEFAULT_PENS):
+            self.pens = [{**default, **pen} for default, pen in zip(DEFAULT_PENS, pens) if isinstance(pen, dict)]
         saved = QSettings().value("Tools/styles")
         if isinstance(saved, dict):
             for group, style in saved.items():
@@ -53,6 +70,25 @@ class ToolState(QObject):
 
     def save(self) -> None:
         QSettings().setValue("Tools/styles", self._styles)
+        QSettings().setValue("Tools/pens", self.pens)
+
+    def use_pen(self, index: int) -> None:
+        """Switch to a ready-made pen."""
+        pen = self.pens[index]
+        # Set the style first: nothing that is selected right now should change color
+        self._styles[STYLE_GROUPS.get(pen["tool"], pen["tool"])].update(stroke=pen["stroke"], width=int(pen["width"]))
+        if self.tool == pen["tool"]:
+            self.tool_changed.emit(self.tool)
+        else:
+            self.set_tool(pen["tool"])
+
+    def store_pen(self, index: int) -> bool:
+        """Keep the current pen or highlighter. False if another tool is selected."""
+        if self.tool not in ("draw", "highlighter"):
+            return False
+        self.pens[index] = {"tool": self.tool, "stroke": self.style()["stroke"], "width": self.width()}
+        self.pens_changed.emit()
+        return True
 
     def set_tool(self, tool: str) -> None:
         if tool != self.tool:

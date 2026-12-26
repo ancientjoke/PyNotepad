@@ -8,8 +8,8 @@ whiteboard. It shows and changes the shared ToolState.
 from __future__ import annotations
 from typing import Dict, Optional
 
-from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtGui import QAction, QColor
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QLabel, QMenu, QSpinBox, QToolBar, QToolButton, QWidget
 
 from ui.color_button import ColorButton
@@ -17,6 +17,20 @@ from ui.tool_state import SHAPES, ToolState
 
 # Tools with a fill color; for all others the fill button is switched off
 FILLED_TOOLS = ("rectangle", "ellipse", "note", "select")
+
+
+def pen_icon(color: QColor, marker: bool) -> QIcon:
+    """A short stroke in the color of the pen."""
+    pixmap = QPixmap(36, 36)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    cap = Qt.PenCapStyle.FlatCap if marker else Qt.PenCapStyle.RoundCap
+    for width, shade in ((17 if marker else 9, QColor(128, 128, 128, 110)), (14 if marker else 6, color)):
+        painter.setPen(QPen(shade, width, Qt.PenStyle.SolidLine, cap))
+        painter.drawLine(8, 27, 28, 9)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class AnnotationToolBar(QToolBar):
@@ -71,6 +85,19 @@ class AnnotationToolBar(QToolBar):
         self._add_tool("draw", "Draw", "Freehand drawing (D)\nShift: straight line")
         self._add_tool("highlighter", "Highlighter", "Text marker (M)\nMarks selected text directly")
         
+        self._pen_buttons = []
+        for index in range(len(self._tools.pens)):
+            button = QToolButton()
+            button.setAutoRaise(True)
+            button.setIconSize(QSize(18, 18))
+            button.clicked.connect(lambda _=False, i=index: self._tools.use_pen(i))
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            button.customContextMenuRequested.connect(lambda pos, i=index: self._pen_menu(i, pos))
+            self.addWidget(button)
+            self._pen_buttons.append(button)
+        self._show_pens()
+        self._tools.pens_changed.connect(self._show_pens)
+        
         self._shape = "rectangle"
         self._shape_button = self._add_menu_button(
             "Shape", "Shapes: rectangle (R), ellipse (O), line (L), arrow (A)\nShift: square, circle or fixed angles", ""
@@ -79,6 +106,7 @@ class AnnotationToolBar(QToolBar):
             self._shape_button.menu().addAction(name.capitalize(), lambda n=name: self._select(n))
         self._add_tool("text", "Text", "Write text (T)")
         self._add_tool("note", "Note", "Add a sticky note (N)")
+        self._add_tool("snip", "Snip", "Cut out a part of the page: copy it or send it to a whiteboard (S)")
         self._add_tool("connector", "Connect", "Connect two items on a whiteboard with an arrow (C)")
         self.addSeparator()
         
@@ -138,6 +166,18 @@ class AnnotationToolBar(QToolBar):
         self._lens_enabled.toggled.connect(self._on_lens_enabled)
         self.addAction(self._lens_enabled)
     
+    def _show_pens(self) -> None:
+        for index, (button, pen) in enumerate(zip(self._pen_buttons, self._tools.pens)):
+            button.setIcon(pen_icon(QColor(pen["stroke"]), pen["tool"] == "highlighter"))
+            kind = "Highlighter" if pen["tool"] == "highlighter" else "Pen"
+            button.setToolTip(f"{kind} {index + 1}, width {pen['width']} ({index + 1})\nRight-click to replace it")
+    
+    def _pen_menu(self, index: int, pos) -> None:
+        menu = QMenu(self)
+        action = menu.addAction("Keep the Current Pen Here", lambda: self._tools.store_pen(index))
+        action.setEnabled(self._tools.tool in ("draw", "highlighter"))
+        menu.exec(self._pen_buttons[index].mapToGlobal(pos))
+    
     def _select(self, tool: str) -> None:
         self._tools.set_tool(tool)
         self._show_tool(tool)  # also when clicking the active tool would uncheck it
@@ -187,5 +227,6 @@ class AnnotationToolBar(QToolBar):
     def set_board_mode(self, is_board: bool) -> None:
         """Offer only the tools that work on what is currently open."""
         self._actions["connector"].setVisible(is_board)
+        self._actions["snip"].setVisible(not is_board)
         self._lens_button.setEnabled(not is_board and self._lens_enabled.isChecked())
         self._lens_enabled.setEnabled(not is_board)

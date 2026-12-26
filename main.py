@@ -72,6 +72,7 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
     from services.export_service import ExportService
     from services.annotation_store import AnnotationStore
     from services.board_store import BoardStore
+    from services.history_service import HistoryService
     from services.library_service import LibraryService
     from core.pdf_session import PdfSessionManager
     from ui.tool_state import ToolState
@@ -111,6 +112,7 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
     annotations = AnnotationStore(session)
     sessions = PdfSessionManager(library, annotations)
     boards = BoardStore(data_dir / "board_assets")
+    history = HistoryService(data_dir / "history", library)
     
     return {
         "repositories": repositories,
@@ -118,6 +120,7 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
         "annotations": annotations,
         "sessions": sessions,
         "boards": boards,
+        "history": history,
         "tools": ToolState(),
         "drafts_dir": data_dir / "drafts",
         "build_dir": cache_dir / "build",
@@ -199,7 +202,7 @@ def main():
     # Create application
     app = QApplication(sys.argv)
     app.setApplicationName("Notepad+++")
-    app.setApplicationVersion("2.0.0")
+    app.setApplicationVersion("2.1.0")
     app.setOrganizationName("Notepad+++")
     app.setOrganizationDomain("notepadplusplus.local")
     

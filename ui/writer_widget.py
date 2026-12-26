@@ -8,7 +8,7 @@ links, code blocks and LaTeX equations. Saves to .npp, HTML, Markdown or text.
 from __future__ import annotations
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QMarginsF, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
@@ -274,6 +274,7 @@ class WriterWidget(DraftMixin, EditorBase, QWidget):
 
     def _write(self) -> bool:
         try:
+            self._services["history"].keep(self._file_path)
             write_atomic(self._file_path, self._content(self._file_path.suffix.lower()).encode("utf-8"))
         except OSError as error:
             QMessageBox.critical(self, "Error Saving Document", f"Failed to save document:\n{error}")
@@ -371,6 +372,34 @@ class WriterWidget(DraftMixin, EditorBase, QWidget):
         printer = self._pdf_printer()
         if QPrintDialog(printer, self).exec() == QDialog.DialogCode.Accepted:
             self._editor.document().print(printer)
+
+    # ------------------------------------------------------------------
+    # Places and headings
+    # ------------------------------------------------------------------
+
+    def place(self) -> Dict[str, Any]:
+        return {"position": self._editor.textCursor().position()}
+
+    def go_to_place(self, place: Dict[str, Any]) -> None:
+        cursor = self._editor.textCursor()
+        cursor.setPosition(min(place.get("position", 0), self._editor.document().characterCount() - 1))
+        self._editor.setTextCursor(cursor)
+        self._editor.setFocus()
+        QTimer.singleShot(0, self._show_match)
+
+    def outline(self) -> List[Tuple[int, str, Any]]:
+        """Headings with their position in the text."""
+        entries: List[Tuple[int, str, Any]] = []
+        block = self._editor.document().begin()
+        while block.isValid():
+            level = block.blockFormat().headingLevel()
+            if level and block.text().strip():
+                entries.append((level, block.text().strip(), block.position()))
+            block = block.next()
+        return entries
+
+    def go_to_outline(self, target: Any) -> None:
+        self.go_to_place({"position": target})
 
     # ------------------------------------------------------------------
     # Formatting
