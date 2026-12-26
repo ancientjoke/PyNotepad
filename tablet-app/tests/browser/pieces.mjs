@@ -30,7 +30,7 @@ const stored = (t) => t.page.evaluate(async () => {
   return Promise.all(files.map(async (f) => ((await f.blob.text()).match(/\/Type\s*\/Page\b/g) || []).length || f.blob.size));
 });
 const saved = async (t, name) => {
-  await t.click("More");
+  await t.click("Share");
   const [file] = await Promise.all([t.page.waitForEvent("download"), t.click(name)]);
   const path = join(mkdtempSync(join(tmpdir(), "npp-")), "out.pdf");
   await file.saveAs(path);

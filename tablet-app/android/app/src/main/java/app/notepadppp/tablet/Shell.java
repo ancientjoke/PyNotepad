@@ -146,6 +146,17 @@ class Shell {
     }
 
     @JavascriptInterface
+    public void openWeb(String address) {
+        Uri uri = Uri.parse(address);
+        if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return; // only the web, no other apps
+        activity.runOnUiThread(() -> {
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
+            } catch (RuntimeException ignored) { /* no browser */ }
+        });
+    }
+
+    @JavascriptInterface
     public void shareText(String title, String text) {
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text);
         activity.runOnUiThread(() -> activity.startActivity(Intent.createChooser(send, null)));

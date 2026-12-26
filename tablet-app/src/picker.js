@@ -8,7 +8,7 @@ import { previewPdf } from "./pdf.js";
 import { drawPage } from "./render.js";
 import { button, h, iconButton, layer, segments, toast } from "./ui.js";
 
-const MARK = "#0e7c86";
+const MARK = "#1f6feb";
 
 /**
  * Sources are { title, doc, blob, borrowed }: `borrowed` is the id of a PDF that is

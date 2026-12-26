@@ -3,6 +3,7 @@
 import { grow, intersects } from "./geometry.js";
 import { boundsOf, pathOf } from "./ink.js";
 import { pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
+import { goodRange, parseFormula, tick } from "./formula.js";
 import { store } from "./store.js";
 
 export const CANVAS = { light: "#e9ebee", dark: "#121314" };
@@ -167,10 +168,93 @@ export function drawItem(ctx, item, env = {}) {
     else { ctx.fillStyle = "#8883"; ctx.fillRect(item.x, item.y, item.w, item.h); }
   } else if (item.t === "clip") {
     drawClip(ctx, item, env);
+  } else if (item.t === "plot") {
+    drawPlot(ctx, item, env);
   } else if (item.t === "pdf") {
     drawCard(ctx, item, env);
   }
   ctx.restore();
+  if (item.link && env.frames) drawLink(ctx, item, env);
+}
+
+/** A small sign on everything that leads somewhere else. */
+function drawLink(ctx, item, env) {
+  const b = boundsOf(item), s = (env.ratio || 1) / (env.pixels || 1);
+  ctx.save();
+  ctx.fillStyle = "#1f6feb";
+  ctx.beginPath();
+  ctx.arc(b.x + b.w, b.y, 8 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.6 * s;
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(b.x + b.w - 3 * s, b.y + 3 * s);
+  ctx.lineTo(b.x + b.w + 3 * s, b.y - 3 * s);
+  ctx.moveTo(b.x + b.w - 1.5 * s, b.y - 3 * s);
+  ctx.lineTo(b.x + b.w + 3 * s, b.y - 3 * s);
+  ctx.lineTo(b.x + b.w + 3 * s, b.y + 1.5 * s);
+  ctx.stroke();
+  ctx.restore();
+}
+
+const CURVES = ["#1e66f5", "#d62828", "#2e9e44", "#7c3aed", "#f77f00"];
+const plots = new WeakMap(); // item -> curves that are already computed
+
+/** Graphs of functions: { f: ["x^2"], x0, x1, y0, y1 }. */
+function drawPlot(ctx, item, env) {
+  const { x, y, w, h, x0, x1 } = item;
+  let plot = plots.get(item);
+  if (!plot) {
+    const functions = item.f.map((text) => { try { return parseFormula(text); } catch { return () => NaN; } });
+    const [y0, y1] = item.y0 === undefined ? goodRange(functions, x0, x1) : [item.y0, item.y1], steps = 480;
+    plot = { y0, y1, curves: functions.map((f) => Array.from({ length: steps + 1 }, (_, i) => f(x0 + ((x1 - x0) * i) / steps))) };
+    plots.set(item, plot);
+  }
+  const { y0, y1, curves } = plot, X = (v) => x + ((v - x0) / (x1 - x0)) * w, Y = (v) => y + h - ((v - y0) / (y1 - y0)) * h;
+  ctx.fillStyle = env.dark ? BOARD.dark : "#ffffff";
+  ctx.fillRect(x, y, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.font = `11px ${FONT}`;
+  const [dx, dy] = [tick(x1 - x0, w / 55), tick(y1 - y0, h / 42)], round = (v) => String(Number(v.toPrecision(6)));
+  const line = (ax, ay, bx, by, color, width) => { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); };
+  const [grid, axis, ink] = env.dark ? ["#34383d", "#9aa1a9", "#c3c8ce"] : ["#e6eaee", "#5b636c", "#4a525b"], ax = Math.max(x, Math.min(x + w, X(0))), ay = Math.max(y, Math.min(y + h, Y(0)));
+  for (let v = Math.ceil(x0 / dx) * dx; v <= x1 + 1e-9; v += dx) line(X(v), y, X(v), y + h, grid, 0.8);
+  for (let v = Math.ceil(y0 / dy) * dy; v <= y1 + 1e-9; v += dy) line(x, Y(v), x + w, Y(v), grid, 0.8);
+  line(x, ay, x + w, ay, axis, 1.3);
+  line(ax, y, ax, y + h, axis, 1.3);
+  ctx.fillStyle = ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = ay + 16 > y + h ? "bottom" : "top";
+  for (let v = Math.ceil(x0 / dx) * dx; v <= x1; v += dx) if (Math.abs(v) > dx / 2 && X(v) > x + 12 && X(v) < x + w - 12) ctx.fillText(round(v), X(v), ay + (ctx.textBaseline === "top" ? 4 : -4));
+  ctx.textBaseline = "middle";
+  ctx.textAlign = ax - 30 < x ? "left" : "right";
+  for (let v = Math.ceil(y0 / dy) * dy; v <= y1; v += dy) if (Math.abs(v) > dy / 2 && Y(v) > y + 8 && Y(v) < y + h - 8) ctx.fillText(round(v), ax + (ctx.textAlign === "left" ? 5 : -5), Y(v));
+  ctx.lineJoin = "round";
+  curves.forEach((values, n) => {
+    ctx.strokeStyle = CURVES[n % CURVES.length];
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    let before = null;
+    values.forEach((v, i) => {
+      const px = x + (w * i) / (values.length - 1), py = Number.isFinite(v) ? Math.max(y - h, Math.min(y + 2 * h, Y(v))) : null;
+      // No line across a place where the curve jumps, as in 1/x
+      if (py === null || before === null || Math.abs(py - before) > h * 1.5) { if (py !== null) ctx.moveTo(px, py); } else ctx.lineTo(px, py);
+      before = py;
+    });
+    ctx.stroke();
+  });
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.font = `bold 13px ${FONT}`;
+  item.f.forEach((text, n) => { ctx.fillStyle = CURVES[n % CURVES.length]; ctx.fillText(`y = ${text.replace(/^\s*y\s*=\s*/i, "")}`, x + 10, y + 8 + n * 18); });
+  ctx.restore();
+  ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, w, h);
 }
 
 /** The number of a question that is marked in a paper. */
@@ -209,7 +293,7 @@ function drawCover(ctx, item, env) {
 /** The place where several versions take turns. */
 function drawFrame(ctx, { x, y, w, h }, env) {
   const s = 1 / (env.pixels || 1) * (env.ratio || 1);
-  ctx.strokeStyle = env.dark ? "#4fc3cd" : "#0e7c86";
+  ctx.strokeStyle = env.dark ? "#6ea8ff" : "#1f6feb";
   ctx.lineWidth = 1.4 * s;
   ctx.setLineDash([6 * s, 5 * s]);
   ctx.beginPath();

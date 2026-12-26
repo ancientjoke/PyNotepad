@@ -4,10 +4,11 @@ import { PAPERS } from "./doc.js";
 import { settings } from "./settings.js";
 import { store } from "./store.js";
 import { icon } from "./icons.js";
-import { askText, button, dialog, h, iconButton, menu, pickFiles, toast } from "./ui.js";
+import { askText, button, colorDots, dialog, h, iconButton, menu, pickFiles, popover, toast } from "./ui.js";
 
 const KINDS = { notebook: "Notebook", board: "Whiteboard", pdf: "PDF" };
 const DAY = 864e5;
+const COVERS = ["#2f5da8", "#c4553b", "#3b8a5a", "#7a4fa3", "#d09a2c", "#2b8c99", "#b8477a", "#4a5568"];
 
 export class Library {
   constructor(app) {
@@ -97,7 +98,7 @@ export class Library {
       { icon: "pdf", label: "PDF to write on...", action: () => this.app.importFiles(this.folder) },
       { icon: "exam", label: "Practice an exam paper...", action: () => this.app.practiceExam(null, this.folder) },
       { icon: "snip", label: "Whiteboard from parts of PDFs...", action: async () => { const files = await pickFiles("application/pdf"); if (files.length) await this.app.piecesToBoard(files); } },
-      "-", { icon: "folder", label: "Folder...", action: () => this.newFolder() },
+      "-", { icon: "folder", label: "Collection...", action: () => this.newFolder() },
       { label: `Paper: ${PAPERS[settings.paper]}...`, action: () => menu(anchor, Object.entries(PAPERS).map(([key, label]) => ({ label, checked: settings.paper === key, action: () => { settings.paper = key; this.newMenu(anchor); } }))) },
     ]);
   }
@@ -106,7 +107,10 @@ export class Library {
     const sort = (key, label) => ({ label, checked: this.sort === key, action: () => { this.sort = settings.sort = key; this.show(); } });
     menu(anchor, [
       sort("modified", "Last changed first"), sort("created", "Newest first"), sort("title", "By name"), "-",
-      { label: "Settings...", action: () => this.app.showSettings() },
+      { icon: "notebook", label: "Notebook Covers", checked: settings.covers, action: () => { settings.covers = !settings.covers; this.show(); } },
+      { icon: "list", label: "As a List", checked: Boolean(settings.list), action: () => { settings.list = !settings.list; this.show(); } }, "-",
+      { icon: "hint", label: "Gestures...", action: () => this.app.workspace.gestures() },
+      { icon: "settings", label: "Settings...", action: () => this.app.showSettings() },
     ]);
   }
 
@@ -123,24 +127,27 @@ export class Library {
       const parts = name.split("/");
       const element = entry(`folder:${name}`, parts[parts.length - 1], live.filter((d) => d.folder === name || d.folder.startsWith(`${name}/`)).length, parts.length - 1);
       element.addEventListener("contextmenu", (e) => { e.preventDefault(); this.folderMenu(element, name); });
+      const color = settings.folderColors?.[name];
+      if (color) Object.assign(element.querySelector(".icon").style, { color, fill: `${color}55` });
       return element;
     });
     this.side.replaceChildren(
       h("strong", { class: "brand" }, "Notepad+++"),
       entry("all", "All", live.length, 0, "all"), entry("favorites", "Favorites", live.filter((d) => d.fav).length, 0, "star"),
-      h("h3", {}, "Folders", button("+", () => this.newFolder(), { "aria-label": "New folder" })), ...folders,
+      h("h3", {}, "Collections", button("+", () => this.newFolder(), { "aria-label": "New collection" })), ...folders,
       h("span", { class: "space" }), entry("trash", "Trash", this.docs.length - live.length, 0, "trash"),
     );
   }
 
   showGrid() {
+    this.grid.classList.toggle("list", Boolean(settings.list));
     const old = this.urls;
     setTimeout(() => old.forEach((url) => URL.revokeObjectURL(url)), 10000); // some may still be loading
     this.urls = [];
     const docs = this.visible();
     const cards = docs.map((doc) => this.card(doc));
     const title = this.folder.replaceAll("/", " / ") || { all: "All notes", favorites: "Favorites", trash: "Trash" }[this.place];
-    this.grid.replaceChildren(h("div", { class: "heading" }, h("h1", {}, title), this.folder && iconButton("more", "Folder options", (e) => this.folderMenu(e.currentTarget, this.folder)) || ""), ...cards);
+    this.grid.replaceChildren(h("div", { class: "heading" }, h("h1", {}, title), this.folder && iconButton("more", "Collection options", (e) => this.folderMenu(e.currentTarget, this.folder)) || ""), ...cards);
     if (!docs.length) {
       const text = this.query ? "Nothing found." : this.place === "trash" ? "The trash is empty." : "Nothing here yet.";
       this.grid.append(h("div", { class: "empty" }, h("p", {}, text), !this.query && this.place !== "trash" && h("div", { class: "row" },
@@ -151,8 +158,11 @@ export class Library {
 
   card(doc) {
     const chosen = this.chosen?.has(doc.id);
-    const picture = h("div", { class: `thumb ${doc.kind}`, "data-id": doc.id });
-    this.showThumb(doc.id, picture);
+    const cover = doc.kind === "notebook" && settings.covers && !settings.list, picture = h("div", { class: `thumb ${doc.kind}${cover ? " cover-page" : ""}`, "data-id": doc.id });
+    if (cover) {
+      picture.style.background = doc.color || COVERS[parseInt(doc.id.slice(0, 6), 16) % COVERS.length];
+      picture.append(h("span", { class: "plate" }, doc.title));
+    } else this.showThumb(doc.id, picture);
     const when = new Date(doc.modified).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
     const pages = doc.kind === "board" ? "" : `, ${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
     const element = h("button", {
@@ -163,12 +173,12 @@ export class Library {
         else this.app.open(doc.id, { from: picture });
       },
       oncontextmenu: (e) => { e.preventDefault(); if (!this.chosen && !doc.deleted) this.docMenu(element, doc); },
-    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${KINDS[doc.kind]}${pages}, ${when}`));
+    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${KINDS[doc.kind]}${pages}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
     return element;
   }
 
   async showThumb(id, picture = this.grid.querySelector(`[data-id="${id}"]`)) {
-    const blob = picture && (await store.thumb(id));
+    const blob = picture && !picture.classList.contains("cover-page") && (await store.thumb(id));
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     this.urls.push(url);
@@ -191,6 +201,7 @@ export class Library {
     menu(anchor, [
       { label: "Rename...", action: () => this.rename(doc) },
       { label: doc.fav ? "Remove from Favorites" : "Add to Favorites", action: () => this.change({ fav: !doc.fav }, "", only) },
+      doc.kind === "notebook" && { icon: "notebook", label: "Cover...", action: () => popover(anchor, (close) => colorDots(COVERS, doc.color, (color) => { close(); this.change({ color }, "", only); }, (c) => c)) },
       { label: "Move...", action: () => this.moveMenu(anchor, only) },
       { label: "Duplicate", action: () => this.duplicate(only) },
       { label: "Select", action: () => this.choose(new Set(only)) },
@@ -207,14 +218,14 @@ export class Library {
 
   moveMenu(anchor, ids) {
     menu(anchor, [
-      { label: "No folder", action: () => this.change({ folder: "" }, "", ids) },
+      { label: "No collection", action: () => this.change({ folder: "" }, "", ids) },
       ...this.folders.map((name) => ({ label: name.replaceAll("/", " / "), action: () => this.change({ folder: name }, "", ids) })), "-",
-      { label: "New Folder...", action: async () => { const name = await this.newFolder(false); if (name) this.change({ folder: name }, "", ids); } },
+      { label: "New Collection...", action: async () => { const name = await this.newFolder(false); if (name) this.change({ folder: name }, "", ids); } },
     ]);
   }
 
   async newFolder(show = true) {
-    const name = cleanFolder(await askText("New folder", this.folder ? `${this.folder}/` : "", { placeholder: "Name, or Name/Subfolder" }));
+    const name = cleanFolder(await askText("New collection", this.folder ? `${this.folder}/` : "", { placeholder: "Name, or Name/Subcollection" }));
     if (!name) return null;
     settings.folders = [...new Set([...(settings.folders || []), name])];
     if (show) this.place = `folder:${name}`;
@@ -224,12 +235,13 @@ export class Library {
 
   folderMenu(anchor, name) {
     menu(anchor, [
+      { icon: "star", label: "Color...", action: () => popover(anchor, (close) => colorDots(["#1f6feb", "#1e66f5", "#7c3aed", "#d946ef", "#d62828", "#f77f00", "#2e9e44"], settings.folderColors?.[name], (c) => { settings.folderColors = { ...settings.folderColors, [name]: c }; close(); this.showSide(); }, (c) => c)) },
       { label: "Rename...", action: async () => {
-        const next = cleanFolder(await askText("Rename folder", name));
+        const next = cleanFolder(await askText("Rename collection", name));
         if (next && next !== name) await this.renameFolder(name, next);
       } },
-      { label: "Remove Folder", danger: true, action: async () => {
-        const answer = await dialog(`Remove "${name}"?`, "The documents in it are kept. They move out of the folder.", [["Cancel", null], ["Remove Folder", true]]);
+      { label: "Remove Collection", danger: true, action: async () => {
+        const answer = await dialog(`Remove "${name}"?`, "The documents in it are kept. They move out of the collection.", [["Cancel", null], ["Remove Collection", true]]);
         if (answer) await this.renameFolder(name, name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "");
       } },
     ]);
@@ -238,6 +250,7 @@ export class Library {
   async renameFolder(from, to) {
     const renamed = (name) => (name === from ? to : name.startsWith(`${from}/`) ? [to, name.slice(from.length + 1)].filter(Boolean).join("/") : name);
     settings.folders = [...new Set((settings.folders || []).map(renamed))].filter(Boolean);
+    settings.folderColors = Object.fromEntries(Object.entries(settings.folderColors || {}).map(([name, color]) => [renamed(name), color]).filter(([name]) => name));
     for (const doc of this.docs) if (doc.folder && renamed(doc.folder) !== doc.folder) await this.app.updateMeta(doc.id, { folder: renamed(doc.folder) });
     this.place = to ? `folder:${to}` : "all";
     await this.refresh();

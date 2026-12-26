@@ -12,7 +12,9 @@ const ready = new Set();
 export async function prepareLanguage(tell) {
   const language = settings.language;
   if (ready.has(language)) return;
-  if ((await languageReady(language)) !== "yes") {
+  const slow = setTimeout(() => tell?.("Preparing handwriting recognition..."), 1200);
+  const there = await languageReady(language).finally(() => clearTimeout(slow));
+  if (there !== "yes") {
     tell?.("Downloading handwriting recognition once (about 20 MB)...");
     await downloadLanguage(language);
   }
@@ -23,8 +25,30 @@ const boxOf = (strokes) => strokes.reduce((box, s) => union(box, boundsOf(s)), n
 
 async function readLine(strokes) {
   const box = boxOf(strokes);
-  const text = await recognizeLine(settings.language, strokes.map((s) => pointsOf(s)), box.h);
-  return { text: text.trim(), box };
+  const texts = (await recognizeLine(settings.language, strokes.map((s) => pointsOf(s)), box.h)).map((t) => t.trim()).filter(Boolean);
+  return { text: texts[0] || "", others: texts.slice(1), box };
+}
+
+const keyOf = (strokes) => {
+  const { x, y, w } = boxOf(strokes);
+  return [settings.language, ...strokes.map((s) => s.id.slice(0, 8)).sort(), Math.round(x), Math.round(y), Math.round(w)].join(":");
+};
+
+/** The line of writing to which a stroke belongs. */
+export const lineWith = (strokes, id) => linesOfWriting(strokes).find((line) => line.some((s) => s.id === id)) || [];
+
+/** Read one line; what is already known, or was corrected, is used again. */
+export async function readOne(doc, page, strokes) {
+  const place = page ?? "board", key = keyOf(strokes), known = doc.writing[place]?.find((line) => line.key === key);
+  return known || { ...(await readLine(strokes)), key };
+}
+
+/** The user chose another reading of a line. */
+export function correct(doc, page, line, text) {
+  const place = page ?? "board", rest = (doc.writing[place] || []).filter((l) => l.key !== line.key);
+  const next = { ...line, text, others: [line.text, ...line.others.filter((t) => t !== text)] };
+  doc.writing = { ...doc.writing, [place]: [...rest, next].sort((a, b) => a.box.y - b.box.y) };
+  return next;
 }
 
 /** Text of handwriting, one entry per line. Lines that did not change are not read again. */
@@ -32,8 +56,7 @@ export async function readWriting(strokes, known = []) {
   const before = new Map(known.map((line) => [line.key, line]));
   const lines = [];
   for (const line of linesOfWriting(strokes)) {
-    const { x, y, w } = boxOf(line);
-    const key = [settings.language, ...line.map((s) => s.id.slice(0, 8)).sort(), Math.round(x), Math.round(y), Math.round(w)].join(":");
+    const key = keyOf(line);
     lines.push(before.get(key) || { ...(await readLine(line)), key });
   }
   return lines.filter((line) => line.text);
@@ -59,7 +82,7 @@ export async function updateWriting(doc) {
 
 /** Replace strokes by typed text of about the same size in the same place. */
 export async function convertToText(doc, strokes) {
-  const lines = await readWriting(strokes);
+  const lines = await readWriting(strokes, doc.writing[strokes[0].p ?? "board"]);
   if (!lines.length) return [];
   const box = boxOf(strokes), page = strokes[0].p;
   const middle = lines.map((l) => l.box.h).sort((a, b) => a - b)[Math.floor(lines.length / 2)];

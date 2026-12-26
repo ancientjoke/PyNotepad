@@ -90,7 +90,7 @@ export async function exported_pdf_is_right_for_every_rotation() {
     doc.add(doc.pages.map((p, i) => ({ id: `s${i}`, t: "shape", s: "rect", c: "#ff0000", w0: 4, f: "#ff0000", x: 20, y: 30, w: 60, h: 20, p: p.id })));
     doc.add(doc.pages.map((p, i) => ({ id: `t${i}`, t: "text", c: "#0000ff", size: 14, text: "Typed \u0142 \u03b1\nsecond line", x: 100, y: 30, w: 200, h: 40, p: p.id })));
   });
-  await t.click("More");
+  await t.click("Share");
   const path = await download(t, () => t.click("Save as PDF..."));
   const result = JSON.parse(python(`
 d = pymupdf.open(sys.argv[1]); out = []
@@ -117,7 +117,7 @@ export async function notebook_and_board_export() {
   await t.pen(line(x, y, x + 200, y + 100).map(([a, b], i) => [a, b, 0.2 + i * 0.03]));
   await t.click("Marker");
   await t.pen(line(x, y + 150, x + 200, y + 150));
-  await t.click("More");
+  await t.click("Share");
   const path = await download(t, () => t.click("Save as PDF..."));
   const [pages, dark, yellow] = JSON.parse(python(`
 d = pymupdf.open(sys.argv[1]); p = d[0]; m = pymupdf.Matrix(4, 4); px = p.get_pixmap(matrix=m); w = px.width
@@ -135,10 +135,10 @@ print(json.dumps([len(d), sum(1 for i in range(0, len(s), n) if s[i] < 60), sum(
     { id: "a", t: "note", c: "#1e1e1e", f: "#fff2a8", size: 16, text: "On the board", x: -500, y: 0, w: 190, h: 80 },
     { id: "b", t: "shape", s: "arrow", c: "#d62828", w0: 3, f: null, x: 0, y: 0, w: 700, h: 300, poly: [[0, 0], [700, 300]] },
   ]));
-  await t.click("More");
+  await t.click("Share");
   const board = await download(t, () => t.click("Save as PDF..."));
   assert.match(python("d = pymupdf.open(sys.argv[1]); print(len(d), d[0].rect.width > 1100, d[0].get_text())", board), /^1 True On the board/);
-  await t.click("More");
+  await t.click("Share");
   const picture = await download(t, () => t.click("Share as Picture..."));
   assert.match(python("p = pymupdf.Pixmap(sys.argv[1]); print(p.width > 2000)", picture), /True/);
   await done(t);
@@ -185,7 +185,7 @@ export async function library_folders_search_and_trash() {
   await t.wait(500);
   await t.click("Back");
   await card(t).first().waitFor();
-  await t.click("New folder");
+  await t.click("New collection");
   await t.page.keyboard.type("Uni/Maths");
   await t.page.keyboard.press("Enter");
   await t.click("New Notebook");

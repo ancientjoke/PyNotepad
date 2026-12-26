@@ -200,16 +200,17 @@ export async function text_and_notes() {
   await done(t);
 }
 
-export async function handwriting_becomes_text_and_is_found() {
-  const shell = () => {
+const tablet = () => {
     window.NppShell = {
       canRecognize: () => true, languages: () => '[["en-US","English"]]', takeIncoming: () => "[]",
       languageReady: (id) => setTimeout(() => window.nppReply(id, true, "yes")), downloadLanguage: (id) => setTimeout(() => window.nppReply(id, true, "")),
-      recognize: (id, language, strokes) => setTimeout(() => window.nppReply(id, true, JSON.parse(strokes).length === 3 ? "vector space" : "basis"), 5),
+      recognize: (id, language, strokes) => setTimeout(() => window.nppReply(id, true, JSON.stringify(JSON.parse(strokes).length === 3 ? ["vector space", "vector spare", "victor space"] : ["basis", "bases"])), 5),
       beginFile: () => "1", writeFile: () => {}, finishFile: (id) => window.nppReply(id, true, "done"), cancelFile: () => {},
     };
   };
-  const t = await start({ shell });
+
+export async function handwriting_becomes_text_and_is_found() {
+  const t = await start({ shell: tablet });
   const [x, y] = await t.at(80, 120);
   for (let i = 0; i < 3; i++) await t.pen(circle(x + i * 50, y, 18, 18));
   for (let i = 0; i < 2; i++) await t.pen(circle(x + i * 50, y + 90, 18, 18));
@@ -396,4 +397,61 @@ export async function quick_painting_equals_full_painting() {
     for (const [name, different] of result) assert.ok(different < 30, `${kind}, ${name}: ${different} pixels differ`);
     await done(t);
   }
+}
+
+export async function preview_while_writing() {
+  const t = await start({ shell: tablet });
+  const [x, y] = await t.at(80, 160);
+  for (let i = 0; i < 3; i++) await t.pen(circle(x + i * 50, y, 18, 18));
+  await t.page.waitForSelector(".guide:has-text('vector space')");
+  const guide = await t.page.locator(".guide").boundingBox();
+  assert.ok(guide.y + guide.height < y - 15 && guide.y > y - 90, "right above the writing");
+  await t.click("Recognized text");
+  await t.click("vector spare");
+  await t.page.waitForSelector(".guide:has-text('vector spare')");
+  assert.equal(await t.page.evaluate(() => npp.workspace.doc.find("spare").length), 1, "the correction is remembered for search");
+  // Two taps on the writing make text of it, with the correction
+  await t.wait(400);
+  await t.click("Hand");
+  await t.pen([[x + 18, y], [x + 18, y]]);
+  await t.pen([[x + 18, y], [x + 18, y]]);
+  await t.page.waitForSelector(".toast:has-text('Converted')");
+  const s = await t.state();
+  assert.deepEqual(s.items.map((i) => i.text), ["vector spare"]);
+  assert.equal(await t.page.locator(".guide").count(), 0);
+  await done(t);
+}
+
+export async function making_room() {
+  const t = await start();
+  const [x, y] = await t.at(80, 120);
+  for (let i = 0; i < 3; i++) await t.pen(line(x, y + i * 60, x + 200, y + i * 60));
+  const rows = async () => (await t.state()).items.map((i) => Math.round(i.pts[1]));
+  const before = await rows(), { view } = await t.state();
+  await t.click("Make Room");
+  await t.pen(line(x + 300, y + 30, x + 300, y + 130));
+  let after = await rows();
+  assert.equal(after[0], before[0]);
+  assert.ok(Math.abs(after[1] - before[1] - 100 / view.scale) < 2 && Math.abs(after[2] - before[2] - 100 / view.scale) < 2);
+  await t.pen(line(x + 300, y + 130, x + 300, y - 200));
+  after = await rows();
+  assert.ok(after[1] > after[0], "closing a gap stops before the lines touch");
+  await done(t);
+}
+
+export async function options_panel_goes_away_while_writing() {
+  const t = await start({ pinned: false });
+  assert.equal(await t.page.locator(".options:visible").count(), 0, "a clean page to start with");
+  await t.click("Pen");
+  assert.ok(await t.page.locator(".options.panel:visible").count());
+  await t.click("Color #1e66f5");
+  const [x, y] = await t.at(100, 260);
+  await t.pen(line(x, y, x + 100, y));
+  assert.equal((await t.state()).items[0].c, "#1e66f5");
+  assert.equal(await t.page.locator(".options:visible").count(), 0, "gone while writing");
+  await t.click("Pen");
+  await t.click("Pin Options");
+  await t.pen(line(x, y + 50, x + 100, y + 50));
+  assert.ok(await t.page.locator(".options:not(.panel):visible").count(), "pinned, it stays");
+  await done(t);
 }

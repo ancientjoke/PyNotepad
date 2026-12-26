@@ -20,7 +20,7 @@ function pngPixel(png) {
   return [...inflateSync(Buffer.concat(parts)).subarray(1, 4)];
 }
 
-export async function launch({ width = 1280, height = 800, scale = 1, shell = null, dark = false } = {}) {
+export async function launch({ width = 1280, height = 800, scale = 1, shell = null, dark = false, pinned = true } = {}) {
   const server = createServer(async (request, response) => {
     let path = decodeURIComponent(new URL(request.url, "http://x").pathname);
     if (path === "/") path = "/index.html";
@@ -36,6 +36,8 @@ export async function launch({ width = 1280, height = 800, scale = 1, shell = nu
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.stack || String(e)));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  // Most tests want the options as a bar that stays; the panel has a test of its own
+  if (pinned) await page.addInitScript(() => { if (!localStorage.settings) localStorage.settings = JSON.stringify({ pinned: true, options: true }); });
   if (shell) await page.addInitScript(shell);
   const url = `http://localhost:${server.address().port}/`;
   await page.goto(url);

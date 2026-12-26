@@ -187,6 +187,11 @@ export class Doc {
     this.apply({ pages });
   }
 
+  /** Upright or lying. PDF pages stay as they are. */
+  turnPage(id) {
+    this.apply({ pages: this.pages.map((p) => (p.id === id && !p.pdf ? { ...p, w: p.h, h: p.w } : p)) });
+  }
+
   setPaper(id, paper) {
     this.apply({ pages: this.pages.map((p) => (p.id === id ? { ...p, paper } : p)) });
   }

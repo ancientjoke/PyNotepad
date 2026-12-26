@@ -6,22 +6,25 @@ import { Editor } from "./editor.js";
 import { Exam } from "./exam.js";
 import { importImage, toPdf, toPicture } from "./export.js";
 import { grow, uid } from "./geometry.js";
-import { PENS } from "./ink.js";
-import { openPdf, previewPdf } from "./pdf.js";
+import { moved, PENS } from "./ink.js";
+import { openPdf, pdfContents, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
 import { drawItem, drawPage, HEADER, OPEN, shown } from "./render.js";
-import { canRecognize, copyText, shareText } from "./shell.js";
+import { canRecognize, copyText, languageReady, openWeb, shareText } from "./shell.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecord, playing, Recorder } from "./sound.js";
 import { store } from "./store.js";
 import { askText, button, closeTop, colorDots, dialog, h, iconButton, menu, palette, pickFiles, popover, segments, slider, time, toast } from "./ui.js";
 import { addVersion, allVersions, keepVersion, letter, removeVersion, showVersion, startVersions } from "./versions.js";
-import { convertToText, prepareLanguage, readWriting } from "./writing.js";
+import { addElement, loadElements, saveElements } from "./elements.js";
+import { parseFormula } from "./formula.js";
+import { convertToText, correct, lineWith, prepareLanguage, readOne, readWriting } from "./writing.js";
 
 const TOOLS = [
   ["pen", "Pen"], ["marker", "Marker"], ["eraser", "Eraser"], ["lasso", "Select"], ["shape", "Shape"], ["text", "Text"], ["note", "Note"],
-  ["tape", "Cover"], ["snip", "Snippet"], ["laser", "Pointer"], ["hand", "Hand"],
+  ["tape", "Cover"], ["room", "Make Room"], ["snip", "Snippet"], ["laser", "Pointer"], ["hand", "Hand"],
 ];
+const PANELS = ["pen", "marker", "eraser", "lasso", "shape", "note"]; // tools with a panel that goes away while writing
 const SHAPES = { line: "Line", arrow: "Arrow", rect: "Rectangle", ellipse: "Ellipse", triangle: "Triangle", axes: "Axes" };
 const INK = ["#1e1e1e", "#1e66f5", "#d62828", "#2e9e44", "#f77f00", "#7c3aed", "#0e9f9a", "#8b5e34"];
 const MARKERS = ["#ffe600", "#a5f28f", "#8fd8ff", "#ffb3d1", "#ffc078", "#d5b8ff"];
@@ -41,13 +44,14 @@ export class Workspace {
     this.selectionBar = h("div", { class: "selection", hidden: true, role: "toolbar", "aria-label": "Selection" });
     this.examBar = h("div", { class: "exam", hidden: true, role: "toolbar", "aria-label": "Practice" });
     setInterval(() => this.tick(), 1000);
+    this.dock = h("div", { class: "dock", role: "toolbar", "aria-label": "Favorite pens" });
     this.calm = iconButton("fit", "Show Tools", () => this.setCalm(false), { class: "calm-button" });
-    this.root = h("section", { class: "workspace", hidden: true }, this.top, h("div", { class: "columns" }, this.panel, h("div", { class: "stage" }, this.area, this.options, this.examBar)), this.selectionBar, this.calm);
+    this.root = h("section", { class: "workspace", hidden: true }, this.top, h("div", { class: "columns" }, this.panel, h("div", { class: "stage" }, this.area, this.options, this.dock, this.examBar)), this.selectionBar, this.calm);
     // Touching the options must not close the keyboard while typing
     this.options.addEventListener("pointerdown", (e) => { if (this.editor?.typing && e.target.tagName !== "INPUT") e.preventDefault(); });
     onSetting((key) => {
       if (this.root.hidden) return;
-      if (["pen", "marker", "shape", "tool", "darkPages", "eraser", "text", "note", "lasso", "tape", "options"].includes(key)) this.showTools();
+      if (["pen", "marker", "shape", "tool", "darkPages", "eraser", "text", "note", "lasso", "tape", "options", "dock", "favorites", "hiddenTools", "pinned"].includes(key)) this.showTools();
       if (key === "darkPages") this.panes.forEach((p) => p.editor.redraw());
     });
     document.addEventListener("keydown", (e) => this.key(e));
@@ -64,8 +68,9 @@ export class Workspace {
   // Panes ------------------------------------------------------------------------------
 
   addPane(doc) {
-    const host = h("div", { class: "host" }), label = h("span", { class: "label" }), title = h("span");
-    const pane = { host, label, title };
+    const host = h("div", { class: "host" }), label = button("", (e) => this.zoomMenu(e.currentTarget), { class: "label", title: "Zoom" }), title = h("span");
+    const scrub = this.scrubber(() => pane.editor);
+    const pane = { host, label, title, scrub };
     pane.head = h("div", { class: "head" }, title, iconButton("close", "Close", () => this.closePane(pane)));
     pane.root = h("div", { class: "pane" }, pane.head, host);
     pane.root.addEventListener("pointerdown", () => this.activate(pane), true);
@@ -76,7 +81,10 @@ export class Workspace {
     pane.stack = []; // whiteboards that lead to the document shown here
     pane.editor = new Editor(host, (id, ready) => this.app.linked(id, ready), {
       change: () => { if (pane === this.active) this.changed(); },
-      view: () => { if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); } },
+      follow: (link) => this.follow(link),
+      begin: () => { if (this.asPanel && !this.options.hidden) this.hidePanel(); },
+      convert: (stroke) => this.convertLine(pane.editor, stroke),
+      view: () => { this.placeScrub(pane); if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); } },
       selection: (moving) => this.showSelection(moving),
       tool: () => this.panes.forEach((p) => { p.editor.tool = pane.editor.tool; }),
       gesture: (kind, worked) => worked && kind !== "scratch" && toast(kind === "undo" ? "Undone" : "Redone"),
@@ -84,12 +92,12 @@ export class Workspace {
       openCard: (item) => this.app.openCard(pane.editor, item),
       snip: (page, box) => this.snipped(pane.editor, page, box),
       arranged: (items, layout) => arranged(grouped(items), layout),
-      room: () => (this.panes.length > 1 ? 0 : 54),
+      room: () => (this.panes.length > 1 || (!settings.pinned && PANELS.includes(settings.tool)) ? 0 : 54),
       typing: () => this.showTools(),
-      ink: (item) => this.recorder.stamp(item),
+      ink: (item) => { this.guideSoon(pane.editor, item); return this.recorder.stamp(item); },
       versions: (frame) => this.versionBar(pane.editor, frame),
     });
-    host.append(label);
+    host.append(label, scrub);
     this.active = pane;
     pane.editor.open(doc);
     this.root.classList.toggle("split", this.panes.length > 1);
@@ -221,6 +229,8 @@ export class Workspace {
   }
 
   changed() {
+    const { guide } = this.editor;
+    if (guide && !this.doc.items.some((i) => i.t === "pen" && (i.p ?? null) === (guide.page ?? null))) this.editor.showGuide(null);
     if (this.editor.tool === "tape") this.showOptions();
     this.undoButton.disabled = !this.doc.undoStack.length;
     this.redoButton.disabled = !this.doc.redoStack.length;
@@ -241,9 +251,217 @@ export class Workspace {
     if (this.active.label.textContent !== text) this.active.label.textContent = text;
   }
 
+  /** A handle at the edge to get quickly through a long document. */
+  scrubber(editor) {
+    const handle = h("span", {}), scrub = h("div", { class: "scrub", hidden: true, "aria-hidden": "true" }, handle);
+    const go = (e) => {
+      const { doc, height } = editor(), box = scrub.getBoundingClientRect(), all = doc.extent(), part = Math.max(0, Math.min(1, (e.clientY - box.top - 24) / (box.height - 48)));
+      const ed = editor();
+      ed.view = { ...ed.view, y: ed.top - part * Math.max(0, all.h * ed.view.scale - height + ed.top + 40) };
+      ed.quick();
+    };
+    scrub.addEventListener("pointerdown", (e) => { e.preventDefault(); scrub.setPointerCapture(e.pointerId); scrub.classList.add("on"); go(e); });
+    scrub.addEventListener("pointermove", (e) => { if (scrub.classList.contains("on")) go(e); });
+    for (const type of ["pointerup", "pointercancel"]) scrub.addEventListener(type, () => scrub.classList.remove("on"));
+    return scrub;
+  }
+
+  placeScrub({ editor, scrub }) {
+    if (!editor?.doc) return;
+    const { doc, view, height, top } = editor;
+    scrub.hidden = doc.isBoard || doc.pages.length < 3;
+    if (scrub.hidden) return;
+    const length = Math.max(1, doc.extent().h * view.scale - height + top + 40), part = Math.max(0, Math.min(1, (top - view.y) / length));
+    scrub.firstChild.style.transform = `translateY(${part * (scrub.clientHeight - 48)}px)`;
+    scrub.firstChild.textContent = scrub.classList.contains("on") ? String(editor.currentPage + 1) : "";
+  }
+
+  zoomMenu(anchor) {
+    const { editor, doc } = this, to = (scale) => () => { const x = editor.width / 2, y = editor.height / 2, [wx, wy] = editor.toWorld(x, y); editor.glide({ scale, x: x - wx * scale, y: y - wy * scale }); };
+    menu(anchor, [
+      { icon: "fit", label: doc.isBoard ? "Show Everything" : "Fit Width", action: () => editor.glide(editor.zoomedOut()) }, { label: "100%", action: to(1) }, { label: "200%", action: to(2) },
+      { label: "Lock Zoom", checked: settings.lockZoom, action: () => { settings.lockZoom = !settings.lockZoom; toast(settings.lockZoom ? "Two fingers now only move the page." : "Two fingers zoom again."); } },
+      !doc.isBoard && doc.pages.length > 1 && { icon: "pages", label: "Go to Page...", action: async () => { const n = Number(await askText(`Page (1 to ${doc.pages.length})`, "", { inputMode: "numeric" })); if (n >= 1) editor.goToPage(n - 1); } },
+    ]);
+  }
+
+  // Favorite pens -------------------------------------------------------------------------------
+
+  showDock() {
+    this.dock.hidden = !settings.dock || this.panes.length > 1;
+    if (this.dock.hidden) return;
+    const { tool } = this.editor, same = (f) => f.tool === tool && ["k", "c", "w"].every((k) => f[k] === undefined || f[k] === settings[tool][k]);
+    const use = ({ tool: name, ...style }) => { settings[name] = { ...settings[name], ...style }; this.editor.setTool(name); this.showTools(); };
+    this.dock.replaceChildren(...settings.favorites.map((f, i) => {
+      const line = h("i", { style: { background: shown(f.c, { dark: settings.darkPages }), height: `${Math.max(3, Math.min(15, f.tool === "marker" ? 12 : f.w * 1.9))}px`, borderRadius: f.tool === "marker" ? "2px" : "9px" } });
+      const element = button(line, () => use(f), {
+        class: same(f) ? "on" : "", "aria-label": `Favorite ${i + 1}`, title: f.tool === "marker" ? "Marker" : PENS[f.k],
+        oncontextmenu: (e) => {
+          e.preventDefault();
+          menu(element, [
+            ["pen", "marker"].includes(tool) && { icon: "check", label: "Replace with Current Pen", action: () => { settings.favorites = settings.favorites.map((o) => (o === f ? this.currentPen() : o)); } },
+            { icon: "trash", label: "Remove", danger: true, action: () => { settings.favorites = settings.favorites.filter((o) => o !== f); } },
+          ]);
+        },
+      });
+      return element;
+    }), ...(settings.favorites.length < 9 ? [iconButton("plus", "Save This Pen", () => {
+      if (!["pen", "marker"].includes(tool)) return toast("Choose a pen or the marker first.");
+      settings.favorites = [...settings.favorites, this.currentPen()];
+      toast("Pen saved. Touch and hold it to remove it.");
+    })] : []));
+  }
+
+  currentPen() {
+    const { tool } = this.editor, { k, c, w } = settings[tool];
+    return { tool, ...(k ? { k } : {}), c, w };
+  }
+
+  chooseTools() {
+    dialog("Which tools do you use?", h("div", { class: "settings" }, TOOLS.map(([name, label]) => h("label", {}, h("input", {
+      type: "checkbox", checked: !settings.hiddenTools.includes(name), disabled: name === "pen",
+      onchange: (e) => { settings.hiddenTools = e.target.checked ? settings.hiddenTools.filter((t) => t !== name) : [...settings.hiddenTools, name]; },
+    }), label)), h("label", {}, h("input", { type: "checkbox", checked: settings.dock, onchange: (e) => { settings.dock = e.target.checked; } }), "Favorite pens at the side")), [["Done", true]]);
+  }
+
+  gestures() {
+    const row = (what, does) => h("tr", {}, h("td", {}, what), h("td", {}, does));
+    dialog("Gestures", h("div", { class: "results" }, h("table", {},
+      row("Tap with two fingers", "Undo"), row("Tap with three fingers", "Redo"), row("Hold the pen still at the end of a line", "Clean line, circle, rectangle or triangle"), row("Scribble over writing", "Delete it"),
+      row("Button on the pen", "Lasso while it is pressed"), row("Other end of the pen", "Eraser"), row("Tap the active tool again", "Hide or show its options"), row("Tap a cover", "Look below it"),
+      row("Tap twice next to writing", "Whole page or whiteboard"), row("Touch and hold a card, page or favorite pen", "More options"), row("Tap the page number or zoom", "Zoom menu"))), [["Close", true]], "wide");
+  }
+
+  // Links -----------------------------------------------------------------------------------------
+
+  linkMenu(items) {
+    const set = (link) => this.doc.replace(new Map(items.map((i) => [i.id, { ...i, link }])));
+    menu(this.selectionBar, [
+      { icon: "notebook", label: "To a Document...", action: async () => { const meta = await this.app.chooseDocument("Link to", (d) => d.id !== this.doc.meta.id); if (meta) { set({ doc: meta.id }); toast(`Linked. Tap it with a finger to open "${meta.title}".`); } } },
+      !this.doc.isBoard && { icon: "pages", label: "To a Page Here...", action: async () => { const n = Number(await askText(`Page (1 to ${this.doc.pages.length})`, "", { inputMode: "numeric" })), page = this.doc.pages[n - 1]; if (page) set({ page: page.id }); } },
+      { icon: "link", label: "To a Web Page...", action: async () => { const address = await askText("Web address", "https://"); if (address && address !== "https://") set({ web: /^https?:/i.test(address) ? address : `https://${address}` }); } },
+      items.some((i) => i.link) && { icon: "close", label: "Remove Link", action: () => set(undefined) },
+    ]);
+  }
+
+  async follow({ doc: id, page, web }) {
+    const { editor, doc } = this;
+    if (web) return openWeb(web);
+    if (page) return editor.goToPage(doc.pages.findIndex((p) => p.id === page));
+    const target = await this.app.load(id);
+    if (!target) return toast("This document was deleted.");
+    this.active.stack.push({ id: doc.meta.id, view: { ...editor.view } });
+    this.open(target);
+  }
+
+  // Tables, graphs and elements ----------------------------------------------------------------------
+
+  async insertTable() {
+    const size = { r: 4, k: 3 };
+    const ok = await dialog("Table", h("div", {}, slider("Rows", size.r, 1, 20, 1, (n) => { size.r = n; }), slider("Columns", size.k, 1, 12, 1, (n) => { size.k = n; })), [["Cancel", null], ["Insert", true]]);
+    if (ok) this.editor.insert([{ id: uid(), t: "shape", s: "table", ...size, c: settings.shape.c, w0: 1.2, f: null, x: 0, y: 0, w: Math.min(540, size.k * 110), h: size.r * 34 }]);
+  }
+
+  async editGraph(item = null) {
+    const plot = item || { f: ["x^2"], x0: -5, x1: 5 };
+    const lines = h("textarea", { rows: 3, value: plot.f.join("\n"), spellcheck: false, "aria-label": "Functions" }), problem = h("p", { class: "info" }, "One function in each line, such as x^2 - 1 or 2sin(x).");
+    const number = (label, value) => h("input", { type: "text", inputMode: "decimal", value: value ?? "", placeholder: "auto", "aria-label": label });
+    const [x0, x1, y0, y1] = [number("x from", plot.x0), number("x to", plot.x1), number("y from", plot.y0), number("y to", plot.y1)];
+    const value = (field) => (field.value.trim() === "" ? undefined : Number(field.value.replace(",", ".")));
+    for (;;) {
+      const ok = await dialog("Graph", h("div", { class: "graph" }, lines, problem, h("div", { class: "row" }, "x from", x0, "to", x1), h("div", { class: "row" }, "y from", y0, "to", y1)), [["Cancel", null], [item ? "Change" : "Insert", true]]);
+      if (!ok) return;
+      const f = lines.value.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 5), range = { x0: value(x0) ?? -5, x1: value(x1) ?? 5, y0: value(y0), y1: value(y1) };
+      try {
+        if (!f.length) throw new Error("Please enter a function.");
+        f.forEach(parseFormula);
+        if (!(range.x1 > range.x0) || ((range.y0 === undefined) !== (range.y1 === undefined)) || (range.y0 !== undefined && !(range.y1 > range.y0))) throw new Error("The second number of a range has to be larger.");
+        const next = { ...(item || { id: uid(), t: "plot", x: 0, y: 0, w: 420, h: 300 }), f, ...range };
+        if (item) this.doc.replace(new Map([[item.id, next]]));
+        else this.editor.insert([next]);
+        return;
+      } catch (error) {
+        problem.textContent = error.message;
+        problem.className = "problem";
+      }
+    }
+  }
+
+  async elements(anchor) {
+    const list = await loadElements();
+    popover(anchor, (close) => {
+      if (!list.length) return h("p", { class: "info pad" }, "Nothing here yet. Select something and choose \"Save as Element\".");
+      return h("div", { class: "elements" }, list.map((element) => {
+        const scale = Math.min(220 / element.w, 150 / element.h, 4), canvas = h("canvas", { width: 240, height: 170 }), ctx = canvas.getContext("2d");
+        ctx.setTransform(scale, 0, 0, scale, (240 - element.w * scale) / 2, (170 - element.h * scale) / 2);
+        for (const item of element.items) drawItem(ctx, item, { pixels: scale });
+        const card = button(canvas, () => { close(); this.editor.insert(element.items); this.showTools(); }, {
+          "aria-label": "Insert Element", oncontextmenu: (e) => { e.preventDefault(); menu(card, [{ icon: "trash", label: "Delete", danger: true, action: async () => { await saveElements(list.filter((o) => o !== element)); close(); } }]); },
+        });
+        return card;
+      }));
+    });
+  }
+
   /** Hide everything but the page. */
   setCalm(on) {
     this.root.classList.toggle("calm", on);
+  }
+
+  // What was recognised ---------------------------------------------------------------------------
+
+  /** After a short pause in writing, show how the line is read. */
+  guideSoon(editor, item) {
+    clearTimeout(this.guideTimer);
+    if (!settings.preview || !canRecognize() || item.t !== "pen") return;
+    this.guideTimer = setTimeout(async () => {
+      const { doc } = editor, strokes = () => (doc ? lineWith(doc.itemsOn(item.p).filter((i) => i.t === "pen"), item.id) : []);
+      const line = strokes();
+      if (!line.length || editor.action || !(await this.languageThere())) return;
+      const read = await readOne(doc, item.p, line).catch(() => null);
+      if (read?.text && editor.doc === doc && strokes().length === line.length) this.showGuide(editor, item.p, line, read);
+    }, 550);
+  }
+
+  /** Never downloads anything by itself; offers it once. */
+  async languageThere() {
+    if (this.known === settings.language) return true;
+    const there = (await languageReady(settings.language).catch(() => "no")) === "yes";
+    if (there) this.known = settings.language;
+    else if (settings.offered !== settings.language) {
+      settings.offered = settings.language;
+      toast("See your handwriting as text while you write?", { label: "Turn On (20 MB)", action: () => prepareLanguage(toast).then(() => toast("Handwriting recognition is ready."), (error) => this.app.failed("The download did not work", error)) });
+    }
+    return there;
+  }
+
+  showGuide(editor, page, strokes, read) {
+    const { doc } = editor, size = Math.max(13, Math.min(19, read.box.h * editor.view.scale * 0.32));
+    const choose = (text) => { const next = correct(doc, page, read, text); doc.changed({ painted: editor }); this.showGuide(editor, page, strokes, next); };
+    const text = button(read.text, (e) => menu(e.currentTarget, [
+      ...read.others.slice(0, 5).map((other) => ({ label: other, action: () => choose(other) })), read.others.length > 0 && "-",
+      { icon: "pen", label: "Write It Differently...", action: async () => { const next = await askText("What does it say?", read.text); if (next) choose(next); } },
+    ]), { class: "reading", "aria-label": "Recognized text", style: { fontSize: `${size}px` } });
+    const more = iconButton("more", "Line Options", (e) => menu(e.currentTarget, [
+      { icon: "text", label: "Convert", action: () => this.convert(strokes, editor) },
+      { icon: "all", label: "Copy as Text", action: () => { copyText(read.text); toast("Text copied."); } },
+      { icon: "lasso", label: "Select Line", action: () => { editor.showGuide(null); editor.setTool("lasso"); editor.select(strokes.map((s) => s.id)); this.showTools(); } },
+      { icon: "room", label: "Make Room Below", action: () => this.roomBelow(editor, page, read.box) },
+      "-", { icon: "close", label: "Turn Off Preview", action: () => { settings.preview = false; editor.showGuide(null); toast("Turn it on again in the settings."); } },
+    ]));
+    editor.showGuide({ element: h("div", { class: "guide" }, text, more), box: read.box, page });
+  }
+
+  roomBelow(editor, page, box) {
+    const below = editor.below(page, box.y + box.h * 0.9);
+    if (below.length) editor.doc.replace(new Map(below.map((i) => [i.id, moved(i, 0, 48)])));
+  }
+
+  /** Tapping twice on writing makes text of its line. */
+  convertLine(editor, stroke) {
+    if (!canRecognize()) return false;
+    this.convert(lineWith(editor.doc.itemsOn(stroke.p).filter((i) => i.t === "pen"), stroke.id), editor);
+    return true;
   }
 
   // Toolbars ---------------------------------------------------------------------------------
@@ -255,17 +473,26 @@ export class Workspace {
     this.redoButton = iconButton("redo", "Redo", () => this.doc?.redo(), { disabled: !doc.redoStack.length });
     this.top.replaceChildren(...[
       h("div", { class: "side-group" }, iconButton("back", parent ? `Back to ${parent}` : "Back", () => this.app.back()),
-        button(doc.meta.title, () => this.rename(), { class: "name", title: "Rename" })),
-      h("div", { class: "tools", role: "toolbar", "aria-label": "Tools" }, TOOLS.map(([name, label]) => iconButton(name, label, () => this.choose(name), {
+        !doc.isBoard && iconButton("side", "Pages", () => this.togglePages()), button(doc.meta.title, () => this.rename(), { class: "name", title: "Rename" }), this.undoButton, this.redoButton),
+      h("div", { class: "tools", role: "toolbar", "aria-label": "Tools" }, TOOLS.filter(([name]) => !settings.hiddenTools.includes(name) || name === tool).map(([name, label]) => iconButton(name, label, () => this.choose(name), {
         class: tool === name ? "on" : "", "aria-pressed": String(tool === name),
         ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.darkPages }) } } : {}),
-      }))),
-      h("div", { class: "side-group end" }, this.undoButton, this.redoButton, iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)),
-        !doc.isBoard && iconButton("pages", "Pages", () => this.togglePages()), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
+      })), h("i", { class: "bar-line" }), iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget))),
+      h("div", { class: "side-group end" }, iconButton("share", "Share", (e) => this.shareMenu(e.currentTarget)), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
         iconButton("more", "More", (e) => this.moreMenu(e.currentTarget))),
     ]);
     [...this.top.querySelectorAll(".side-group")].forEach((group) => [...group.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()));
     this.showOptions();
+    this.showDock();
+  }
+
+  get asPanel() {
+    return !settings.pinned && !this.editor.typing && PANELS.includes(this.editor.tool);
+  }
+
+  hidePanel() {
+    settings.options = false;
+    this.options.hidden = true;
   }
 
   /** Touching the active tool again hides or shows its options. */
@@ -278,7 +505,7 @@ export class Workspace {
     else {
       if (tool === "snip" && this.doc.isBoard) return this.insertPdf();
       this.editor.setTool(tool);
-      settings.options = true;
+      settings.options = settings.pinned || !PANELS.includes(tool);
       this.showTools();
     }
   }
@@ -306,7 +533,7 @@ export class Workspace {
       marker: () => [widths("marker", [8, 16, 26]), line(), colors("marker", MARKERS), line(), toggle("Straight", settings.marker.straight, () => set("marker", { straight: !settings.marker.straight }))],
       eraser: () => [segments([["stroke", "Whole Strokes"], ["part", "Precise"]], settings.eraser.mode, (mode) => set("eraser", { mode })), line(),
         segments([[1, "S"], [2, "M"], [3, "L"]], settings.eraser.size, (size) => set("eraser", { size })), line(),
-        toggle("Only Marker", settings.eraser.markers, () => set("eraser", { markers: !settings.eraser.markers })), button("Clear All", () => this.clear(), { class: "chip danger" })],
+        toggle("Only Marker", settings.eraser.markers, () => set("eraser", { markers: !settings.eraser.markers })), toggle("Back to Pen", settings.eraser.back, () => set("eraser", { back: !settings.eraser.back })), button("Clear All", () => this.clear(), { class: "chip danger" })],
       lasso: () => [segments([["free", "Lasso"], ["box", "Rectangle"]], settings.lasso, (kind) => { settings.lasso = kind; }), line(), button("Select All", () => this.selectAll(), { class: "chip" }),
         clipboard.length > 0 && button("Paste", () => this.editor.insert(clipboard), { class: "chip" })],
       shape: () => [h("div", { class: "row tight" }, Object.entries(SHAPES).map(([s, label]) => iconButton(s, label, () => set("shape", { s }), { class: settings.shape.s === s ? "on" : "", "aria-pressed": String(settings.shape.s === s) }))), line(), widths("shape", [1, 2, 4]), line(), colors("shape", INK.slice(0, 6)), line(),
@@ -317,11 +544,19 @@ export class Workspace {
       tape: () => [segments([[false, "Pen"], [true, "Box"]], settings.tape.box, (box) => set("tape", { box })), line(), !settings.tape.box && widths("tape", [16, 26, 40]), !settings.tape.box && line(), colors("tape", COVERS), line(),
         ...this.coverButtons()],
       snip: () => [h("span", { class: "hint" }, "Drag over the part that you want to use somewhere else.")],
+      room: () => [h("span", { class: "hint" }, "Drag down to make room, or up to close a gap.")],
       laser: () => [h("span", { class: "hint" }, "Point at things. The line fades away.")],
       hand: () => [button(this.doc.isBoard ? "Show Everything" : "Fit Width", () => this.editor.glide(this.editor.zoomedOut()), { class: "chip" }), button("100%", () => { const e = this.editor; e.zoomAt(1, e.width / 2, e.height / 2); e.redraw(); }, { class: "chip" })],
     }[tool];
-    this.options.hidden = !settings.options && !this.editor.typing;
+    const panel = this.asPanel, free = !panel && !settings.pinned && !PANELS.includes(tool);
+    this.options.hidden = !settings.options && !this.editor.typing && !free;
+    this.options.classList.toggle("panel", panel);
     this.options.replaceChildren(...build().filter(Boolean));
+    if (PANELS.includes(tool)) this.options.append(iconButton("pin", settings.pinned ? "Unpin Options" : "Pin Options", () => { settings.pinned = !settings.pinned; settings.options = true; this.showTools(); }, { class: settings.pinned ? "pin on" : "pin" }));
+    if (panel) {
+      const from = this.top.querySelector(".tools .on")?.getBoundingClientRect(), area = this.options.parentElement.getBoundingClientRect();
+      if (from && !this.options.hidden) this.options.style.left = `${Math.max(8, Math.min(from.left + from.width / 2 - this.options.offsetWidth / 2 - area.left, area.width - this.options.offsetWidth - 8))}px`;
+    } else this.options.style.left = "";
     if (this.recorder.active) this.options.prepend(this.recorder.button, line());
   }
 
@@ -403,6 +638,10 @@ export class Workspace {
       "-",
       { icon: "image", label: "Picture...", action: async () => this.insertFiles(await pickFiles("image/*")) },
       { icon: "camera", label: "Take a photo...", action: async () => this.insertFiles(await pickFiles("image/*", false, true)) },
+      "-",
+      { icon: "graph", label: "Graph of a function...", action: () => this.editGraph() },
+      { icon: "table", label: "Table...", action: () => this.insertTable() },
+      { icon: "element", label: "My elements...", action: () => this.elements(anchor) },
       canRecord() && !this.recorder.active && { icon: "mic", label: "Record sound", action: () => this.record() },
       !board && "-",
       !board && { icon: "plus", label: "Page below this one", action: () => { const i = this.editor.currentPage; this.doc.addPage(this.doc.pages[i].id); this.editor.goToPage(i + 1); } },
@@ -527,18 +766,26 @@ export class Workspace {
 
   // More -------------------------------------------------------------------------------------------------
 
-  moreMenu(anchor) {
-    const { doc, editor } = this, page = doc.pages[editor.currentPage], pens = () => doc.itemsOn(page?.id).filter((i) => i.t === "pen");
+  shareMenu(anchor) {
     menu(anchor, [
       { icon: "import", label: "Save as PDF...", action: () => this.exportPdf("save") },
       { icon: "pdf", label: "Share as PDF...", action: () => this.exportPdf("share") },
-      { icon: "image", label: doc.isBoard ? "Share as Picture..." : "Share This Page as Picture...", action: () => this.exportPicture() },
-      "-",
-      canRecognize() && { icon: "text", label: doc.isBoard ? "Handwriting to Text" : "Handwriting on This Page to Text", action: () => this.convert(pens()) },
+      { icon: "image", label: this.doc.isBoard ? "Share as Picture..." : "Share This Page as Picture...", action: () => this.exportPicture() },
       canRecognize() && { icon: "text", label: "Share as Text...", action: () => this.exportText() },
+    ]);
+  }
+
+  moreMenu(anchor) {
+    const { doc, editor } = this, page = doc.pages[editor.currentPage], pens = () => doc.itemsOn(page?.id).filter((i) => i.t === "pen");
+    menu(anchor, [
+      canRecognize() && { icon: "text", label: doc.isBoard ? "Handwriting to Text" : "Handwriting on This Page to Text", action: () => this.convert(pens()) },
+      canRecognize() && { label: "Text Preview while Writing", checked: settings.preview, action: () => { settings.preview = !settings.preview; if (!settings.preview) editor.showGuide(null); } },
       { icon: this.panes.length > 1 ? "single" : "split", label: this.panes.length > 1 ? "Close Other Side" : "Side by Side...", action: () => this.split() },
       !doc.isBoard && { icon: "exam", label: "Practice as Exam...", action: () => this.app.practiceExam({ title: doc.meta.title, doc }, doc.meta.folder) },
       doc.audio.length > 0 && { icon: "mic", label: "Recordings...", action: () => this.recordings(anchor) },
+      "-",
+      { icon: "tools", label: "Choose Tools...", action: () => this.chooseTools() },
+      { icon: "hint", label: "Gestures...", action: () => this.gestures() },
       { icon: "fit", label: "Hide Tools", action: () => this.setCalm(true) },
       { label: "Dark Pages", checked: settings.darkPages, action: () => { settings.darkPages = !settings.darkPages; } },
       "-", { icon: "settings", label: "Settings...", action: () => this.app.showSettings() },
@@ -587,16 +834,15 @@ export class Workspace {
     }
   }
 
-  async convert(strokes) {
+  async convert(strokes, editor = this.editor) {
     if (!strokes.length) return toast("There is no handwriting here.");
-    const { doc, editor } = this;
+    const { doc } = editor;
+    editor.showGuide(null);
     try {
       await prepareLanguage(toast);
       const made = await convertToText(doc, strokes);
       if (!made.length) return toast("The handwriting could not be read.");
-      editor.setTool("lasso");
-      editor.select(made.map((i) => i.id));
-      this.showTools();
+      toast("Converted to text.", { label: "Undo", action: () => doc.undo() });
     } catch (error) {
       this.app.failed("The handwriting could not be read", error);
     }
@@ -647,7 +893,9 @@ export class Workspace {
     const sound = items.find((i) => i.a && this.doc.audio.some((s) => s.id === i.a[0]));
     this.selectionBar.replaceChildren(...[
       only?.t === "pdf" && button("Open", () => this.app.openCard(editor, only), { class: "main" }),
+      only?.link && button("Open Link", () => this.follow(only.link), { class: "main" }),
       only?.text !== undefined && button("Edit", () => editor.editText(only)),
+      only?.t === "plot" && button("Edit", () => this.editGraph(only)),
       strokes.length > 0 && canRecognize() && button("To Text", () => this.convert(strokes)),
       sound && button("Play", () => playing(this.doc.audio.find((s) => s.id === sound.a[0]), sound.a[1])),
       only && ["clip", "image"].includes(only.t) && button("Crop", () => this.crop(only)),
@@ -660,6 +908,8 @@ export class Workspace {
         only?.src && { icon: "pdf", label: "Open Its PDF", action: () => this.app.openSource(editor, only.src) },
         only?.words && { icon: "text", label: "Copy Its Text", action: () => { copyText(only.words); toast("Text copied."); } },
         !this.doc.isBoard && { icon: "board", label: "Put on a Whiteboard...", action: () => this.app.sendToBoard(items) },
+        { icon: "link", label: items.some((i) => i.link) ? "Change Link..." : "Link to...", action: () => this.linkMenu(items) },
+        { icon: "element", label: "Save as Element", action: async () => { await addElement(items); toast("Saved. You find it under Insert > My elements."); } },
         items.length > 1 && { icon: "all", label: "Arrange in a Grid", action: () => editor.arrange("grid") },
         items.length > 1 && { label: "Arrange in a Row", action: () => editor.arrange("row") },
         items.length > 1 && { label: "Arrange in a Column", action: () => editor.arrange("column") },
@@ -715,10 +965,16 @@ export class Workspace {
       return;
     }
     const scroll = this.panel.scrollTop;
+    if (this.contentsOf !== doc) { this.contentsOf = doc; this.contents = []; this.readContents(doc); }
     this.listed = doc.pages;
     this.seen?.disconnect();
     this.seen = new IntersectionObserver((entries) => entries.filter((e) => e.isIntersecting).forEach((e) => { this.seen.unobserve(e.target); this.paintSmall(doc, e.target); }), { root: this.panel, rootMargin: "300px" });
-    this.panel.replaceChildren(...doc.pages.map((page, i) => {
+    const jump = (label, index, depth = 0) => button(label, () => editor.goToPage(index), { class: "entry jump", style: { paddingLeft: `${10 + depth * 12}px` } });
+    const marks = doc.pages.flatMap((p, i) => (doc.marks.includes(p.id) ? [jump(`\u2605 Page ${i + 1}`, i)] : []));
+    const contents = this.contents.flatMap(({ title, page, depth }) => { const i = doc.pages.findIndex((p) => p.pdf?.page === page); return i < 0 ? [] : [jump(title, i, depth)]; });
+    const top = [marks.length > 0 && h("details", { open: true }, h("summary", {}, "Bookmarks"), marks), contents.length > 0 && h("details", { open: true }, h("summary", {}, "Contents"), contents)].filter(Boolean);
+    this.panel.classList.toggle("wide", contents.length > 0);
+    this.panel.replaceChildren(...top, ...doc.pages.map((page, i) => {
       const canvas = h("canvas", { width: 260, height: Math.round((260 * page.h) / page.w) });
       canvas.page = page;
       const element = h("div", { class: i === editor.currentPage ? "small on" : "small", oncontextmenu: (e) => { e.preventDefault(); this.pageMenu(element, page, i); } },
@@ -728,6 +984,15 @@ export class Workspace {
       return element;
     }), button("Add Page", () => { doc.addPage(null); editor.goToPage(doc.pages.length - 1); }, { class: "chip" }));
     this.panel.scrollTop = scroll;
+  }
+
+  async readContents(doc) {
+    const file = doc.pages.find((p) => p.pdf)?.pdf.file;
+    if (!file) return;
+    const contents = await pdfContents(file).catch(() => []);
+    if (this.contentsOf !== doc || !contents.length) return;
+    this.contents = contents;
+    if (!this.panel.hidden && this.doc === doc) this.showPages();
   }
 
   async paintSmall(doc, canvas) {
@@ -746,6 +1011,7 @@ export class Workspace {
       { icon: "board", label: "Put on a Whiteboard...", action: async () => this.app.sendToBoard(await cutOut(doc, page, null, { source: doc.meta.id })) },
       { label: "Move Up", disabled: index === 0, action: () => doc.movePage(page.id, -1) },
       { label: "Move Down", disabled: index === doc.pages.length - 1, action: () => doc.movePage(page.id, 1) },
+      !page.pdf && { icon: "turn", label: page.w > page.h ? "Upright" : "Landscape", action: () => doc.turnPage(page.id) },
       !page.pdf && { icon: "notebook", label: "Paper...", action: () => menu(anchor, Object.entries(PAPERS).map(([key, label]) => ({ label, checked: page.paper === key, action: () => doc.setPaper(page.id, key) }))) },
       "-", { icon: "trash", label: "Delete Page", danger: true, disabled: doc.pages.length < 2, action: () => { doc.removePage(page.id); toast("Page deleted.", { label: "Undo", action: () => doc.undo() }); } },
     ]);

@@ -94,7 +94,11 @@ class Recognizer {
             }
             RecognitionContext context = RecognitionContext.builder().setPreContext("").setWritingArea(new WritingArea(right, Math.max(1, height))).build();
             recognizer.recognize(ink.build(), context)
-                    .addOnSuccessListener(result -> reply.send(id, true, result.getCandidates().isEmpty() ? "" : result.getCandidates().get(0).getText()))
+                    .addOnSuccessListener(result -> {
+                        JSONArray texts = new JSONArray(); // the most likely one first
+                        result.getCandidates().stream().limit(6).forEach(candidate -> texts.put(candidate.getText()));
+                        reply.send(id, true, texts.toString());
+                    })
                     .addOnFailureListener(e -> reply.send(id, false, e.getMessage()));
         } catch (MlKitException | JSONException | RuntimeException e) {
             reply.send(id, false, e.getMessage());

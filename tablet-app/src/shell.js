@@ -24,8 +24,8 @@ function ask(method, ...args) {
   });
 }
 
-/** Strokes are [[x, y], ...] lists of one line of writing. */
-export const recognizeLine = (language, strokes, height) => ask("recognize", language, JSON.stringify(strokes), height);
+/** Strokes are [[x, y], ...] lists of one line of writing. Returns texts, the most likely one first. */
+export const recognizeLine = async (language, strokes, height) => JSON.parse(await ask("recognize", language, JSON.stringify(strokes), height));
 export const languageReady = (language) => ask("languageReady", language);
 export const downloadLanguage = (language) => ask("downloadLanguage", language);
 export const languages = () => (native?.languages ? JSON.parse(native.languages()) : []);
@@ -81,6 +81,11 @@ export async function shareText(title, text) {
   if (native) native.shareText(title, text);
   else if (navigator.share) await navigator.share({ title, text }).catch(() => {});
   else copyText(text);
+}
+
+export function openWeb(address) {
+  if (native) native.openWeb(address);
+  else window.open(address, "_blank", "noopener");
 }
 
 /** Files that were opened with this app from somewhere else. */

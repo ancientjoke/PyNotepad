@@ -139,6 +139,9 @@ function shapePath(item, path = new Path2D()) {
     path.ellipse(x + w / 2, y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
   } else if (item.s === "rect") {
     path.rect(x, y, w, h);
+  } else if (item.s === "table") {
+    path.rect(x, y, w, h);
+    for (const [ax, ay, bx, by] of tableLines(item)) { path.moveTo(ax, ay); path.lineTo(bx, by); }
   } else if (item.s === "axes") {
     for (const [[ax, ay], [bx, by]] of axesOf(item)) arrow(path, ax, ay, bx, by, item.w0);
   } else if (item.s === "polygon") {
@@ -165,6 +168,12 @@ function arrow(path, ax, ay, bx, by, width) {
     path.lineTo(bx - size * Math.cos(angle + side), by - size * Math.sin(angle + side));
   }
 }
+
+/** The lines between the cells of a table. */
+const tableLines = ({ x, y, w, h, r, k }) => [
+  ...Array.from({ length: r - 1 }, (_, i) => [x, y + (h * (i + 1)) / r, x + w, y + (h * (i + 1)) / r]),
+  ...Array.from({ length: k - 1 }, (_, i) => [x + (w * (i + 1)) / k, y, x + (w * (i + 1)) / k, y + h]),
+];
 
 /** The two arrows of a coordinate system: a cross in the middle of its box. */
 const axesOf = ({ x, y, w, h }) => [[[x, y + h / 2], [x + w, y + h / 2]], [[x + w / 2, y + h], [x + w / 2, y]]];
@@ -225,7 +234,8 @@ export function hits(item, x, y, radius) {
   }
   if (item.s === "axes") return axesOf(item).some(([a, p]) => segmentDistance(x, y, a[0], a[1], p[0], p[1]) <= reach);
   if (item.f) return true;
-  if (item.s === "rect") {
+  if (item.s === "table" && tableLines(item).some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) <= reach)) return true;
+  if (item.s === "rect" || item.s === "table") {
     return !(x > item.x + reach && y > item.y + reach && x < item.x + item.w - reach && y < item.y + item.h - reach);
   }
   const rx = Math.max(item.w / 2, 0.1), ry = Math.max(item.h / 2, 0.1);

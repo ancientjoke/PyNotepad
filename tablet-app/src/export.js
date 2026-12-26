@@ -7,6 +7,7 @@ import {
 } from "pdf-lib";
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from "fflate";
 import { Doc } from "./doc.js";
+import { loadElements, saveElements } from "./elements.js";
 import { grow, uid } from "./geometry.js";
 import { round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
@@ -150,7 +151,7 @@ class PdfPainter {
         ops.push(setFillingColor(colorOf(item.f)), ...path.ops, fill());
       }
       ops.push(...(await this.text(page, item)));
-    } else if (item.t === "image" || item.t === "pdf") {
+    } else if (item.t === "image" || item.t === "pdf" || item.t === "plot") {
       ops.push(...(await this.picture(page, item, item.t === "image" ? item.file : await this.card(item))));
     }
     page.pushOperators(...ops, popGraphicsState());
@@ -244,8 +245,8 @@ class PdfPainter {
 
   /** A document on a board, as it looks there. */
   async card(item) {
-    const scale = Math.min(3, 2400 / item.w), doc = this.linked?.(item.doc);
-    const page = doc?.pages[item.page];
+    const scale = Math.min(3, 2400 / item.w), doc = item.t === "pdf" ? this.linked?.(item.doc) : null;
+    const page = item.t === "pdf" ? doc?.pages[item.page] : null;
     if (page?.pdf) await preparePdfPicture(page.pdf, item.w * scale);
     if (page) await loadImages(doc.itemsOn(page.id));
     const only = { isBoard: true, items: [item] };
@@ -398,12 +399,15 @@ export async function writeBackup(writer, progress) {
     add(`documents/${meta.id}.json`, strToU8(JSON.stringify({ meta, content }, compact)), true);
     for (const file of filesOf(content)) files.set(file, "");
   }
+  for (const file of filesOf((await store.content("elements")) || { pages: [], items: [] })) files.set(file, "");
   for (const id of files.keys()) {
     const entry = await store.file(id);
     if (!entry) continue;
     add(`files/${id}`, new Uint8Array(await entry.blob.arrayBuffer()), false);
     files.set(id, { name: entry.name, type: entry.blob.type });
   }
+  const elements = await store.content("elements");
+  if (elements) add("elements.json", strToU8(JSON.stringify(elements, compact)), true);
   add("files.json", strToU8(JSON.stringify(Object.fromEntries(files))), true);
   zip.end();
   if (failed) throw failed;
@@ -422,6 +426,10 @@ export async function readBackup(blob) {
   const files = parts["files.json"] ? json("files.json") : {}, present = new Map((await store.docs()).map((d) => [d.id, d]));
   for (const [id, { name, type }] of Object.entries(files)) {
     if (parts[`files/${id}`]) await store.addFile(new Blob([parts[`files/${id}`]], { type }), name, id);
+  }
+  if (parts["elements.json"]) {
+    const mine = await loadElements(), known = new Set(mine.map((e) => e.id));
+    await saveElements([...mine, ...json("elements.json").list.filter((e) => !known.has(e.id))]);
   }
   let count = 0;
   for (const name of Object.keys(parts).filter((n) => n.startsWith("documents/"))) {

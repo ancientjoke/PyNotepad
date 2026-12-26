@@ -57,7 +57,7 @@ export function popover(anchor, build) {
   const cover = h("div", { class: "cover", onpointerdown: (e) => { if (e.target === cover) { e.preventDefault(); entry.close(); } } }, panel);
   const entry = layer(cover);
   panel.append(...[build(entry.close)].flat());
-  const from = anchor.getBoundingClientRect(), size = panel.getBoundingClientRect();
+  const from = anchor.getBoundingClientRect(), size = { width: panel.offsetWidth, height: panel.offsetHeight }; // unlike the rectangle, not affected by the animation
   const below = from.bottom + 6 + size.height <= innerHeight - 8;
   panel.style.left = `${Math.max(8, Math.min(from.left, innerWidth - size.width - 8))}px`;
   panel.style.top = `${below ? from.bottom + 6 : Math.max(8, from.top - size.height - 6)}px`;

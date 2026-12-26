@@ -14,6 +14,7 @@ const HOLD_MS = 550;
 const MIN_SCALE = 0.08, MAX_SCALE = 10;
 const HANDLE = 24;
 const ERASERS = [5, 11, 24]; // radius on the screen
+const OVER = ".text-editor, .versions, .scrub, .label, .guide"; // parts on the page with a life of their own
 const DIFFERENT = 400; // with more changed items than this, painting everything is quicker
 
 export class Editor {
@@ -67,6 +68,7 @@ export class Editor {
     this.doc = doc;
     this.known = { items: doc.items, pages: doc.pages };
     this.selection.clear();
+    this.showGuide(null);
     this.bars?.forEach((bar) => bar.element.remove());
     this.bars = null;
     this.stopDoc = doc.onChange((info) => this.docChanged(info));
@@ -103,7 +105,7 @@ export class Editor {
       const filled = widest && Math.abs(this.view.scale - clamp((before - 24) / widest, MIN_SCALE, 2.2)) < 0.01;
       const scale = filled ? clamp((this.width - 24) / widest, MIN_SCALE, 2.2) : this.view.scale;
       const middle = (before / 2 - this.view.x) / this.view.scale;
-      this.view = { scale, x: this.width / 2 - middle * scale, y: this.view.y * (scale / this.view.scale) };
+      this.view = { scale, x: this.width / 2 - middle * scale, y: this.top - (this.top - this.view.y) * (scale / this.view.scale) };
     }
     for (const canvas of [this.base, this.live, this.tip, this.still]) {
       canvas.width = Math.max(1, Math.round(this.width * this.ratio));
@@ -246,6 +248,7 @@ export class Editor {
     this.drawOverlay();
     this.painted = performance.now();
     this.placeFrames();
+    this.placeGuide();
     if (areas === all) this.cost = this.painted - start;
     this.events.view?.();
   }
@@ -272,6 +275,7 @@ export class Editor {
     if (!before || before.scale === scale || performance.now() - this.painted > Math.max(120, this.cost * 4)) return this.paint();
     this.stretch();
     this.placeFrames();
+    this.placeGuide();
     this.drawOverlay();
     this.events.view?.();
   }
@@ -316,6 +320,23 @@ export class Editor {
     else this.repaintChanges();
     this.known = { items: this.doc.items, pages: this.doc.pages };
     this.events.change?.(info);
+  }
+
+  /** What was recognised, right above the line that is being written. */
+  showGuide(guide) {
+    this.guide?.element.remove();
+    this.guide = guide;
+    if (guide) {
+      this.host.append(guide.element);
+      this.placeGuide();
+    }
+  }
+
+  placeGuide() {
+    if (!this.guide || !this.doc) return;
+    const { element, box, page } = this.guide, o = this.doc.origin(page), [x, y] = this.toScreen(box.x + o.x, box.y + o.y);
+    element.style.transform = `translate(${clamp(x, 6, Math.max(6, this.width - element.offsetWidth - 6))}px, ${Math.max(4, y - element.offsetHeight - 6)}px)`;
+    element.hidden = y < -20 || y > this.height;
   }
 
   /** Small buttons on every place that has versions. They work with every tool. */
@@ -377,7 +398,7 @@ export class Editor {
     const ctx = this.live.ctx, view = this.pixelView(), r = this.ratio;
     const [x, y, w, h] = [box.x * view.scale + view.x, box.y * view.scale + view.y, box.w * view.scale, box.h * view.scale];
     this.used = true;
-    ctx.strokeStyle = "#0e7c86";
+    ctx.strokeStyle = "#1f6feb";
     ctx.lineWidth = 1.6 * r;
     ctx.setLineDash([7 * r, 5 * r]);
     ctx.strokeRect(x, y, w, h);
@@ -403,6 +424,7 @@ export class Editor {
     this.finishText();
     if (tool !== "lasso" && this.selection.size) this.select([]);
     this.tool = tool;
+    if (tool === "pen" || tool === "marker") this.drawnWith = tool;
     if (!this.temporary) settings.tool = tool;
     this.events.tool?.();
   }
@@ -418,7 +440,7 @@ export class Editor {
     on("pointercancel", (e) => this.up(e, true));
     on("wheel", (e) => this.wheel(e));
     on("contextmenu", (e) => e.preventDefault());
-    on("touchstart", (e) => !e.target.closest(".text-editor, .versions") && e.preventDefault());
+    on("touchstart", (e) => !e.target.closest(OVER) && e.preventDefault());
   }
 
   position(event) {
@@ -438,7 +460,7 @@ export class Editor {
   }
 
   down(event) {
-    if (!this.doc || event.target.closest?.(".text-editor, .versions")) return;
+    if (!this.doc || event.target.closest?.(OVER)) return;
     event.preventDefault();
     cancelAnimationFrame(this.gliding);
     if (this.isPalm(event)) return;
@@ -539,7 +561,7 @@ export class Editor {
     const now = distance(a.x, a.y, b.x, b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
     if (Math.abs(now - gap) > 8 || distance(cx, cy, x, y) > 8) this.action.moved = true;
     if (!this.action.moved) return;
-    const scale = clamp((view.scale * now) / gap, MIN_SCALE, MAX_SCALE);
+    const scale = settings.lockZoom && !this.temporary ? view.scale : clamp((view.scale * now) / gap, MIN_SCALE, MAX_SCALE);
     this.view = { scale, x: cx - ((x - view.x) / view.scale) * scale, y: cy - ((y - view.y) / view.scale) * scale };
     this.quick();
   }
@@ -631,6 +653,7 @@ export class Editor {
   }
 
   startTool(event, x, y) {
+    this.events.begin?.();
     const tool = this.toolFor(event), place = this.place(x, y), id = event.pointerId;
     if (tool === "hand") {
       this.action = { type: "pan", id, x, y, track: [], moved: false };
@@ -644,6 +667,10 @@ export class Editor {
     }
     if (tool === "snip") {
       if (place) this.action = { type: "snip", id, live: true, page: place.page, x: place.x, y: place.y };
+      return;
+    }
+    if (tool === "room") {
+      if (place) this.action = { type: "room", id, live: true, page: place.page, y: place.y, from: y, by: 0 };
       return;
     }
     if (tool === "tape") {
@@ -752,7 +779,8 @@ export class Editor {
         clearTimeout(this.holding);
         if (settings.holdShapes) this.holding = setTimeout(() => this.hold(), HOLD_MS);
       }
-    } else if (action.type === "tape") this.drawTape(x, y);
+    } else if (action.type === "room") this.drawRoom(y);
+    else if (action.type === "tape") this.drawTape(x, y);
     else if (action.type === "laser") this.laser(x, y);
     else if (action.type === "snip") this.drawSnip(x, y);
     else if (action.type === "shape") this.drawShape(x, y);
@@ -766,6 +794,7 @@ export class Editor {
     clearTimeout(this.holding);
     this.action = null;
     if (action.type === "draw") this.finishStroke(action, x, y);
+    else if (action.type === "room") this.finishRoom(action);
     else if (action.type === "tape") this.finishTape(action, x, y);
     else if (action.type === "snip") this.finishSnip(action);
     else if (action.type === "shape") this.finishShape(action);
@@ -884,6 +913,41 @@ export class Editor {
     if (shape && Math.max(shape.w, shape.h) * this.view.scale > 6) this.commit(shape);
   }
 
+  // Making room between lines
+
+  below(page, y) {
+    return this.doc.itemsOn(page).filter((i) => !i.lock && this.middleOf(i) > y);
+  }
+
+  middleOf(item) {
+    const b = boundsOf(item);
+    return b.y + b.h / 2;
+  }
+
+  drawRoom(y) {
+    const { action } = this, below = this.below(action.page, action.y), above = this.doc.itemsOn(action.page).filter((i) => this.middleOf(i) <= action.y);
+    // Closing a gap stops where the lines would touch
+    const top = Math.min(...below.map((i) => boundsOf(i).y)), bottom = Math.max(...above.map((i) => boundsOf(i).y + boundsOf(i).h), action.page ? 0 : -Infinity);
+    action.by = Math.max((y - action.from) / this.view.scale, Math.min(0, bottom + 4 - top));
+    if (!Number.isFinite(action.by)) action.by = 0;
+    this.clearLive();
+    const ctx = this.liveContext(action.page), o = this.doc.origin(action.page), s = this.view.scale;
+    const [left, right] = action.page ? [0, o.w] : [this.toWorld(0, 0)[0], this.toWorld(this.width, 0)[0]], [from, to] = [action.y, action.y + action.by];
+    ctx.fillStyle = "rgba(31,111,235,.12)";
+    ctx.fillRect(left, Math.min(from, to), right - left, Math.abs(to - from));
+    ctx.strokeStyle = "#1f6feb";
+    ctx.lineWidth = 2 / s;
+    ctx.beginPath();
+    for (const line of [from, to]) { ctx.moveTo(left, line); ctx.lineTo(right, line); }
+    ctx.stroke();
+  }
+
+  finishRoom({ page, y, by }) {
+    this.clearLive();
+    const items = this.below(page, y);
+    if (Math.abs(by) > 2 && items.length) this.doc.replace(new Map(items.map((i) => [i.id, moved(i, 0, by)])));
+  }
+
   // Covers
 
   drawTape(x, y) {
@@ -949,9 +1013,9 @@ export class Editor {
     action.box = this.boxFrom(action, x, y);
     this.clearLive();
     const ctx = this.liveContext(action.page), s = this.view.scale, { x: bx, y: by, w, h } = action.box;
-    ctx.fillStyle = "rgba(14,124,134,.14)";
+    ctx.fillStyle = "rgba(31,111,235,.14)";
     ctx.fillRect(bx, by, w, h);
-    ctx.strokeStyle = "#0e7c86";
+    ctx.strokeStyle = "#1f6feb";
     ctx.lineWidth = 2 / s;
     ctx.setLineDash([7 / s, 5 / s]);
     ctx.strokeRect(bx, by, w, h);
@@ -1023,6 +1087,7 @@ export class Editor {
     const after = this.doc.items;
     this.doc.items = before;
     if (after !== before) this.doc.apply({ items: after });
+    if (settings.eraser.back && after !== before && this.tool === "eraser") this.setTool(this.drawnWith || "pen");
   }
 
   // Lasso
@@ -1066,9 +1131,9 @@ export class Editor {
     ctx.beginPath();
     path.forEach(([px, py], i) => (i ? ctx.lineTo(px * r, py * r) : ctx.moveTo(px * r, py * r)));
     this.used = true;
-    ctx.fillStyle = "rgba(14,124,134,.12)";
+    ctx.fillStyle = "rgba(31,111,235,.12)";
     ctx.fill();
-    ctx.strokeStyle = "#0e7c86";
+    ctx.strokeStyle = "#1f6feb";
     ctx.lineWidth = 1.8 * r;
     ctx.setLineDash([8 * r, 6 * r]);
     ctx.stroke();
@@ -1165,6 +1230,7 @@ export class Editor {
       const [wx, wy] = this.toWorld(x, y), o = this.doc.origin(item.p), ticked = toggleBox(item, wx - o.x, wy - o.y);
       if (ticked) return this.doc.replace(new Map([[item.id, ticked]]));
     }
+    if (item?.link && this.tool !== "lasso") return this.events.follow?.(item.link);
     if (item?.t === "pdf") {
       const [wx, wy] = this.toWorld(x, y);
       if (wy < item.y + HEADER && wx > item.x + item.w - 115) {
@@ -1174,10 +1240,11 @@ export class Editor {
       }
       if (again) return this.events.openCard?.(item, this.cardBox(item));
     }
+    if (again && item?.t === "pen" && this.events.convert?.(item)) return;
     if (item?.text !== undefined && (again || this.tool === "text" || this.tool === "note")) return this.editText(item);
-    if (this.tool === "lasso" || ["pdf", "image", "clip"].includes(item?.t)) this.select(item ? [item.id] : []);
+    if (this.tool === "lasso" || ["pdf", "image", "clip", "plot"].includes(item?.t)) this.select(item ? [item.id] : []);
     else if (this.selection.size) this.select([]);
-    if (!item && again) this.glide(this.zoomedOut());
+    if (!item && again && !settings.lockZoom) this.glide(this.zoomedOut());
   }
 
   /** Tapping twice switches between the whole width and a closer look. */

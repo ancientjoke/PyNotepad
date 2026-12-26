@@ -9,7 +9,7 @@ import { inkedPart, pdfLines } from "./pdf.js";
 import { findQuestions, findSolutions } from "./questions.js";
 import { button, h, iconButton, layer, segments, toast } from "./ui.js";
 
-const COLORS = { q: "#0e7c86", s: "#2e9e44" };
+const COLORS = { q: "#1f6feb", s: "#2e9e44" };
 
 /** `choosePdf` lets the user pick another PDF. Resolves to { title, exam } or null. */
 export const setUpExam = (paper, choosePdf) => new Promise((resolve) => new ExamPicker(paper, choosePdf, resolve));

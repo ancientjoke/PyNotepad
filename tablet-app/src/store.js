@@ -41,6 +41,8 @@ export const store = {
   setThumb: (id, blob) => put("thumbs", { id, blob }),
   saveMeta: (doc) => put("docs", doc),
 
+  saveContent: (id, content) => put("contents", { id, content }),
+
   /** Information and content change together or not at all. */
   save: (doc, content) =>
     run(["docs", "contents"], "readwrite", (t) => {

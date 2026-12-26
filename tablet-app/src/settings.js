@@ -11,13 +11,23 @@ const DEFAULTS = {
   paper: "lined",
   language: (navigator.language || "en-US").replace("_", "-"),
   tool: "pen",
-  options: true, // show the options of the chosen tool
+  dock: true, // favorite pens at the side
+  favorites: [
+    { tool: "pen", k: "fountain", c: "#1e1e1e", w: 2 }, { tool: "pen", k: "fountain", c: "#1e66f5", w: 2 }, { tool: "pen", k: "fountain", c: "#d62828", w: 2 },
+    { tool: "pen", k: "ball", c: "#2e9e44", w: 3.5 }, { tool: "marker", c: "#ffe600", w: 16 },
+  ],
+  hiddenTools: [],
+  lockZoom: false,
+  options: false, // show the options of the chosen tool
+  pinned: false, // keep them as a bar instead of a panel that goes away
+  preview: true, // show what was recognised above the writing
+  covers: true, // notebooks have colored covers in the library
   pen: { k: "fountain", c: "#1e1e1e", w: 2 },
   marker: { c: "#ffe600", w: 16, straight: false },
   shape: { s: "line", c: "#1e1e1e", w: 2, fill: false, d: false },
   text: { c: "#1e1e1e", size: 16, b: false },
   note: "#fff2a8",
-  eraser: { mode: "stroke", size: 2, markers: false }, // mode: stroke or part
+  eraser: { mode: "stroke", size: 2, markers: false, back: false }, // mode: stroke or part; back: return to the pen
   lasso: "free", // free or box
   tape: { c: "#f2a65a", w: 26, box: false },
 };

@@ -8,7 +8,7 @@ import { importImage, readBackup, writeBackup } from "./export.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
 import { HEADER, thumbnail } from "./render.js";
-import { settings } from "./settings.js";
+import { onSetting, settings } from "./settings.js";
 import { canRecognize, FileWriter, incomingFiles, languages } from "./shell.js";
 import { store } from "./store.js";
 import { askText, button, closeTop, dialog, h, pickFiles, toast } from "./ui.js";
@@ -34,7 +34,18 @@ class App {
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
     await this.library.refresh();
+    document.body.classList.toggle("still", !settings.motion);
+    onSetting((key) => key === "motion" && document.body.classList.toggle("still", !settings.motion));
     await this.takeIncoming();
+    this.remindOfBackup();
+  }
+
+  /** Notes exist only on this tablet, so once in a while there should be a copy. */
+  remindOfBackup() {
+    const DAYS = 864e5, now = Date.now(), { docs } = this.library, first = Math.min(now, ...docs.map((d) => d.created));
+    if (docs.length < 3 || now - Math.max(first, settings.lastBackup || 0) < 14 * DAYS || now - (settings.reminded || 0) < 3 * DAYS) return;
+    settings.reminded = now;
+    toast(settings.lastBackup ? "Your last backup is more than two weeks old." : "There is no backup of your notes yet.", { label: "Back Up", action: () => this.backup() });
   }
 
   /** The language of the tablet, or the closest one that can be recognised. */
@@ -491,7 +502,10 @@ class App {
     const writer = new FileWriter(`Notepad+++ backup ${new Date().toISOString().slice(0, 10)}.zip`, "application/zip");
     try {
       await writeBackup(writer, (n, all) => toast(`Backing up ${n} of ${all}...`));
-      if (await writer.finish("save")) toast("The backup is saved.");
+      if (await writer.finish("save")) {
+        settings.lastBackup = Date.now();
+        toast("The backup is saved.");
+      }
     } catch (error) {
       writer.cancel();
       this.failed("The backup could not be made", error);
@@ -544,7 +558,7 @@ class App {
     dialog("Settings", h("div", { class: "settings" },
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
       check("holdShapes", "Hold the pen still to get a clean shape"), check("scratch", "Scribble over something to delete it"),
-      check("endless", "Always keep an empty page at the end of a notebook"), check("darkPages", "Dark pages"), check("motion", "Smooth transitions"),
+      check("endless", "Always keep an empty page at the end of a notebook"), check("darkPages", "Dark pages"), check("motion", "Smooth transitions"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
       canRecognize() ? select("language", "Language of my handwriting:", known) : h("p", { class: "info" }, "Handwriting recognition is not available here."),
       h("hr"),
       h("div", { class: "row" }, button("Back Up Everything...", () => { closeTop(); this.backup(); }),

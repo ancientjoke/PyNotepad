@@ -148,6 +148,21 @@ async function work() {
   busy = false;
 }
 
+/** The table of contents of a PDF: [{ title, page, depth }]. */
+export async function pdfContents(file) {
+  const pdf = await openPdf(file), found = [];
+  const walk = async (entries, depth) => {
+    for (const entry of entries || []) {
+      const target = typeof entry.dest === "string" ? await pdf.getDestination(entry.dest) : entry.dest;
+      const page = target?.[0] && typeof target[0] === "object" ? await pdf.getPageIndex(target[0]).catch(() => null) : null;
+      if (page !== null) found.push({ title: entry.title.trim(), page, depth });
+      if (depth < 3) await walk(entry.items, depth + 1);
+    }
+  };
+  await walk(await pdf.getOutline(), 0);
+  return found;
+}
+
 /** Lines of text with their place on the visible page: { x, y, w, h, text }. */
 export async function pdfLines({ file, page }) {
   const source = await (await openPdf(file)).getPage(page + 1), { items } = await source.getTextContent();
