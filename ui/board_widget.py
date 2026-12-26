@@ -1303,6 +1303,7 @@ class BoardWidget(EditorBase, QWidget):
     def set_minimap(self, visible: bool) -> None:
         self._view.minimap.wanted = visible
         self._view.minimap.refresh()
+        self._view.minimap.mark_dirty()
 
     def set_snap(self, enabled: bool) -> None:
         self._view.snap = enabled

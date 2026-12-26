@@ -395,7 +395,7 @@ def test_minimap_appears_when_needed_and_travels(window):
     view.look_at(QPointF(100, 70), 1.0)
     assert not small.isVisibleTo(view)
     place_note(board, 4000, 3000)
-    assert small.isVisibleTo(view)
+    assert wait_until(lambda: small.isVisibleTo(view), 2)
     view.look_at(QPointF(0, 0), 1.0)
     QTest.mouseClick(small, Qt.MouseButton.LeftButton, pos=QPoint(small.width() - 12, small.height() - 14))
     assert view.visible_rect().center().x() > 3000

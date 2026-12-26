@@ -3,7 +3,7 @@
 from __future__ import annotations
 from typing import Dict, Optional
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
@@ -24,11 +24,19 @@ class Minimap(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Overview: click or drag to move")
         self.resize(190, 130)
+        # Collecting thousands of strokes takes a moment, so not after every single one
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._recollect)
         view.view_moved.connect(self.refresh)
 
     def mark_dirty(self) -> None:
         """Something on the board changed."""
-        self._shapes = None
+        if self.wanted and not self._timer.isActive():
+            self._timer.start(250)
+
+    def _recollect(self) -> None:
+        self._collect()
         self.refresh()
 
     def refresh(self) -> None:

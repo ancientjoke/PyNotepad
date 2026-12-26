@@ -48,7 +48,9 @@ def isolated(tmp_path, monkeypatch, app):
     monkeypatch.setenv("HOME", str(tmp_path))
     from ui import motion
 
-    motion.set_enabled(False, remember=False)  # test_motion.py switches it on
+    # test_motion.py switches it on. NPP_MOTION=1 does so for all tests, as a stress test
+    # in which some fail because they look at the result before a movement has ended.
+    motion.set_enabled(os.environ.get("NPP_MOTION") == "1", remember=False)
     # Any unexpected dialog would block forever: fail instead
     for name in ("question", "warning", "critical", "information"):
         def unexpected(*args, _name=name, **_kwargs):
