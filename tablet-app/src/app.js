@@ -1,0 +1,514 @@
+// Starts the app and connects library, workspace, storage and tablet.
+
+import { Doc, newContent } from "./doc.js";
+import { uid, union } from "./geometry.js";
+import { boundsOf, moved } from "./ink.js";
+import { importImage, readBackup, writeBackup } from "./export.js";
+import { Library } from "./library.js";
+import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
+import { HEADER, thumbnail } from "./render.js";
+import { settings } from "./settings.js";
+import { canRecognize, FileWriter, incomingFiles, languages } from "./shell.js";
+import { store } from "./store.js";
+import { askText, button, closeTop, dialog, h, pickFiles, toast } from "./ui.js";
+import { Workspace } from "./workspace.js";
+import { updateWriting } from "./writing.js";
+
+const SAVE_AFTER = 500, READ_AFTER = 2500; // ms without a change
+
+class App {
+  constructor() {
+    this.open_ = new Map(); // id -> { doc, busy, saving, reading } of loaded documents
+    this.loading = new Map();
+    this.library = new Library(this);
+    this.workspace = new Workspace(this);
+    document.body.append(this.library.root, this.workspace.root);
+  }
+
+  async start() {
+    navigator.storage?.persist?.().catch(() => {});
+    document.addEventListener("visibilitychange", () => document.hidden && this.saveAll());
+    window.addEventListener("pagehide", () => this.saveAll());
+    window.nppBack = () => this.back();
+    window.nppIncoming = () => this.takeIncoming();
+    this.chooseLanguage();
+    await this.library.refresh();
+    await this.takeIncoming();
+  }
+
+  /** The language of the tablet, or the closest one that can be recognised. */
+  chooseLanguage() {
+    const known = languages().map(([tag]) => tag), wanted = settings.language;
+    if (!known.length || known.includes(wanted)) return;
+    const [base] = wanted.split("-");
+    settings.language = known.find((tag) => tag === base) || known.find((tag) => tag.startsWith(`${base}-`)) || (known.includes("en-US") ? "en-US" : known[0]);
+  }
+
+  failed(what, error) {
+    console.error(error);
+    toast(`${what}. ${error?.message || ""}`.trim());
+  }
+
+  // Loading and saving ------------------------------------------------------------------
+
+  async load(id) {
+    if (this.open_.has(id)) return this.open_.get(id).doc;
+    if (!this.loading.has(id)) {
+      this.loading.set(id, (async () => {
+        try {
+          const [meta, content] = await Promise.all([store.doc(id), store.content(id)]);
+          if (!meta || !content) return null;
+          const doc = new Doc(meta, content);
+          doc.onChange(() => this.changed(doc));
+          this.open_.set(id, { doc, busy: 0 });
+          this.readTexts(doc);
+          return doc;
+        } finally {
+          this.loading.delete(id);
+        }
+      })());
+    }
+    return this.loading.get(id);
+  }
+
+  /** A document that lies on a whiteboard: the document, null while loading, false if gone. */
+  linked(id, ready) {
+    const entry = this.open_.get(id);
+    if (entry) return entry.doc;
+    this.gone ??= new Set();
+    if (this.gone.has(id)) return false;
+    if (!this.loading.has(id)) this.load(id).then((doc) => { if (!doc) this.gone.add(id); ready?.(); });
+    return null;
+  }
+
+  async loadLinks(doc) {
+    for (const item of doc.items) if (item.t === "pdf") await this.load(item.doc);
+  }
+
+  changed(doc) {
+    const entry = this.open_.get(doc.meta.id);
+    if (!entry) return;
+    clearTimeout(entry.saving);
+    clearTimeout(entry.reading);
+    entry.dirty = true;
+    // Saving a huge notebook takes a moment, so it waits for a longer break in writing
+    entry.saving = setTimeout(() => this.save(entry), Math.max(SAVE_AFTER, Math.min(8000, (entry.cost || 0) * 10)));
+    entry.reading = setTimeout(() => this.readWriting(entry), READ_AFTER);
+  }
+
+  async save(entry) {
+    clearTimeout(entry.saving);
+    if (!entry.dirty) return;
+    entry.dirty = false;
+    const { doc } = entry, start = performance.now();
+    doc.meta.text = doc.searchText();
+    try {
+      await store.save({ ...doc.meta }, doc.content);
+      entry.cost = performance.now() - start;
+    } catch (error) {
+      entry.dirty = true;
+      this.failed("Your changes could not be saved. Is the tablet full?", error);
+    }
+  }
+
+  saveAll() {
+    this.workspace.editor?.finishText();
+    return Promise.all([...this.open_.values()].map((entry) => this.save(entry)));
+  }
+
+  /** Forget documents that are no longer in use. */
+  async released() {
+    const used = new Set();
+    for (const pane of this.workspace.panes) {
+      for (const id of [pane.editor.doc?.meta.id, ...pane.stack.map((s) => s.id)]) if (id) used.add(id);
+    }
+    for (const id of [...used]) for (const item of this.open_.get(id)?.doc.items || []) if (item.doc) used.add(item.doc);
+    for (const [id, entry] of [...this.open_]) {
+      if (used.has(id) || entry.busy) continue;
+      await this.save(entry);
+      clearTimeout(entry.reading);
+      if (!entry.busy && !entry.dirty && !this.workspace.panes.some((p) => p.editor.doc === entry.doc)) this.open_.delete(id);
+    }
+  }
+
+  async updateMeta(id, values) {
+    const loaded = this.open_.get(id), meta = loaded?.doc.meta || (await store.doc(id));
+    if (!meta) return;
+    Object.assign(meta, values);
+    await store.saveMeta({ ...meta });
+  }
+
+  /** Work in the background; meanwhile the document stays loaded. */
+  async inBackground(doc, work) {
+    const entry = this.open_.get(doc.meta.id);
+    if (!entry) return;
+    entry.busy++;
+    try {
+      if (await work()) {
+        entry.dirty = true;
+        await this.save(entry);
+      }
+    } catch (error) {
+      console.warn("Background work stopped", error);
+    } finally {
+      entry.busy--;
+      this.released();
+    }
+  }
+
+  readWriting(entry) {
+    if (canRecognize()) this.inBackground(entry.doc, () => updateWriting(entry.doc));
+  }
+
+  /** Take the text out of PDF pages, so that search finds it. */
+  readTexts(doc) {
+    const missing = doc.pages.filter((p) => p.pdf && doc.texts[p.id] === undefined);
+    if (!missing.length || doc.readingTexts) return;
+    doc.readingTexts = true;
+    this.inBackground(doc, async () => {
+      for (const page of missing) doc.texts[page.id] = (await pdfText(page.pdf).catch(() => "")).slice(0, 20000);
+      doc.readingTexts = false;
+      return true;
+    });
+  }
+
+  async makeThumb(doc) {
+    await this.loadLinks(doc);
+    const blob = await thumbnail(doc, { linked: (id) => this.linked(id), grid: false });
+    if (blob) await store.setThumb(doc.meta.id, blob);
+  }
+
+  // Moving around ----------------------------------------------------------------------------
+
+  async freeTitle(name) {
+    const taken = new Set((await store.docs()).map((d) => d.title));
+    let title = name;
+    for (let i = 2; taken.has(title); i++) title = `${name} ${i}`;
+    return title;
+  }
+
+  async create(kind, folder = "") {
+    const title = await this.freeTitle(kind === "board" ? "Whiteboard" : "Notebook");
+    const doc = await store.create(kind, title, newContent(kind, settings.paper), { folder });
+    await this.open(doc.id);
+    return this.workspace;
+  }
+
+  async open(id, { from } = {}) {
+    const doc = await this.load(id);
+    if (!doc) return toast("This document could not be opened.");
+    this.gone?.clear();
+    const picture = from?.querySelector("img"), start = picture?.getBoundingClientRect();
+    this.library.root.hidden = true;
+    if (this.workspace.active) this.workspace.active.stack = [];
+    this.workspace.open(doc);
+    if (start && settings.motion) this.grow(picture.src, start);
+  }
+
+  /** The preview grows into the opened page. */
+  grow(src, from) {
+    const { doc, view, host } = this.workspace.editor, area = host.getBoundingClientRect();
+    let to = { left: area.left, top: area.top, width: area.width, height: area.height };
+    if (!doc.isBoard) {
+      const page = doc.pages[0], rect = doc.rects.get(page.id);
+      to = { left: area.left + rect.x * view.scale + view.x, top: area.top + view.y, width: page.w * view.scale, height: page.h * view.scale };
+    }
+    const image = h("img", { src, class: "grow", alt: "" });
+    document.body.append(image);
+    const frame = (r) => ({ left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    image.animate([{ ...frame(from), opacity: 1 }, { ...frame(to), opacity: 1, offset: 0.75 }, { ...frame(to), opacity: 0 }], { duration: 300, easing: "ease-out" })
+      .finished.finally(() => image.remove());
+  }
+
+  /** View of a board in which a card lies exactly where the opened page will be. */
+  cardViews(editor, item, doc) {
+    const page = doc.pages[Math.min(item.page, doc.pages.length - 1)], rect = doc.rects.get(page.id), { top } = editor;
+    const scale = Math.min(2.2, (editor.width - 24) / Math.max(...doc.pages.map((p) => p.w)));
+    const onBoard = (page.w * scale) / item.w;
+    return {
+      page: { scale, x: editor.width / 2, y: top - rect.y * scale },
+      board: { scale: onBoard, x: editor.width / 2 - (page.w * scale) / 2 - item.x * onBoard, y: top - (item.y + HEADER) * onBoard },
+    };
+  }
+
+  async openCard(editor, item) {
+    const doc = await this.load(item.doc), pane = this.workspace.active;
+    if (!doc) return toast("This document was deleted.");
+    const board = editor.doc, before = { ...editor.view }, views = this.cardViews(editor, item, doc);
+    editor.select([]);
+    editor.glide(views.board, 340, () => {
+      if (editor.doc !== board) return;
+      pane.stack.push({ id: board.meta.id, view: before, item: item.id });
+      doc.view = views.page;
+      this.workspace.open(doc);
+    });
+  }
+
+  /** From a snippet to the page it was cut out of. */
+  async openSource(editor, { doc: id, page }) {
+    const doc = await this.load(id), pane = this.workspace.active;
+    if (!doc) return toast("This document was deleted.");
+    pane.stack.push({ id: editor.doc.meta.id, view: { ...editor.view } });
+    this.workspace.open(doc);
+    editor.goToPage(Math.max(0, doc.pages.findIndex((p) => p.id === page)));
+  }
+
+  /** Put copies of items next to everything else on a whiteboard. */
+  async sendToBoard(items) {
+    const boards = (await store.docs()).some((d) => d.kind === "board" && !d.deleted);
+    let meta = null;
+    if (boards) {
+      meta = await this.chooseDocument("Put on a whiteboard", (d) => d.kind === "board", "New Whiteboard");
+      if (!meta) return;
+    }
+    if (!meta || meta === "new") meta = await store.create("board", await this.freeTitle("Whiteboard"), newContent("board"));
+    const doc = await this.load(meta.id), all = doc.extent(), box = items.reduce((b, i) => union(b, boundsOf(i)), null);
+    const [dx, dy] = all ? [all.x + all.w + 60 - box.x, all.y - box.y] : [-box.x - box.w / 2, -box.y - box.h / 2];
+    doc.add(items.map((item) => {
+      const { p, lock, ...rest } = moved(item, dx, dy);
+      return { ...rest, id: uid() };
+    }));
+    const current = this.workspace.active, from = this.workspace.doc?.meta.id, view = { ...this.workspace.editor.view };
+    await this.save(this.open_.get(meta.id));
+    toast(`Added to "${doc.meta.title}".`, { label: "Open", action: async () => {
+      const board = await this.load(meta.id);
+      if (this.workspace.root.hidden || !current || !from) return this.open(meta.id);
+      current.stack.push({ id: from, view });
+      board.view = null;
+      this.workspace.open(board);
+      this.workspace.editor.glide(this.workspace.editor.zoomedOut());
+    } });
+    this.makeThumb(doc).catch(() => {});
+  }
+
+  parentTitle() {
+    const { stack } = this.workspace.active, last = stack[stack.length - 1];
+    return last && this.open_.get(last.id)?.doc.meta.title;
+  }
+
+  /** One step back. Returns false if there is nothing left to go back to. */
+  back() {
+    if (closeTop()) return true;
+    const { workspace, library } = this;
+    if (workspace.root.hidden) {
+      if (library.chosen) library.choose(null);
+      else if (library.place !== "all" || library.query) {
+        library.place = "all";
+        library.query = library.search.value = "";
+        library.show();
+      } else return false;
+      return true;
+    }
+    if (workspace.root.classList.contains("calm")) {
+      workspace.setCalm(false);
+      return true;
+    }
+    if (workspace.editor.typing) {
+      workspace.editor.finishText();
+      return true;
+    }
+    const step = workspace.active.stack.pop();
+    if (step) this.backToBoard(step);
+    else this.showLibrary();
+    return true;
+  }
+
+  async backToBoard({ id, view, item }) {
+    const { workspace } = this, doc = workspace.doc, board = await this.load(id), card = board.items.find((i) => i.id === item);
+    workspace.editor.finishText();
+    board.view = card ? this.cardViews(workspace.editor, card, doc).board : view;
+    workspace.open(board);
+    workspace.editor.glide(view, 340);
+    this.makeThumb(doc).catch(() => {});
+  }
+
+  async showLibrary() {
+    const { workspace, library } = this;
+    workspace.recorder.stop();
+    const docs = new Set(workspace.panes.map((p) => p.editor.doc));
+    workspace.editor.finishText();
+    await this.saveAll();
+    for (const doc of docs) await this.makeThumb(doc).catch((error) => console.warn("No preview", error));
+    workspace.root.hidden = true;
+    workspace.closeAll();
+    for (const doc of docs) this.open_.get(doc.meta.id) && (await store.save({ ...doc.meta }, doc.content)); // remembers the position
+    library.root.hidden = false;
+    await library.refresh();
+  }
+
+  // Files --------------------------------------------------------------------------------------------
+
+  async importFiles(folder = "") {
+    const files = await pickFiles(".pdf,.zip,application/pdf,application/zip,image/*");
+    await this.take(files, folder);
+  }
+
+  async takeIncoming() {
+    try {
+      const files = await incomingFiles();
+      if (!files.length) return;
+      const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+      if (pdfs.length) {
+        const how = await dialog(pdfs.length === 1 ? pdfs[0].name : `${pdfs.length} PDFs`, "What do you want to do?", [["Cancel", null], ["Take Pages or Snippets", "board"], ["Open to Write On", "open"]]);
+        if (!how) return;
+        if (how === "board") return await this.piecesToBoard(pdfs);
+      }
+      if (!this.workspace.root.hidden) await this.showLibrary();
+      await this.take(files, "", true);
+    } catch (error) {
+      this.failed("The file could not be opened", error);
+    }
+  }
+
+  async take(files, folder, show = false) {
+    let last = null;
+    for (const file of files) {
+      const kind = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : /\.zip$/i.test(file.name) ? "application/zip" : "");
+      if (kind === "application/pdf") last = (await this.importPdf(file, folder)) || last;
+      else if (kind.includes("zip")) await this.restore(file);
+      else if (kind.startsWith("image/")) last = (await this.importPicture(file, folder)) || last;
+      else toast(`"${file.name}" is not a PDF, picture or backup.`);
+    }
+    if (last && (show || files.length === 1)) await this.open(last.id);
+    else await this.library.refresh();
+  }
+
+  async importPicture(file, folder) {
+    try {
+      const content = newContent("notebook", "blank"), page = content.pages[0], item = await importImage(file);
+      const scale = Math.min((page.w - 60) / item.w, (page.h - 60) / item.h);
+      content.items.push({ ...item, x: 30, y: 30, w: item.w * scale, h: item.h * scale, p: page.id });
+      return await store.create("notebook", file.name.replace(/\.\w+$/, "") || "Picture", content, { folder });
+    } catch (error) {
+      this.failed(`"${file.name}" could not be read`, error);
+      return null;
+    }
+  }
+
+  /** Take parts of PDFs to the whiteboard that is open, or to a new one. */
+  async piecesToBoard(files) {
+    if (this.workspace.root.hidden || !this.workspace.doc.isBoard) {
+      if (!this.workspace.root.hidden) await this.showLibrary();
+      await this.create("board", this.library.folder);
+    }
+    await this.workspace.insertFiles(files);
+  }
+
+  /** A PDF to look at and take parts from, without storing it. */
+  async borrow(file) {
+    try {
+      if (file.size > 3e6) toast("Opening the PDF...");
+      const bytes = await file.arrayBuffer(), id = `borrowed-${uid()}`, blob = new Blob([bytes], { type: "application/pdf" });
+      const sizes = await inspectPdf(bytes, this.askPassword);
+      const pages = sizes.map(({ w, h: height }, page) => ({ id: uid(), w, h: height, paper: "blank", pdf: { file: id, page } }));
+      const title = file.name.replace(/\.pdf$/i, "");
+      return { title, blob, borrowed: id, release: borrowPdf(id, blob), doc: new Doc({ id, kind: "pdf", title }, { layout: "pages", pages, items: [] }) };
+    } catch (error) {
+      this.failed(`"${file.name}" could not be opened`, error);
+      return null;
+    }
+  }
+
+  askPassword(again) {
+    return askText(again ? "Wrong password. Try again" : "Password of this PDF", "", { type: "password" });
+  }
+
+  /** Store a PDF and return pages that show it. */
+  async readPdf(file, name) {
+    try {
+      const bytes = await file.arrayBuffer();
+      const sizes = await inspectPdf(bytes, this.askPassword);
+      const id = await store.addFile(new Blob([bytes], { type: "application/pdf" }), name);
+      return sizes.map(({ w, h: height }, page) => ({ id: uid(), w, h: height, paper: "blank", pdf: { file: id, page } }));
+    } catch (error) {
+      this.failed(`"${name}" could not be opened`, error);
+      return null;
+    }
+  }
+
+  async importPdf(file, folder = "", name = file.name) {
+    const pages = await this.readPdf(file, name);
+    if (!pages) return null;
+    const meta = await store.create("pdf", name.replace(/\.pdf$/i, ""), { layout: "pages", pages, items: [] }, { folder });
+    const doc = await this.load(meta.id);
+    await this.makeThumb(doc).catch(() => {});
+    return meta;
+  }
+
+  async deliver(name, type, bytes, how) {
+    const writer = new FileWriter(name, type);
+    writer.write(bytes);
+    if (await writer.finish(how)) toast(how === "save" ? "Saved." : "Ready.");
+  }
+
+  async backup() {
+    await this.saveAll();
+    const writer = new FileWriter(`Notepad+++ backup ${new Date().toISOString().slice(0, 10)}.zip`, "application/zip");
+    try {
+      await writeBackup(writer, (n, all) => toast(`Backing up ${n} of ${all}...`));
+      if (await writer.finish("save")) toast("The backup is saved.");
+    } catch (error) {
+      writer.cancel();
+      this.failed("The backup could not be made", error);
+    }
+  }
+
+  async restore(file) {
+    try {
+      await this.saveAll();
+      const { count, folders } = await readBackup(file);
+      settings.folders = [...new Set([...(settings.folders || []), ...folders])];
+      await this.library.refresh();
+      toast(count === 1 ? "1 document restored." : `${count} documents restored.`);
+      this.previews();
+    } catch (error) {
+      this.failed("The backup could not be restored", error);
+    }
+  }
+
+  /** Previews are not part of a backup; make the missing ones. */
+  async previews() {
+    for (const { id } of await store.docs()) {
+      if (await store.thumb(id)) continue;
+      const doc = await this.load(id);
+      if (doc) await this.makeThumb(doc).catch(() => {});
+    }
+    await this.released();
+    if (!this.library.root.hidden) await this.library.refresh();
+  }
+
+  async chooseDocument(title, filter, create = "") {
+    const docs = (await store.docs()).filter((d) => !d.deleted && filter(d)).sort((a, b) => b.modified - a.modified);
+    return new Promise((resolve) => {
+      const list = h("div", { class: "results" }), search = h("input", { type: "search", placeholder: "Search" });
+      let chosen = null;
+      const show = () => list.replaceChildren(...docs.filter((d) => `${d.title}\n${d.folder}`.toLowerCase().includes(search.value.toLowerCase())).slice(0, 200)
+        .map((d) => button(d.folder ? `${d.title}  (${d.folder})` : d.title, () => { chosen = d; closeTop(); }, { class: "entry" })));
+      search.addEventListener("input", show);
+      show();
+      if (!docs.length) list.append(h("p", {}, "There are no other documents yet."));
+      dialog(title, h("div", { class: "find" }, search, create && button(create, () => { chosen = "new"; closeTop(); }, { class: "chip" }), list), [["Cancel", null]]).then(() => resolve(chosen));
+    });
+  }
+
+  showSettings() {
+    const check = (key, label) => h("label", {}, h("input", { type: "checkbox", checked: settings[key], onchange: (e) => { settings[key] = e.target.checked; } }), label);
+    const select = (key, label, options) => h("label", {}, `${label} `, h("select", { onchange: (e) => { settings[key] = e.target.value; } },
+      options.map(([value, text]) => h("option", { value, selected: settings[key] === value }, text))));
+    const known = languages();
+    dialog("Settings", h("div", { class: "settings" },
+      select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
+      check("holdShapes", "Hold the pen still to get a clean shape"), check("scratch", "Scribble over something to delete it"),
+      check("endless", "Always keep an empty page at the end of a notebook"), check("darkPages", "Dark pages"), check("motion", "Smooth transitions"),
+      canRecognize() ? select("language", "Language of my handwriting:", known) : h("p", { class: "info" }, "Handwriting recognition is not available here."),
+      h("hr"),
+      h("div", { class: "row" }, button("Back Up Everything...", () => { closeTop(); this.backup(); }),
+        button("Restore a Backup...", async () => { closeTop(); const [file] = await pickFiles(".zip,application/zip", false); if (file) await this.restore(file); })),
+      h("p", { class: "info" }, "Your notes are stored only on this tablet. Removing the app deletes them, so make a backup now and then."),
+    ), [["Close", true]]);
+  }
+}
+
+const app = new App();
+window.npp = app;
+app.start().catch((error) => app.failed("The app could not start properly", error));

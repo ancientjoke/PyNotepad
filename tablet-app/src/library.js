@@ -1,0 +1,279 @@
+// The start screen: all documents, folders, search and trash.
+
+import { PAPERS } from "./doc.js";
+import { settings } from "./settings.js";
+import { store } from "./store.js";
+import { icon } from "./icons.js";
+import { askText, button, dialog, h, iconButton, menu, pickFiles, toast } from "./ui.js";
+
+const KINDS = { notebook: "Notebook", board: "Whiteboard", pdf: "PDF" };
+const DAY = 864e5;
+
+export class Library {
+  constructor(app) {
+    this.app = app;
+    this.place = "all"; // all, favorites, trash or "folder:<name>"
+    this.query = "";
+    this.sort = settings.sort || "modified";
+    this.chosen = null; // Set of ids while selecting
+    this.urls = [];
+    this.search = h("input", { type: "search", placeholder: "Search names, text and handwriting", oninput: () => { this.query = this.search.value; this.show(); } });
+    this.bar = h("div", { class: "bar" });
+    this.side = h("nav", { class: "side", "aria-label": "Library" });
+    this.grid = h("div", { class: "grid" });
+    this.add = iconButton("plus", "New", (e) => this.newMenu(e.currentTarget), { class: "add main" });
+    this.root = h("section", { class: "library" }, h("div", { class: "columns" }, this.side, h("div", { class: "stage" }, this.bar, this.grid)), this.add);
+  }
+
+  get folders() {
+    const names = new Set(settings.folders || []);
+    for (const doc of this.docs) if (doc.folder && !doc.deleted) names.add(doc.folder);
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }
+
+  get folder() {
+    return this.place.startsWith("folder:") ? this.place.slice(7) : "";
+  }
+
+  async refresh() {
+    this.docs = await store.docs();
+    const old = this.docs.filter((d) => d.deleted && Date.now() - d.deleted > 30 * DAY).map((d) => d.id);
+    if (old.length) {
+      await store.purge(old);
+      this.docs = this.docs.filter((d) => !old.includes(d.id));
+    }
+    this.show();
+  }
+
+  visible() {
+    const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const inFolder = (doc) => doc.folder === this.folder || doc.folder.startsWith(`${this.folder}/`);
+    const docs = this.docs.filter((doc) => {
+      if (Boolean(doc.deleted) !== (this.place === "trash")) return false;
+      if (this.place === "favorites" && !doc.fav) return false;
+      if (this.folder && !inFolder(doc)) return false;
+      const text = `${doc.title}\n${doc.folder}\n${doc.text}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+    return docs.sort(this.sort === "title" ? (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }) : (a, b) => b[this.sort] - a[this.sort]);
+  }
+
+  show() {
+    this.showBar();
+    this.showSide();
+    this.showGrid();
+  }
+
+  showBar() {
+    this.add.hidden = Boolean(this.chosen) || this.place === "trash";
+    if (this.chosen) {
+      const count = this.chosen.size, any = { disabled: !count }, trash = this.place === "trash";
+      this.bar.replaceChildren(
+        button("Done", () => this.choose(null)), h("strong", {}, `${count} selected`), h("span", { class: "space" }),
+        button("Select All", () => this.choose(new Set(this.visible().map((d) => d.id)))),
+        ...(trash
+          ? [button("Restore", () => this.change({ deleted: 0 }), any), button("Delete Forever", () => this.purge(), { ...any, class: "danger" })]
+          : [
+            button("Move...", (e) => this.moveMenu(e.currentTarget, [...this.chosen]), any),
+            button("Favorite", () => this.change({ fav: true }), any),
+            button("Duplicate", () => this.duplicate([...this.chosen]), any),
+            button("Delete", () => this.change({ deleted: Date.now() }, "Moved to the trash."), { ...any, class: "danger" }),
+          ]),
+      );
+      return;
+    }
+    this.bar.replaceChildren(
+      h("label", { class: "search" }, icon("search"), this.search), h("span", { class: "space" }),
+      iconButton("import", "Import", () => this.app.importFiles(this.folder)),
+      iconButton("select", "Select", () => this.choose(new Set())),
+      iconButton("more", "View", (e) => this.viewMenu(e.currentTarget)),
+    );
+  }
+
+  newMenu(anchor) {
+    menu(anchor, [
+      { icon: "notebook", label: "Notebook", action: () => this.app.create("notebook", this.folder) },
+      { icon: "board", label: "Whiteboard", action: () => this.app.create("board", this.folder) },
+      { icon: "pdf", label: "PDF to write on...", action: () => this.app.importFiles(this.folder) },
+      { icon: "snip", label: "Whiteboard from parts of PDFs...", action: async () => { const files = await pickFiles("application/pdf"); if (files.length) await this.app.piecesToBoard(files); } },
+      "-", { icon: "folder", label: "Folder...", action: () => this.newFolder() },
+      { label: `Paper: ${PAPERS[settings.paper]}...`, action: () => menu(anchor, Object.entries(PAPERS).map(([key, label]) => ({ label, checked: settings.paper === key, action: () => { settings.paper = key; this.newMenu(anchor); } }))) },
+    ]);
+  }
+
+  viewMenu(anchor) {
+    const sort = (key, label) => ({ label, checked: this.sort === key, action: () => { this.sort = settings.sort = key; this.show(); } });
+    menu(anchor, [
+      sort("modified", "Last changed first"), sort("created", "Newest first"), sort("title", "By name"), "-",
+      { label: "Settings...", action: () => this.app.showSettings() },
+    ]);
+  }
+
+  showSide() {
+    const entry = (place, label, count, depth = 0, picture = "folder") => {
+      const element = button([icon(picture), h("span", { class: "text" }, label)], () => { this.place = place; this.chosen = null; this.show(); }, {
+        class: this.place === place ? "on" : "", "aria-current": this.place === place ? "page" : undefined, style: { paddingLeft: `${12 + depth * 16}px` },
+      });
+      element.append(h("span", { class: "count" }, String(count)));
+      return element;
+    };
+    const live = this.docs.filter((d) => !d.deleted);
+    const folders = this.folders.map((name) => {
+      const parts = name.split("/");
+      const element = entry(`folder:${name}`, parts[parts.length - 1], live.filter((d) => d.folder === name || d.folder.startsWith(`${name}/`)).length, parts.length - 1);
+      element.addEventListener("contextmenu", (e) => { e.preventDefault(); this.folderMenu(element, name); });
+      return element;
+    });
+    this.side.replaceChildren(
+      h("strong", { class: "brand" }, "Notepad+++"),
+      entry("all", "All", live.length, 0, "all"), entry("favorites", "Favorites", live.filter((d) => d.fav).length, 0, "star"),
+      h("h3", {}, "Folders", button("+", () => this.newFolder(), { "aria-label": "New folder" })), ...folders,
+      h("span", { class: "space" }), entry("trash", "Trash", this.docs.length - live.length, 0, "trash"),
+    );
+  }
+
+  showGrid() {
+    this.urls.forEach((url) => URL.revokeObjectURL(url));
+    this.urls = [];
+    const docs = this.visible();
+    const cards = docs.map((doc) => this.card(doc));
+    const title = this.folder.replaceAll("/", " / ") || { all: "All notes", favorites: "Favorites", trash: "Trash" }[this.place];
+    this.grid.replaceChildren(h("div", { class: "heading" }, h("h1", {}, title), this.folder && iconButton("more", "Folder options", (e) => this.folderMenu(e.currentTarget, this.folder)) || ""), ...cards);
+    if (!docs.length) {
+      const text = this.query ? "Nothing found." : this.place === "trash" ? "The trash is empty." : "Nothing here yet.";
+      this.grid.append(h("div", { class: "empty" }, h("p", {}, text), !this.query && this.place !== "trash" && h("div", { class: "row" },
+        button("New Notebook", () => this.app.create("notebook", this.folder), { class: "main" }),
+        button("New Whiteboard", () => this.app.create("board", this.folder)), button("Import PDF", () => this.app.importFiles(this.folder)))));
+    }
+  }
+
+  card(doc) {
+    const chosen = this.chosen?.has(doc.id);
+    const picture = h("div", { class: `thumb ${doc.kind}` });
+    store.thumb(doc.id).then((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      this.urls.push(url);
+      picture.append(h("img", { src: url, alt: "", draggable: false }));
+    });
+    const when = new Date(doc.modified).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    const pages = doc.kind === "board" ? "" : `, ${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
+    const element = h("button", {
+      type: "button", class: `card${chosen ? " on" : ""}`, "aria-pressed": this.chosen ? String(Boolean(chosen)) : undefined,
+      onclick: () => {
+        if (this.chosen) this.toggle(doc.id);
+        else if (doc.deleted) this.trashMenu(element, doc);
+        else this.app.open(doc.id, { from: picture });
+      },
+      oncontextmenu: (e) => { e.preventDefault(); if (!this.chosen && !doc.deleted) this.docMenu(element, doc); },
+    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${KINDS[doc.kind]}${pages}, ${when}`));
+    return element;
+  }
+
+  choose(chosen) {
+    this.chosen = chosen;
+    this.show();
+  }
+
+  toggle(id) {
+    if (!this.chosen.delete(id)) this.chosen.add(id);
+    this.showBar();
+    this.showGrid();
+  }
+
+  docMenu(anchor, doc) {
+    const only = [doc.id];
+    menu(anchor, [
+      { label: "Rename...", action: () => this.rename(doc) },
+      { label: doc.fav ? "Remove from Favorites" : "Add to Favorites", action: () => this.change({ fav: !doc.fav }, "", only) },
+      { label: "Move...", action: () => this.moveMenu(anchor, only) },
+      { label: "Duplicate", action: () => this.duplicate(only) },
+      { label: "Select", action: () => this.choose(new Set(only)) },
+      "-", { label: "Delete", danger: true, action: () => this.change({ deleted: Date.now() }, "Moved to the trash.", only) },
+    ]);
+  }
+
+  trashMenu(anchor, doc) {
+    menu(anchor, [
+      { label: "Restore", action: () => this.change({ deleted: 0 }, "", [doc.id]) },
+      { label: "Delete Forever...", danger: true, action: () => this.purge([doc.id]) },
+    ]);
+  }
+
+  moveMenu(anchor, ids) {
+    menu(anchor, [
+      { label: "No folder", action: () => this.change({ folder: "" }, "", ids) },
+      ...this.folders.map((name) => ({ label: name.replaceAll("/", " / "), action: () => this.change({ folder: name }, "", ids) })), "-",
+      { label: "New Folder...", action: async () => { const name = await this.newFolder(false); if (name) this.change({ folder: name }, "", ids); } },
+    ]);
+  }
+
+  async newFolder(show = true) {
+    const name = cleanFolder(await askText("New folder", this.folder ? `${this.folder}/` : "", { placeholder: "Name, or Name/Subfolder" }));
+    if (!name) return null;
+    settings.folders = [...new Set([...(settings.folders || []), name])];
+    if (show) this.place = `folder:${name}`;
+    this.show();
+    return name;
+  }
+
+  folderMenu(anchor, name) {
+    menu(anchor, [
+      { label: "Rename...", action: async () => {
+        const next = cleanFolder(await askText("Rename folder", name));
+        if (next && next !== name) await this.renameFolder(name, next);
+      } },
+      { label: "Remove Folder", danger: true, action: async () => {
+        const answer = await dialog(`Remove "${name}"?`, "The documents in it are kept. They move out of the folder.", [["Cancel", null], ["Remove Folder", true]]);
+        if (answer) await this.renameFolder(name, name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "");
+      } },
+    ]);
+  }
+
+  async renameFolder(from, to) {
+    const renamed = (name) => (name === from ? to : name.startsWith(`${from}/`) ? [to, name.slice(from.length + 1)].filter(Boolean).join("/") : name);
+    settings.folders = [...new Set((settings.folders || []).map(renamed))].filter(Boolean);
+    for (const doc of this.docs) if (doc.folder && renamed(doc.folder) !== doc.folder) await this.app.updateMeta(doc.id, { folder: renamed(doc.folder) });
+    this.place = to ? `folder:${to}` : "all";
+    await this.refresh();
+  }
+
+  async rename(doc) {
+    const title = await askText("Rename", doc.title);
+    if (title) await this.change({ title }, "", [doc.id]);
+  }
+
+  async change(values, message = "", ids = [...this.chosen]) {
+    const before = this.docs.filter((d) => ids.includes(d.id)).map((d) => ({ ...d }));
+    for (const id of ids) await this.app.updateMeta(id, values);
+    this.chosen = null;
+    await this.refresh();
+    if (message) {
+      toast(message, { label: "Undo", action: async () => {
+        for (const doc of before) await this.app.updateMeta(doc.id, Object.fromEntries(Object.keys(values).map((k) => [k, doc[k]])));
+        await this.refresh();
+      } });
+    }
+  }
+
+  async duplicate(ids) {
+    for (const id of ids) {
+      const { id: _, title, kind, folder, text, fav: __, ...rest } = this.docs.find((d) => d.id === id);
+      const copy = await store.create(kind, `${title} (copy)`, await store.content(id), { folder, text, pages: rest.pages });
+      const thumb = await store.thumb(id);
+      if (thumb) await store.setThumb(copy.id, thumb);
+    }
+    this.chosen = null;
+    await this.refresh();
+  }
+
+  async purge(ids = [...this.chosen]) {
+    const what = ids.length === 1 ? `"${this.docs.find((d) => d.id === ids[0]).title}"` : `${ids.length} documents`;
+    if (!(await dialog(`Delete ${what} forever?`, "This cannot be undone.", [["Cancel", null], ["Delete Forever", true]]))) return;
+    await store.purge(ids);
+    this.chosen = null;
+    await this.refresh();
+  }
+}
+
+export const cleanFolder = (name) => (name || "").split("/").map((p) => p.trim()).filter(Boolean).join("/");

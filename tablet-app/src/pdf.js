@@ -1,0 +1,164 @@
+// PDF pages as pictures, rendered by pdf.js and kept as long as there is room.
+//
+// A reference is { file, page, crop }: `crop` is a part of the page in points, or
+// missing for the whole page. Parts are rendered on their own, so they are sharp.
+
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { store } from "./store.js";
+
+pdfjs.GlobalWorkerOptions.workerSrc = "pdf.worker.mjs";
+const OPTIONS = { cMapUrl: "cmaps/", cMapPacked: true, standardFontDataUrl: "standard_fonts/", isEvalSupported: false };
+const WIDTHS = [180, 420, 900, 1500, 2200];
+const MAX_PIXELS = 48e6, MAX_WAITING = 40;
+
+const documents = new Map();
+const borrowed = new Map(); // PDFs that are only looked at and not stored: id -> blob
+const pictures = new Map(); // key -> canvas, oldest first
+const queue = new Map();
+const listeners = new Set();
+let busy = false;
+
+export const SHARPEST = WIDTHS[WIDTHS.length - 1];
+export const onPdfPicture = (listener) => (listeners.add(listener), () => listeners.delete(listener));
+
+/** Look at a PDF without storing it. Call the result to forget it again. */
+export function borrowPdf(id, blob) {
+  borrowed.set(id, blob);
+  return () => {
+    borrowed.delete(id);
+    documents.get(id)?.then((pdf) => pdf.destroy(), () => {});
+    documents.delete(id);
+    for (const key of [...pictures.keys()]) if (key.startsWith(`${id}:`)) pictures.delete(key);
+    for (const key of [...queue.keys()]) if (key.startsWith(`${id}:`)) queue.delete(key);
+  };
+}
+
+export function openPdf(file) {
+  if (!documents.has(file)) {
+    const loading = (async () => {
+      const blob = borrowed.get(file) || (await store.file(file))?.blob;
+      if (!blob) throw new Error("The PDF file is missing.");
+      return pdfjs.getDocument({ data: await blob.arrayBuffer(), ...OPTIONS }).promise;
+    })();
+    loading.catch(() => documents.delete(file));
+    documents.set(file, loading);
+  }
+  return documents.get(file);
+}
+
+/** Page sizes of a PDF that is about to be imported. Asks for a password if needed. */
+export async function inspectPdf(bytes, askPassword) {
+  let locked = false;
+  const task = pdfjs.getDocument({ data: bytes.slice(0), ...OPTIONS });
+  task.onPassword = async (answer, reason) => {
+    locked = true;
+    const password = await askPassword(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD);
+    if (password === null) task.destroy();
+    else answer(password);
+  };
+  const pdf = await task.promise;
+  try {
+    // Later the file is opened again without anyone there to type the password
+    if (locked) throw new Error("Password protected PDFs cannot be imported. Save a copy without a password first.");
+    return await Promise.all(Array.from({ length: pdf.numPages }, async (_, i) => {
+      const { width, height } = (await pdf.getPage(i + 1)).getViewport({ scale: 1 });
+      return { w: width, h: height };
+    }));
+  } finally {
+    await pdf.destroy();
+  }
+}
+
+function remember(key, canvas) {
+  pictures.delete(key);
+  pictures.set(key, canvas);
+  let pixels = 0;
+  for (const c of pictures.values()) pixels += c.width * c.height;
+  for (const [old, c] of pictures) {
+    if (pixels <= MAX_PIXELS || old === key) break;
+    pixels -= c.width * c.height;
+    pictures.delete(old);
+  }
+}
+
+const cropKey = (crop) => (crop ? [crop.x, crop.y, crop.w, crop.h].map(Math.round).join("_") : "");
+const keyOf = ({ file, page, crop }, width) => `${file}:${page}:${cropKey(crop)}:${width}`;
+const step = (width) => WIDTHS.find((w) => w >= width * 0.95) || SHARPEST;
+
+/** The best picture there is right now; a sharper one is ordered if necessary. */
+export function pdfPicture(ref, width) {
+  const wanted = step(width), key = keyOf(ref, wanted), exact = pictures.get(key);
+  if (exact) {
+    remember(key, exact);
+    return exact;
+  }
+  queue.set(key, { ref, width: wanted });
+  work();
+  for (const w of [...WIDTHS].reverse()) {
+    const other = pictures.get(keyOf(ref, w));
+    if (other) return other;
+  }
+  return null;
+}
+
+export async function renderPdfPage({ file, page, crop }, width) {
+  const source = await (await openPdf(file)).getPage(page + 1), whole = source.getViewport({ scale: 1 });
+  const area = crop || { x: 0, y: 0, w: whole.width, h: whole.height };
+  const scale = Math.min(width / area.w, Math.sqrt(16e6 / (area.w * area.h)));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(area.w * scale));
+  canvas.height = Math.max(1, Math.round(area.h * scale));
+  const viewport = source.getViewport({ scale, offsetX: -area.x * scale, offsetY: -area.y * scale });
+  await source.render({ canvasContext: canvas.getContext("2d", { alpha: false }), viewport, background: "white" }).promise;
+  return canvas;
+}
+
+let turn = Promise.resolve();
+/** Previews are made one after the other, with room for taps and typing in between. */
+export function previewPdf(ref, width, wanted = () => true) {
+  const job = async () => {
+    if (wanted()) await preparePdfPicture(ref, width).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+  return (turn = turn.then(job));
+}
+
+/** Wait until there is a picture, for thumbnails and exports. */
+export async function preparePdfPicture(ref, width) {
+  const key = keyOf(ref, step(width));
+  if (!pictures.has(key)) remember(key, await renderPdfPage(ref, step(width)));
+}
+
+async function work() {
+  if (busy) return;
+  busy = true;
+  while (queue.size) {
+    // The latest order comes first: that is what the user is looking at
+    const [key, { ref, width }] = [...queue].pop();
+    queue.delete(key);
+    if (pictures.has(key)) continue;
+    try {
+      remember(key, await renderPdfPage(ref, width));
+      listeners.forEach((listener) => listener(ref));
+    } catch (error) {
+      console.warn("PDF page could not be shown", error);
+    }
+    if (queue.size > MAX_WAITING) for (const old of [...queue.keys()].slice(0, queue.size - MAX_WAITING)) queue.delete(old);
+  }
+  busy = false;
+}
+
+/** Text of a page, or only of a part of it. */
+export async function pdfText({ file, page, crop }) {
+  const source = await (await openPdf(file)).getPage(page + 1);
+  const { items } = await source.getTextContent();
+  const { transform } = source.getViewport({ scale: 1 });
+  const inside = (item) => {
+    if (!crop) return true;
+    // The middle of the first letters decides, in coordinates of the visible page
+    const [, , , , e, f] = pdfjs.Util.transform(transform, item.transform);
+    const [x, y] = [e, f - item.height / 2];
+    return x + item.width > crop.x && x < crop.x + crop.w && y > crop.y && y < crop.y + crop.h;
+  };
+  return items.filter(inside).map((item) => item.str + (item.hasEOL ? "\n" : "")).join("").trim();
+}

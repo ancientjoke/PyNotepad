@@ -1,0 +1,399 @@
+import assert from "node:assert/strict";
+import { circle, launch, line } from "../helpers.mjs";
+
+const start = async (options, kind = "New Notebook") => {
+  const t = await launch(options);
+  await t.click(kind);
+  await t.page.waitForSelector(".workspace:not([hidden])");
+  await t.wait(400);
+  return t;
+};
+const done = async (t) => { assert.deepEqual(t.errors, []); await t.close(); };
+
+export async function pen_writes_with_pressure_and_undo() {
+  const t = await start();
+  const [x, y] = await t.at(100, 100);
+  await t.pen(line(x, y, x + 200, y + 60).map(([a, b], i) => [a, b, 0.1 + i * 0.04]));
+  let s = await t.state();
+  assert.equal(s.items.length, 1);
+  const [stroke] = s.items, pressures = stroke.pts.filter((_, i) => i % 3 === 2);
+  assert.ok(pressures[0] < 0.2 && pressures.at(-1) > 0.6, `pressure ${pressures[0]} to ${pressures.at(-1)}`);
+  assert.ok(Math.abs(stroke.pts[0] - 100) < 1 && Math.abs(stroke.pts[1] - 100) < 1, "starts under the pen");
+  const end = [stroke.pts.at(-3), stroke.pts.at(-2)], want = [100 + 200 / s.view.scale, 100 + 60 / s.view.scale];
+  assert.ok(Math.hypot(end[0] - want[0], end[1] - want[1]) < 1, "ends under the pen");
+  assert.equal(s.pages.length, 2, "an empty page follows");
+  await t.click("Undo");
+  assert.equal((await t.state()).items.length, 0);
+  await t.click("Redo");
+  assert.equal((await t.state()).items.length, 1);
+  await done(t);
+}
+
+export async function finger_draws_until_a_pen_is_used_then_scrolls() {
+  const t = await start();
+  const [x, y] = await t.at(150, 200);
+  await t.finger(line(x, y, x + 100, y, 8));
+  assert.equal((await t.state()).items.length, 1, "finger draws first");
+  await t.pen(line(x, y + 60, x + 100, y + 60));
+  await t.wait(650);
+  const before = (await t.state()).view;
+  await t.finger(line(x, y + 150, x, y + 30, 8));
+  await t.wait(900);
+  const s = await t.state();
+  assert.equal(s.items.length, 2, "finger no longer draws");
+  assert.ok(s.view.y < before.y - 90, "finger scrolls");
+  await done(t);
+}
+
+export async function palm_is_ignored() {
+  const t = await start();
+  const [x, y] = await t.at(150, 200);
+  const before = (await t.state()).view;
+  // Palm first, then the pen, then the palm moves and leaves
+  await t.touch("touchStart", [[x + 200, y + 200, 30]]);
+  await t.mouse("mousePressed", x, y);
+  await t.touch("touchMove", [[x + 230, y + 260, 30]]);
+  for (const [a, b] of line(x, y, x + 120, y)) await t.mouse("mouseMoved", a, b);
+  await t.touch("touchEnd", []);
+  await t.mouse("mouseReleased", x + 120, y);
+  await t.finger(line(x + 300, y + 200, x + 300, y + 100, 5));
+  const s = await t.state();
+  assert.equal(s.items.length, 1);
+  assert.equal(s.items[0].t, "pen");
+  assert.deepEqual(s.view, before, "the page did not move");
+  await done(t);
+}
+
+export async function holding_makes_shapes() {
+  const t = await start();
+  const cases = [
+    ["ellipse", circle(0, 0, 60, 58)], ["rect", [...line(-60, -40, 60, -38), ...line(60, -38, 59, 40), ...line(59, 40, -60, 41), ...line(-60, 41, -58, -38)]],
+    ["polygon", [...line(-60, 40, 0, -50), ...line(0, -50, 60, 40), ...line(60, 40, -58, 41)]], ["line", line(-60, 0, 60, 2)],
+  ];
+  for (const [i, [shape, points]] of cases.entries()) {
+    const [x, y] = await t.at(110 + (i % 2) * 200, 110 + Math.floor(i / 2) * 120);
+    await t.pen(points.map(([a, b]) => [x + a, y + b]), { hold: 750 });
+    const item = (await t.state()).items.at(-1);
+    assert.equal(item.t, "shape", `${shape} was recognised`);
+    assert.equal(item.s, shape);
+  }
+  // Without holding still, writing stays writing
+  const [x, y] = await t.at(500, 110);
+  await t.pen(circle(x, y, 20, 20));
+  assert.equal((await t.state()).items.at(-1).t, "pen");
+  await done(t);
+}
+
+export async function scribbling_deletes() {
+  const t = await start();
+  const [x, y] = await t.at(120, 150);
+  await t.pen(line(x, y, x + 60, y));
+  await t.pen(line(x, y + 120, x + 60, y + 120));
+  const zigzag = [];
+  for (let i = 0; i < 7; i++) zigzag.push(...line(i % 2 ? x + 75 : x - 12, y - 12 + i * 4, i % 2 ? x - 12 : x + 75, y - 8 + i * 4, 10));
+  await t.pen(zigzag);
+  let s = await t.state();
+  assert.equal(s.items.length, 1, "only what was scribbled over is gone");
+  assert.ok(s.items[0].pts[1] > 160);
+  await t.click("Undo");
+  assert.equal((await t.state()).items.length, 2);
+  // Over nothing, a zigzag is just a drawing
+  await t.pen(zigzag.map(([a, b]) => [a + 220, b + 20]));
+  assert.equal((await t.state()).items.length, 3);
+  await done(t);
+}
+
+export async function erasers() {
+  const t = await start();
+  const [x, y] = await t.at(120, 150);
+  await t.pen(line(x, y, x + 300, y, 40));
+  await t.click("Eraser");
+  await t.click("Precise");
+  await t.pen(line(x + 150, y - 40, x + 150, y + 40));
+  let s = await t.state();
+  assert.equal(s.items.length, 2, "the line is cut in two");
+  assert.equal(s.undo, 2, "one step to undo");
+  await t.click("Undo");
+  assert.equal((await t.state()).items.length, 1);
+  // The other end of the pen erases, whatever tool is chosen
+  await t.click("Whole Strokes");
+  await t.click("Pen");
+  await t.page.evaluate(([px, py]) => {
+    const { host } = npp.workspace.editor;
+    const send = (type, dx, buttons, button) => host.dispatchEvent(new PointerEvent(type, { pointerId: 77, pointerType: "pen", clientX: px + dx, clientY: py, buttons, button, bubbles: true, cancelable: true, pressure: 0.5 }));
+    host.setPointerCapture = () => {};
+    send("pointerdown", 40, 32, 5); send("pointermove", 50, 32, -1); send("pointerup", 50, 0, 5);
+  }, [x, y]);
+  assert.equal((await t.state()).items.length, 0);
+  await done(t);
+}
+
+export async function lasso_moves_scales_and_copies() {
+  const t = await start();
+  const [x, y] = await t.at(120, 150);
+  await t.pen(line(x, y, x + 60, y + 30));
+  await t.pen(line(x + 300, y, x + 360, y + 30));
+  await t.click("Select");
+  await t.pen([[x - 20, y - 20], [x + 90, y - 20], [x + 90, y + 60], [x - 20, y + 60], [x - 20, y - 15]]);
+  let s = await t.state();
+  assert.equal(s.selected.length, 1);
+  assert.ok(await t.page.isVisible(".selection"));
+  const from = s.items[0].pts.slice(0, 2);
+  await t.pen(line(x + 30, y + 15, x + 130, y + 115));
+  s = await t.state();
+  const by = 100 / s.view.scale;
+  assert.ok(Math.abs(s.items[0].pts[0] - from[0] - by) < 1 && Math.abs(s.items[0].pts[1] - from[1] - by) < 1, "moved with the pen");
+  const box = await t.page.evaluate(() => { const e = npp.workspace.editor, b = e.selectionBox(), r = e.host.getBoundingClientRect(), [sx, sy] = e.toScreen(b.x + b.w, b.y + b.h); return [sx + r.left, sy + r.top]; });
+  const width = (i) => i.pts.at(-3) - i.pts[0], before = width(s.items[0]);
+  await t.pen(line(...box, box[0] + 75, box[1] + 45));
+  s = await t.state();
+  assert.ok(width(s.items[0]) > before * 1.7, "scaled");
+  await t.click("Duplicate");
+  s = await t.state();
+  assert.equal(s.items.length, 3);
+  await t.click("Delete");
+  assert.equal((await t.state()).items.length, 2);
+  await done(t);
+}
+
+export async function pinch_zooms_and_two_finger_tap_undoes() {
+  const t = await start();
+  const [x, y] = await t.at(200, 250);
+  await t.pen(line(x, y, x + 60, y));
+  await t.wait(650);
+  const before = (await t.state()).view;
+  await t.touch("touchStart", [[x - 50, y], [x + 50, y]]);
+  for (let i = 1; i <= 10; i++) await t.touch("touchMove", [[x - 50 - i * 5, y], [x + 50 + i * 5, y]]);
+  await t.touch("touchEnd", []);
+  let s = await t.state();
+  assert.ok(Math.abs(s.view.scale / before.scale - 2) < 0.05, `zoomed ${s.view.scale / before.scale}`);
+  await t.touch("touchStart", [[x - 50, y], [x + 50, y]]);
+  await t.touch("touchEnd", []);
+  assert.equal((await t.state()).items.length, 0, "undone");
+  await t.touch("touchStart", [[x - 50, y], [x + 50, y], [x, y + 60]]);
+  await t.touch("touchEnd", []);
+  assert.equal((await t.state()).items.length, 1, "redone");
+  await done(t);
+}
+
+export async function text_and_notes() {
+  const t = await start();
+  const [x, y] = await t.at(80, 120);
+  await t.click("Text");
+  await t.pen([[x, y], [x, y]]);
+  await t.page.keyboard.type("Hello tablet");
+  await t.click("Note");
+  await t.pen([[x + 100, y + 200], [x + 100, y + 200]]);
+  await t.page.keyboard.type("Remember: \u0142\u00f3d\u017a \u03b1\u03b2");
+  await t.click("Select");
+  let s = await t.state();
+  assert.deepEqual(s.items.map((i) => [i.t, i.text]), [["text", "Hello tablet"], ["note", "Remember: \u0142\u00f3d\u017a \u03b1\u03b2"]]);
+  // Two taps edit it again
+  const [nx, ny] = [x + 120, y + 215];
+  await t.wait(500);
+  await t.pen([[nx, ny], [nx, ny]]);
+  await t.pen([[nx, ny], [nx, ny]]);
+  await t.page.keyboard.press("End");
+  await t.page.keyboard.type("!");
+  await t.click("Select");
+  assert.ok((await t.state()).items[1].text.endsWith("!"));
+  await done(t);
+}
+
+export async function handwriting_becomes_text_and_is_found() {
+  const shell = () => {
+    window.NppShell = {
+      canRecognize: () => true, languages: () => '[["en-US","English"]]', takeIncoming: () => "[]",
+      languageReady: (id) => setTimeout(() => window.nppReply(id, true, "yes")), downloadLanguage: (id) => setTimeout(() => window.nppReply(id, true, "")),
+      recognize: (id, language, strokes) => setTimeout(() => window.nppReply(id, true, JSON.parse(strokes).length === 3 ? "vector space" : "basis"), 5),
+      beginFile: () => "1", writeFile: () => {}, finishFile: (id) => window.nppReply(id, true, "done"), cancelFile: () => {},
+    };
+  };
+  const t = await start({ shell });
+  const [x, y] = await t.at(80, 120);
+  for (let i = 0; i < 3; i++) await t.pen(circle(x + i * 50, y, 18, 18));
+  for (let i = 0; i < 2; i++) await t.pen(circle(x + i * 50, y + 90, 18, 18));
+  await t.wait(3300); // read in the background
+  assert.equal(await t.page.evaluate(() => npp.workspace.doc.find("Vector").length), 1);
+  await t.click("More");
+  await t.click("Handwriting on This Page to Text");
+  await t.wait(200);
+  let s = await t.state();
+  assert.equal(s.items.length, 1);
+  assert.equal(s.items[0].text, "vector space\nbasis");
+  await t.click("Undo");
+  assert.equal((await t.state()).items.length, 5);
+  await done(t);
+}
+
+export async function ink_is_visible_while_drawing_and_after() {
+  for (const kind of ["New Notebook", "New Whiteboard"]) {
+    const t = await start({}, kind);
+    const [x, y] = kind === "New Notebook" ? await t.at(100, 130) : [400, 400];
+    const near = (color, want) => color.every((v, i) => Math.abs(v - want[i]) < 45);
+    for (const [i, [tool, want]] of [["Pen", [30, 30, 30]], ["Marker", [255, 242, 127]]].entries()) {
+      await t.click(tool);
+      if (tool === "Pen") { await t.click("Pen"); await t.click("Width 6"); }
+      const row = y + i * 70, points = line(x, row, x + 300, row);
+      await t.mouse("mousePressed", x, row);
+      for (const [a, b] of points) await t.mouse("mouseMoved", a, b);
+      await t.wait(60);
+      const during = await t.color(x + 150, row);
+      assert.ok(near(during, want), `${kind}, ${tool}: visible while drawing, ${during}`);
+      await t.mouse("mouseReleased", x + 300, row);
+      await t.wait(60);
+      const after = await t.color(x + 150, row);
+      assert.ok(near(after, want), `${kind}, ${tool}: visible afterwards, ${after}`);
+      await t.page.evaluate(() => npp.workspace.editor.paint());
+      await t.wait(60);
+      const again = await t.color(x + 150, row);
+      assert.ok(near(again, want), `${kind}, ${tool}: visible after painting again, ${again}`);
+    }
+    await done(t);
+  }
+}
+
+export async function page_stays_in_the_middle_when_the_room_changes() {
+  const t = await start();
+  const middle = async () => { const s = await t.state(); return [s.view.x / s.width, (s.view.scale * s.pages[0].w) / (s.width - 24)]; };
+  assert.deepEqual((await middle()).map((v) => Math.round(v * 100)), [50, 100]);
+  await t.click("Pages");
+  await t.wait(200);
+  assert.deepEqual((await middle()).map((v) => Math.round(v * 100)), [50, 100]);
+  await t.click("Pages");
+  await t.page.setViewportSize({ width: 800, height: 1280 });
+  await t.wait(200);
+  assert.deepEqual((await middle()).map((v) => Math.round(v * 100)), [50, 100]);
+  assert.ok(await t.page.evaluate(() => { const tools = document.querySelector(".top"); return tools.scrollWidth <= tools.clientWidth && [...tools.querySelectorAll("button")].every((b) => b.getBoundingClientRect().right <= innerWidth && b.getBoundingClientRect().left >= 0); }), "all tools fit upright");
+  await done(t);
+}
+
+export async function kinds_of_pens_and_straight_marker() {
+  const t = await start();
+  const [x, y] = await t.at(80, 110);
+  const widths = {};
+  for (const [i, kind] of ["Ballpoint", "Fountain", "Brush", "Pencil"].entries()) {
+    await t.click(kind);
+    await t.pen(line(x, y + i * 60, x + 200, y + i * 60).map(([a, b], j) => [a, b, 0.05 + j * 0.045]));
+    const item = (await t.state()).items.at(-1);
+    widths[item.k] = await t.page.evaluate((id) => { const e = npp.workspace.editor; return e.doc.worldBounds(e.doc.items.find((n) => n.id === id)).h; }, item.id);
+  }
+  assert.deepEqual((await t.state()).items.map((i) => i.k), ["ball", "fountain", "brush", "pencil"]);
+  await t.click("Marker");
+  await t.click("Straight");
+  await t.pen([[x, y + 260], [x + 60, y + 268], [x + 120, y + 252], [x + 200, y + 262]]);
+  assert.equal((await t.state()).items.at(-1).pts.length, 6, "straight");
+  await t.click("Straight");
+  await t.pen([[x, y + 300], [x + 60, y + 308], [x + 120, y + 292], [x + 200, y + 302]], { hold: 750 });
+  assert.equal((await t.state()).items.at(-1).pts.length, 6, "held still");
+  await done(t);
+}
+
+export async function shapes_and_paper() {
+  const t = await start();
+  const [x, y] = await t.at(80, 100);
+  await t.click("Shape");
+  for (const [i, name] of ["Line", "Arrow", "Rectangle", "Ellipse", "Triangle", "Axes"].entries()) {
+    await t.click(name);
+    if (name === "Rectangle") { await t.click("Fill"); await t.click("Dashed"); }
+    const [ax, ay] = [x + (i % 3) * 150, y + Math.floor(i / 3) * 150];
+    await t.pen(line(ax, ay, ax + 100, ay + 90));
+  }
+  const s = await t.state();
+  assert.deepEqual(s.items.map((i) => i.s), ["line", "arrow", "rect", "ellipse", "polygon", "axes"]);
+  assert.deepEqual(s.items.map((i) => [Boolean(i.f), Boolean(i.d)]), [[false, false], [false, false], [true, true], [true, true], [true, true], [false, true]]);
+  await t.click("Pages");
+  for (const paper of ["Cornell notes", "Music", "Week planner", "Dots", "Narrow lines"]) {
+    await t.click("Page 1 options");
+    await t.click("Paper...");
+    await t.click(paper, { role: "menuitemcheckbox" });
+  }
+  assert.equal((await t.state()).pages[0].paper, "narrow");
+  await done(t);
+}
+
+export async function checklists() {
+  const t = await start();
+  const [x, y] = await t.at(80, 120);
+  await t.click("Text");
+  await t.pen([[x, y], [x, y]]);
+  await t.click("Checklist");
+  await t.page.keyboard.type("Read chapter 3");
+  await t.page.keyboard.press("Enter");
+  await t.page.keyboard.type("Exercises");
+  await t.click("Title");
+  await t.click("Bold");
+  await t.click("Select");
+  let [item] = (await t.state()).items;
+  assert.equal(item.text, "\u2610 Read chapter 3\n\u2610 Exercises");
+  assert.ok(item.b && item.size === 24);
+  const [bx, by] = await t.at(item.x + 8, item.y + item.size * 1.32 * 1.5);
+  await t.wait(500);
+  await t.pen([[bx, by], [bx, by]]);
+  [item] = (await t.state()).items;
+  assert.equal(item.text, "\u2610 Read chapter 3\n\u2611 Exercises", "ticked with a tap");
+  await done(t);
+}
+
+export async function locked_things_stay() {
+  const t = await start({}, "New Whiteboard");
+  await t.pen(line(400, 400, 600, 420));
+  await t.click("Select");
+  await t.click("Select All");
+  await t.click("More for Selection");
+  await t.click("Lock");
+  await t.click("Eraser");
+  await t.pen(line(500, 350, 500, 470));
+  await t.click("Select");
+  await t.pen([[350, 350], [650, 350], [650, 480], [350, 480], [350, 355]]);
+  let s = await t.state();
+  assert.equal(s.items.length, 1, "cannot be erased");
+  assert.equal(s.selected.length, 0, "nor caught with the lasso");
+  await t.pen([[500, 410], [500, 410]]);
+  await t.click("Unlock");
+  assert.equal(Boolean((await t.state()).items[0].lock), false);
+  await done(t);
+}
+
+export async function quick_painting_equals_full_painting() {
+  for (const kind of ["New Notebook", "New Whiteboard"]) {
+    const t = await start({ scale: 1.5 }, kind);
+    await t.click("Hand");
+    const result = await t.page.evaluate(async (board) => {
+      const { editor } = npp.workspace, { doc } = editor, next = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      let seed = 7;
+      const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      const page = board ? {} : { p: doc.pages[0].id };
+      const stroke = (i) => { const x = random() * 500 + 20, y = random() * 700 + 20, pts = []; for (let k = 0; k < 20; k++) pts.push(x + k * 3 + random() * 6, y + Math.sin(k) * 12, random()); return { id: `s${i}`, t: i % 5 ? "pen" : "marker", k: "fountain", c: ["#1e1e1e", "#d62828", "#ffe600"][i % 3], w: i % 5 ? 2.4 : 14, pts: Float32Array.from(pts), ...page }; };
+      doc.add(Array.from({ length: 220 }, (_, i) => stroke(i)));
+      doc.add([{ id: "n", t: "note", c: "#1e1e1e", f: "#fff2a8", size: 16, text: "Note", x: 200, y: 200, w: 150, h: 90, ...page }]);
+      await next();
+      const pixels = () => editor.base.ctx.getImageData(0, 0, editor.base.width, editor.base.height).data;
+      const worst = [];
+      const compare = (name) => {
+        const quick = pixels();
+        editor.snapView = null;
+        editor.paint();
+        const full = pixels();
+        let different = 0;
+        // Edges are smoothed a little differently, depending on where a painted part ends. Smears are far stronger.
+        for (let i = 0; i < full.length; i += 4) if (Math.max(Math.abs(full[i] - quick[i]), Math.abs(full[i + 1] - quick[i + 1]), Math.abs(full[i + 2] - quick[i + 2])) > 80) different++;
+        worst.push([name, different]);
+      };
+      for (const [dx, dy] of [[0, -37.4], [13.3, -80], [-29.7, 55.2], [0, 200], [-3, -3]]) { editor.view = { ...editor.view, x: editor.view.x + dx, y: editor.view.y + dy }; editor.quick(); }
+      compare("scrolling");
+      doc.remove(new Set(["s3", "s40", "s41", "s100"]));
+      await next();
+      compare("deleting");
+      doc.replace(new Map([["n", { ...doc.items.find((i) => i.id === "n"), x: 300, y: 260 }]]));
+      await next();
+      compare("moving a note");
+      doc.undo(); doc.undo();
+      await next();
+      compare("undo");
+      return worst;
+    }, kind === "New Whiteboard");
+    for (const [name, different] of result) assert.ok(different < 30, `${kind}, ${name}: ${different} pixels differ`);
+    await done(t);
+  }
+}

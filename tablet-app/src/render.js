@@ -1,0 +1,387 @@
+// Paints documents. The same code draws the screen, thumbnails and exports.
+
+import { grow, intersects } from "./geometry.js";
+import { boundsOf, pathOf } from "./ink.js";
+import { pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
+import { store } from "./store.js";
+
+export const CANVAS = { light: "#e9ebee", dark: "#121314" };
+export const HEADER = 30;
+export const BLACK = "#1e1e1e";
+const BOARD = { light: "#ffffff", dark: "#202020" };
+const INVERTED = "invert(0.87) hue-rotate(180deg)"; // dark paper, but red stays red
+export const FONT = "Arial, 'Helvetica Neue', sans-serif";
+const LINE = 1.32;
+const PAD = 10;
+
+// Pictures ------------------------------------------------------------------
+
+const images = new Map();
+const waiting = new Set();
+export const onImage = (listener) => (waiting.add(listener), () => waiting.delete(listener));
+
+export function imageFor(file) {
+  const entry = images.get(file);
+  if (entry) return entry.bitmap || null;
+  const next = { bitmap: null };
+  images.set(file, next);
+  store.file(file).then(async (stored) => {
+    if (stored) next.bitmap = await createImageBitmap(stored.blob);
+    waiting.forEach((listener) => listener());
+  }).catch(() => {});
+  return null;
+}
+
+export async function loadImages(items) {
+  for (const { file } of items.filter((i) => i.t === "image")) {
+    imageFor(file);
+    for (let i = 0; i < 200 && !images.get(file).bitmap; i++) await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+// Text ------------------------------------------------------------------------
+
+const measure = document.createElement("canvas").getContext("2d");
+const layouts = new WeakMap();
+
+export const fontOf = (item) => `${item.b ? "bold " : ""}${item.size}px ${FONT}`;
+
+export function wrapText(text, size, width, bold = false) {
+  measure.font = fontOf({ size, b: bold });
+  const lines = [];
+  for (const paragraph of text.split("\n")) {
+    let line = "";
+    for (let word of paragraph.split(/(?<=\s)/)) {
+      while (measure.measureText(word.trimEnd()).width > width && word.length > 1) {
+        // A word that is wider than the box is broken where it has to be
+        let fits = word.length - 1;
+        while (fits > 1 && measure.measureText(line + word.slice(0, fits)).width > width) fits--;
+        lines.push(line + word.slice(0, fits));
+        line = "";
+        word = word.slice(fits);
+      }
+      if (line && measure.measureText(line + word.trimEnd()).width > width) {
+        lines.push(line.trimEnd());
+        line = word;
+      } else line += word;
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
+}
+
+const padding = (item) => (item.t === "note" ? PAD : 0);
+export const linesOf = (item) => wrapText(item.text, item.size, item.w - 2 * padding(item), item.b);
+
+export function textHeight(item) {
+  return linesOf(item).length * item.size * LINE + 2 * padding(item);
+}
+
+export const OPEN = "\u2610 ", TICKED = "\u2611 "; // boxes of a checklist
+
+/** Tick the box at a point, if there is one. Returns the changed item or null. */
+export function toggleBox(item, x, y) {
+  if (!item.text || x > item.x + padding(item) + item.size * 1.5) return null;
+  let row = Math.floor((y - item.y - padding(item)) / (item.size * LINE));
+  const paragraphs = item.text.split("\n");
+  for (const [i, paragraph] of paragraphs.entries()) {
+    const rows = wrapText(paragraph, item.size, item.w - 2 * padding(item), item.b).length;
+    if (row >= 0 && row < rows) {
+      const next = paragraph.startsWith(OPEN) ? TICKED : paragraph.startsWith(TICKED) ? OPEN : null;
+      if (!next) return null;
+      paragraphs[i] = next + paragraph.slice(OPEN.length);
+      return { ...item, text: paragraphs.join("\n") };
+    }
+    row -= rows;
+  }
+  return null;
+}
+
+function drawText(ctx, item, color) {
+  let lines = layouts.get(item);
+  if (!lines) layouts.set(item, (lines = linesOf(item)));
+  ctx.font = fontOf(item);
+  ctx.textBaseline = "top";
+  ctx.fillStyle = color;
+  lines.forEach((line, i) => ctx.fillText(line, item.x + padding(item), item.y + padding(item) + (i * LINE + 0.14) * item.size));
+}
+
+export function readableOn(color) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 140 ? "#1e1e1e" : "#f0f0f0";
+}
+
+// Items ------------------------------------------------------------------------
+
+/** Black ink is shown white on dark pages; every other color stays what it is. */
+export const shown = (color, env) => (env.dark && color === BLACK ? "#f0f0f0" : color);
+
+/** `env.linked(id)` returns another open document, for PDFs that lie on a board. */
+export function drawItem(ctx, item, env = {}) {
+  ctx.save();
+  if (item.t === "pen") {
+    ctx.fillStyle = shown(item.c, env);
+    if (item.k === "pencil") ctx.globalAlpha = 0.72;
+    ctx.fill(pathOf(item));
+  } else if (item.t === "marker") {
+    if (env.onPaper !== false && !env.dark) ctx.globalCompositeOperation = "multiply";
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = item.c;
+    ctx.lineWidth = item.w;
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "round";
+    ctx.stroke(pathOf(item));
+  } else if (item.t === "shape") {
+    if (item.f) {
+      ctx.fillStyle = item.f;
+      ctx.globalAlpha = item.mark ? 0.13 : 0.35;
+      ctx.fill(pathOf(item));
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = shown(item.c, env);
+    ctx.lineWidth = item.w0;
+    ctx.lineCap = ctx.lineJoin = "round";
+    if (item.d) ctx.setLineDash([item.w0 * 3, item.w0 * 2.6]);
+    ctx.stroke(pathOf(item));
+  } else if (item.t === "note") {
+    ctx.fillStyle = "rgba(0,0,0,.12)";
+    ctx.beginPath();
+    ctx.roundRect(item.x + 1, item.y + 3, item.w, item.h, 7);
+    ctx.fill();
+    ctx.fillStyle = item.f;
+    ctx.beginPath();
+    ctx.roundRect(item.x, item.y, item.w, item.h, 6);
+    ctx.fill();
+    drawText(ctx, item, item.c);
+  } else if (item.t === "text") {
+    drawText(ctx, item, shown(item.c, env));
+  } else if (item.t === "image") {
+    const bitmap = imageFor(item.file);
+    const part = item.crop ? [item.crop.x, item.crop.y, item.crop.w, item.crop.h] : [];
+    if (bitmap) ctx.drawImage(bitmap, ...part, item.x, item.y, item.w, item.h);
+    else { ctx.fillStyle = "#8883"; ctx.fillRect(item.x, item.y, item.w, item.h); }
+  } else if (item.t === "clip") {
+    drawClip(ctx, item, env);
+  } else if (item.t === "pdf") {
+    drawCard(ctx, item, env);
+  }
+  ctx.restore();
+}
+
+/** A page of a PDF, or a piece of one, that lies on a board or page. */
+function drawClip(ctx, item, env) {
+  const { x, y, w, h } = item;
+  ctx.fillStyle = "rgba(0,0,0,.10)";
+  ctx.fillRect(x + 1, y + 2, w, h);
+  ctx.fillStyle = env.dark ? BOARD.dark : "#fff";
+  ctx.fillRect(x, y, w, h);
+  const picture = pdfPicture(item, w * (env.pixels || 1));
+  if (env.dark) ctx.filter = INVERTED;
+  if (picture) ctx.drawImage(picture, x, y, w, h);
+  ctx.filter = "none";
+  ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
+  ctx.lineWidth = Math.min(1, 1.2 / (env.pixels || 1));
+  ctx.strokeRect(x, y, w, h);
+}
+
+function drawCard(ctx, item, env) {
+  const { x, y, w, h } = item;
+  ctx.fillStyle = "rgba(0,0,0,.14)";
+  ctx.fillRect(x + 1, y + 3, w, h);
+  ctx.fillStyle = env.dark ? BOARD.dark : "#fff";
+  ctx.fillRect(x, y + HEADER, w, h - HEADER);
+  const doc = env.linked?.(item.doc);
+  const page = doc?.pages[Math.min(item.page, doc.pages.length - 1)];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y + HEADER, w, h - HEADER);
+  ctx.clip();
+  if (page) {
+    const scale = w / page.w;
+    ctx.translate(x, y + HEADER);
+    ctx.scale(scale, scale);
+    drawPage(ctx, doc, page, { ...env, onPaper: true, region: null, pixels: (env.pixels || 1) * scale });
+  }
+  ctx.restore();
+  ctx.fillStyle = env.dark ? "#34373b" : "#eef1f5";
+  ctx.fillRect(x, y, w, HEADER);
+  ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = env.dark ? "#e4e6ea" : "#33383f";
+  ctx.font = `14px ${FONT}`;
+  ctx.textBaseline = "middle";
+  let title = doc?.meta.title ?? (doc === false ? "This document was deleted" : "Loading...");
+  while (title.length > 4 && ctx.measureText(title).width > w - 130) title = `${title.replace(/\.\.\.$/, "").slice(0, -1)}...`;
+  ctx.fillText(title, x + 10, y + HEADER / 2);
+  if (doc && doc.pages.length > 1) {
+    ctx.textAlign = "center";
+    ctx.fillText("\u25C0", x + w - 96, y + HEADER / 2);
+    ctx.fillText(`${item.page + 1}/${doc.pages.length}`, x + w - 56, y + HEADER / 2);
+    ctx.fillText("\u25B6", x + w - 16, y + HEADER / 2);
+  }
+}
+
+// Pages --------------------------------------------------------------------------
+
+const RULE = 24;
+
+/** What is printed on a page: lines [x1, y1, x2, y2] and the distance of dots, if any. */
+export function ruling({ w, h, paper }) {
+  const lines = [], across = (y) => lines.push([0, y, w, y]);
+  if (paper === "dots") return { lines, dots: RULE };
+  if (paper === "lined" || paper === "narrow") for (let y = 72; y < h; y += paper === "narrow" ? 18 : RULE) across(y);
+  if (paper === "grid") {
+    for (let y = RULE; y < h; y += RULE) across(y);
+    for (let x = RULE; x < w; x += RULE) lines.push([x, 0, x, h]);
+  }
+  if (paper === "cornell") {
+    // Questions on the left, notes on the right, a summary below
+    const foot = Math.round(h * 0.8), side = Math.round(w * 0.3);
+    for (let y = 96; y < foot; y += RULE) lines.push([side, y, w, y]);
+    lines.push([0, 72, w, 72], [side, 72, side, foot], [0, foot, w, foot]);
+  }
+  if (paper === "music") for (let y = 80; y + 32 < h - 30; y += 84) for (let i = 0; i < 5; i++) lines.push([36, y + i * 8, w - 36, y + i * 8]);
+  if (paper === "planner") {
+    const top = 70, row = (h - top - 30) / 4;
+    for (let i = 0; i <= 4; i++) lines.push([30, top + i * row, w - 30, top + i * row]);
+    lines.push([30, top, 30, h - 30], [w - 30, top, w - 30, h - 30], [w / 2, top, w / 2, h - 30]);
+  }
+  return { lines, dots: 0 };
+}
+
+const PRINTS = new Map(); // finished paths, one for each kind and size of paper
+function printOf(page) {
+  const key = `${page.paper}:${page.w}:${page.h}`;
+  let print = PRINTS.get(key);
+  if (!print) {
+    print = new Path2D();
+    const { lines, dots } = ruling(page);
+    for (const [ax, ay, bx, by] of lines) { print.moveTo(ax, ay); print.lineTo(bx, by); }
+    if (dots) for (let y = dots; y < page.h; y += dots) for (let x = dots; x < page.w; x += dots) print.rect(x - 0.7, y - 0.7, 1.4, 1.4);
+    PRINTS.set(key, print);
+  }
+  return print;
+}
+
+export function drawPaper(ctx, page, env = {}) {
+  const { pixels = 1, dark = false, region } = env;
+  ctx.fillStyle = dark ? BOARD.dark : "#fff";
+  ctx.fillRect(0, 0, page.w, page.h);
+  if (page.pdf) {
+    if (dark) ctx.filter = INVERTED;
+    const picture = pdfPicture(page.pdf, page.w * pixels);
+    if (picture) ctx.drawImage(picture, 0, 0, page.w, page.h);
+    // Very close up, the visible part is rendered on its own to stay sharp
+    if (region && page.w * pixels > SHARPEST * 1.15) {
+      const size = page.w / 4;
+      for (let y = Math.max(0, Math.floor(region.y / size)) * size; y < Math.min(page.h, region.y + region.h); y += size) {
+        for (let x = Math.max(0, Math.floor(region.x / size)) * size; x < Math.min(page.w, region.x + region.w); x += size) {
+          const crop = { x, y, w: Math.min(size, page.w - x), h: Math.min(size, page.h - y) };
+          if (crop.w < 1 || crop.h < 1) continue;
+          const tile = pdfPicture({ ...page.pdf, crop }, crop.w * pixels);
+          if (tile) ctx.drawImage(tile, crop.x, crop.y, crop.w, crop.h);
+        }
+      }
+    }
+    ctx.filter = "none";
+    return;
+  }
+  if (pixels < 0.16 || page.paper === "blank") return;
+  if (page.paper === "dots") {
+    ctx.fillStyle = dark ? "#5a6470" : "#b9c2cc";
+    ctx.fill(printOf(page));
+  } else {
+    ctx.strokeStyle = dark ? "#3a424b" : "#d3dee9";
+    ctx.lineWidth = 0.7;
+    ctx.stroke(printOf(page));
+  }
+}
+
+/** One page with everything on it, at the origin of the context. */
+export function drawPage(ctx, doc, page, env = {}) {
+  drawPaper(ctx, page, env);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, page.w, page.h);
+  ctx.clip();
+  for (const item of doc.items) {
+    if (item.p === page.id && !env.hidden?.has(item.id) && (!env.region || intersects(boundsOf(item), env.region))) drawItem(ctx, item, env);
+  }
+  ctx.restore();
+}
+
+function drawGrid(ctx, region, scale, dark) {
+  let step = 24;
+  while (step * scale < 16) step *= 4;
+  const size = 1.6 / scale;
+  ctx.fillStyle = dark ? "rgba(255,255,255,.22)" : "rgba(0,0,0,.22)";
+  ctx.beginPath();
+  for (let y = Math.floor(region.y / step) * step; y < region.y + region.h; y += step) {
+    for (let x = Math.floor(region.x / step) * step; x < region.x + region.w; x += step) ctx.rect(x, y, size, size);
+  }
+  ctx.fill();
+}
+
+export const background = (doc, env) => (doc?.isBoard ? BOARD : CANVAS)[env.dark ? "dark" : "light"];
+
+/**
+ * Paint what is visible. `view` maps world units to pixels of the context:
+ * pixel = world * scale + offset. With `env.area` (in pixels), only that part is painted.
+ */
+export function drawScene(ctx, doc, view, width, height, env = {}) {
+  const area = env.area || { x: 0, y: 0, w: width, h: height };
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  ctx.rect(area.x, area.y, area.w, area.h);
+  ctx.clip();
+  paintScene(ctx, doc, view, area, env);
+  ctx.restore();
+}
+
+function paintScene(ctx, doc, view, area, env) {
+  ctx.fillStyle = background(doc, env);
+  ctx.fillRect(area.x, area.y, area.w, area.h);
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+  const region = { x: (area.x - view.x) / view.scale, y: (area.y - view.y) / view.scale, w: area.w / view.scale, h: area.h / view.scale };
+  const details = { ...env, pixels: view.scale };
+  if (doc.isBoard) {
+    if (env.grid !== false) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark);
+    const near = grow(region, 8);
+    for (const item of doc.items) if (!env.hidden?.has(item.id) && intersects(boundsOf(item), near)) drawItem(ctx, item, details);
+    return;
+  }
+  for (const page of doc.pages) {
+    const rect = doc.rects.get(page.id);
+    if (!intersects(grow(rect, 4), region)) continue;
+    ctx.fillStyle = "rgba(0,0,0,.09)";
+    ctx.fillRect(rect.x - 1, rect.y, rect.w + 2, rect.h + 3);
+    ctx.save();
+    ctx.translate(rect.x, rect.y);
+    drawPage(ctx, doc, page, { ...details, region: grow({ x: region.x - rect.x, y: region.y - rect.y, w: region.w, h: region.h }, 4) });
+    ctx.restore();
+  }
+}
+
+/** Small picture of the first page or the whole board. */
+export async function thumbnail(doc, env, width = 320, height = 420) {
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [width, height];
+  const ctx = canvas.getContext("2d");
+  const box = doc.isBoard ? doc.extent() && grow(doc.extent(), 40) : doc.rects.get(doc.pages[0].id);
+  const first = doc.isBoard ? null : doc.pages[0];
+  if (first?.pdf) await preparePdfPicture(first.pdf, width);
+  await loadImages(doc.itemsOn(first?.id));
+  const near = doc.isBoard && box ? Math.min(width / box.w, 1) : 1;
+  for (const clip of doc.itemsOn(first?.id).filter((i) => i.t === "clip").slice(0, 60)) await preparePdfPicture(clip, clip.w * near).catch(() => {});
+  if (!box) {
+    ctx.fillStyle = background(doc, env);
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    const scale = doc.isBoard ? Math.min(width / box.w, height / box.h, 1) : width / box.w;
+    const view = { scale, x: width / 2 - (box.x + box.w / 2) * scale, y: doc.isBoard ? height / 2 - (box.y + box.h / 2) * scale : 0 };
+    drawScene(ctx, doc, view, width, height, env);
+  }
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+}

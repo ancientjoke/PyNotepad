@@ -1,0 +1,30 @@
+// Line icons, 24 x 24.
+const PATHS = {
+  line: "M5 19L19 5", arrow: "M5 19L19 5M11 5h8v8", rect: "M4 6h16v12H4z", ellipse: "M12 6c5 0 8.5 2.7 8.5 6s-3.5 6-8.5 6-8.5-2.7-8.5-6S7 6 12 6", triangle: "M12 5l8.5 14h-17z", axes: "M12 21V3M9 6l3-3 3 3M3 12h18M18 9l3 3-3 3",
+  back: "M15 5l-7 7 7 7", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5", plus: "M12 5v14M5 12h14",
+  more: "M12 5.5v.01M12 12v.01M12 18.5v.01", undo: "M8 5L4 9l4 4M4 9h10a5.5 5.5 0 010 11h-3", redo: "M16 5l4 4-4 4M20 9H10a5.5 5.5 0 000 11h3",
+  pen: "M4 20l1.2-4.6L16.5 4.1a1.6 1.6 0 012.3 0l1.1 1.1a1.6 1.6 0 010 2.3L8.6 18.8 4 20zM14.5 6.2l3.3 3.3",
+  marker: "M9 14.5L17 4.5l3.5 3-8.5 9.5zM9 14.5l3 2.5-2 2.5H6l3-5zM4 21h16", eraser: "M9 19.5l-5-5a1.5 1.5 0 010-2.1L12.4 4a1.5 1.5 0 012.1 0l5 5a1.5 1.5 0 010 2.1L11 19.5zM8.2 8.2l7.1 7.1M9 19.5h11",
+  lasso: "M12 4.5c-4.7 0-8.5 2.5-8.5 5.8s3.8 5.8 8.5 5.8 8.5-2.5 8.5-5.8S16.7 4.5 12 4.5M7.5 15.3c-1.6.5-2.2 2-1.2 3s2.7.3 2.4 2.7",
+  shape: "M4 4.5h9v9H4zM15.5 9.7a5.4 5.4 0 11-6 6", text: "M5 7V5h14v2M12 5v14M9.5 19h5", note: "M5 4.5h14v9.5l-5.5 5.5H5zM19 14h-5.5v5.5",
+  snip: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z", hand: "M8 12V6.5a1.4 1.4 0 012.8 0V11M10.8 10.5V4.8a1.4 1.4 0 012.8 0V11M13.6 11V6a1.4 1.4 0 012.8 0v6M16.4 12V8.5a1.4 1.4 0 012.8 0V14c0 4-2.5 7-6.5 7-3.2 0-4.8-1.6-6.2-4.3L4.3 13c-.7-1.5 1.2-2.5 2.2-1.2L8 14",
+  laser: "M12 12h.01M12 4v3M12 17v3M4 12h3M17 12h3M6.5 6.5l2 2M15.5 15.5l2 2M17.5 6.5l-2 2M8.5 15.5l-2 2",
+  search: "M10.5 4.5a6 6 0 100 12 6 6 0 000-12zM15 15l5 5", pages: "M5 3.5h9v13H5zM9 20.5h10v-13", split: "M4 5h16v14H4zM12 5v14", single: "M4 5h16v14H4z",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15 9.5h.01", camera: "M4 8h4l1.5-2.5h5L16 8h4v11H4zM12 10a3.3 3.3 0 100 6.6 3.3 3.3 0 000-6.6",
+  pdf: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 15.5h6", board: "M3.5 5h17v11h-17zM12 16v2M8.5 20.5L12 18l3.5 2.5", notebook: "M6 3.5h13v17H6zM9.5 3.5v17M4 7.5h3M4 12h3M4 16.5h3",
+  folder: "M3.5 6h6l2 2.5h9V19h-17z", star: "M12 4l2.4 5.2 5.6.7-4.2 3.9 1.1 5.6L12 16.6l-4.9 2.8 1.1-5.6L4 9.9l5.6-.7z", trash: "M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13M10.5 10.5v6M13.5 10.5v6",
+  all: "M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z", settings: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h9M17 17h3M15 15v4",
+  mic: "M12 4a2.5 2.5 0 00-2.5 2.5v5a2.5 2.5 0 005 0v-5A2.5 2.5 0 0012 4zM6.5 11.5a5.5 5.5 0 0011 0M12 17v3.5", box: "M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5", dot: "M5 7h.01M5 12h.01M5 17h.01M9 7h11M9 12h11M9 17h11",
+  import: "M12 4v11M8 11l4 4 4-4M5 19.5h14", select: "M4 6l1.5 1.5L8 5M4 12.5L5.5 14 8 11.5M4 19l1.5 1.5L8 18M11 6.5h9M11 13h9M11 19.5h9", fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+};
+
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("icon");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", PATHS[name]);
+  svg.append(path);
+  return svg;
+}

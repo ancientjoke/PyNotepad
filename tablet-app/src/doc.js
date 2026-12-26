@@ -1,0 +1,204 @@
+// A document: pages stacked below each other, or one endless board.
+// Items on pages use page coordinates, items on boards use board coordinates.
+
+import { contains, uid, union } from "./geometry.js";
+import { boundsOf, packed } from "./ink.js";
+
+export const GAP = 26;
+export const A4 = { w: 595, h: 842 };
+export const PAPERS = {
+  lined: "Lined", narrow: "Narrow lines", grid: "Grid", dots: "Dots", blank: "Blank", cornell: "Cornell notes", music: "Music", planner: "Week planner",
+};
+const UNDO_LIMIT = 200;
+
+export const newPage = (paper = "lined", size = A4) => ({ id: uid(), w: size.w, h: size.h, paper });
+
+export const newContent = (kind, paper = "lined") => ({
+  layout: kind === "board" ? "board" : "pages",
+  pages: kind === "board" ? [] : [newPage(paper)],
+  items: [],
+});
+
+export class Doc {
+  constructor(meta, content) {
+    this.meta = meta;
+    this.layout = content.layout;
+    this.pages = content.pages;
+    this.items = content.items.map((item) => (item.pts && !(item.pts instanceof Float32Array) ? { ...item, pts: packed(item.pts) } : item));
+    this.view = content.view || null;
+    this.writing = content.writing || {}; // recognised handwriting: page id -> [{ text, box }]
+    this.texts = content.texts || {}; // text of imported PDF pages: page id -> text
+    this.marks = content.marks || []; // bookmarked page ids
+    this.audio = content.audio || []; // recordings: { id, file, name, length, at }
+    this.undoStack = [];
+    this.redoStack = [];
+    this.listeners = new Set();
+    this.arrange();
+  }
+
+  get content() {
+    const { layout, pages, items, view, writing, texts, marks, audio } = this;
+    return { layout, pages, items, view, writing, texts, marks, audio };
+  }
+
+  get isBoard() {
+    return this.layout === "board";
+  }
+
+  /** Where each page lies: one below the other, centered. */
+  arrange() {
+    this.rects = new Map();
+    let y = 0;
+    for (const page of this.pages) {
+      this.rects.set(page.id, { x: -page.w / 2, y, w: page.w, h: page.h });
+      y += page.h + GAP;
+    }
+  }
+
+  origin(pageId) {
+    return this.rects.get(pageId) || { x: 0, y: 0 };
+  }
+
+  pageAt(x, y) {
+    return this.pages.find((p) => contains(this.rects.get(p.id), x, y)) || null;
+  }
+
+  /** The page at a height, even if the point is next to it or in a gap. */
+  nearestPage(y) {
+    return this.pages.find((p) => y < this.rects.get(p.id).y + p.h + GAP / 2) || this.pages[this.pages.length - 1] || null;
+  }
+
+  itemsOn(pageId) {
+    return this.items.filter((item) => (item.p || null) === (pageId || null));
+  }
+
+  worldBounds(item) {
+    const b = boundsOf(item), o = this.origin(item.p);
+    return { x: b.x + o.x, y: b.y + o.y, w: b.w, h: b.h };
+  }
+
+  /** Everything there is, in world coordinates. */
+  extent() {
+    let box = null;
+    for (const rect of this.rects.values()) box = union(box, rect);
+    if (this.isBoard) for (const item of this.items) box = union(box, this.worldBounds(item));
+    return box;
+  }
+
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  changed(info = {}) {
+    this.meta.modified = Date.now();
+    this.meta.pages = this.pages.length;
+    this.listeners.forEach((listener) => listener(info));
+  }
+
+  /** Make a change that can be undone. */
+  apply(change, info) {
+    const before = { items: this.items, pages: this.pages };
+    this.items = change.items ?? this.items;
+    this.pages = change.pages ?? this.pages;
+    if (this.items === before.items && this.pages === before.pages) return;
+    this.undoStack.push({ before, after: { items: this.items, pages: this.pages } });
+    if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+    this.redoStack = [];
+    if (change.pages) this.arrange();
+    this.changed(info);
+  }
+
+  add(items, info) {
+    this.apply({ items: [...this.items, ...items] }, info);
+  }
+
+  replace(changes) {
+    this.apply({ items: this.items.map((item) => changes.get(item.id) ?? item) });
+  }
+
+  remove(ids) {
+    this.apply({ items: this.items.filter((item) => !ids.has(item.id)) });
+  }
+
+  step(from, to, state) {
+    const entry = from.pop();
+    if (!entry) return false;
+    to.push(entry);
+    ({ items: this.items, pages: this.pages } = entry[state]);
+    this.arrange();
+    this.changed({ history: true });
+    return true;
+  }
+
+  undo() {
+    return this.step(this.undoStack, this.redoStack, "before");
+  }
+
+  redo() {
+    return this.step(this.redoStack, this.undoStack, "after");
+  }
+
+  addPage(after, paper, size) {
+    const index = after ? this.pages.findIndex((p) => p.id === after) + 1 : this.pages.length;
+    const model = this.pages[Math.max(0, index - 1)] || { ...A4, paper: "lined" };
+    const page = newPage(paper || model.paper || "blank", size || model);
+    this.apply({ pages: [...this.pages.slice(0, index), page, ...this.pages.slice(index)] });
+    return page;
+  }
+
+  copyPage(id) {
+    const index = this.pages.findIndex((p) => p.id === id), copy = { ...this.pages[index], id: uid() };
+    const items = this.itemsOn(id).map((item) => ({ ...item, id: uid(), p: copy.id }));
+    this.texts = { ...this.texts, [copy.id]: this.texts[id] };
+    this.apply({ pages: [...this.pages.slice(0, index + 1), copy, ...this.pages.slice(index + 1)], items: [...this.items, ...items] });
+  }
+
+  removePage(id) {
+    if (this.pages.length < 2) return false;
+    this.apply({ pages: this.pages.filter((p) => p.id !== id), items: this.items.filter((item) => item.p !== id) });
+    return true;
+  }
+
+  movePage(id, step) {
+    const pages = this.pages.slice();
+    const from = pages.findIndex((p) => p.id === id), to = from + step;
+    if (from < 0 || to < 0 || to >= pages.length) return;
+    pages.splice(to, 0, ...pages.splice(from, 1));
+    this.apply({ pages });
+  }
+
+  setPaper(id, paper) {
+    this.apply({ pages: this.pages.map((p) => (p.id === id ? { ...p, paper } : p)) });
+  }
+
+  /** Text that search should find. */
+  searchText() {
+    const typed = this.items.filter((i) => i.text || i.words).map((i) => i.text || i.words);
+    const written = Object.values(this.writing).flat().map((line) => line.text);
+    return [...typed, ...written, ...Object.values(this.texts)].join("\n").slice(0, 400000);
+  }
+
+  /** Where a word occurs: [{ page, box, text }], from the first page to the last. */
+  find(query) {
+    const wanted = query.trim().toLowerCase(), results = [];
+    if (!wanted) return results;
+    const snippet = (text) => {
+      const at = text.toLowerCase().indexOf(wanted), start = Math.max(0, at - 24);
+      return (start ? "..." : "") + text.slice(start, at + wanted.length + 40).replace(/\s+/g, " ");
+    };
+    for (const page of this.isBoard ? [null] : this.pages) {
+      const id = page?.id ?? null;
+      for (const item of this.itemsOn(id)) {
+        const text = item.text || item.words; // words: what a piece of a PDF says
+        if (text?.toLowerCase().includes(wanted)) results.push({ page: id, box: boundsOf(item), text: snippet(text) });
+      }
+      for (const line of this.writing[id ?? "board"] || []) {
+        if (line.text.toLowerCase().includes(wanted)) results.push({ page: id, box: line.box, text: snippet(line.text) });
+      }
+      const text = this.texts[id];
+      if (text?.toLowerCase().includes(wanted)) results.push({ page: id, box: null, text: snippet(text) });
+    }
+    return results;
+  }
+}

@@ -146,6 +146,12 @@ The program is in the `dist` folder. For a Mac icon, put a `notepadplusplusplus.
 
 ---
 
+## Android Tablet
+
+There is an app for Android tablets in [`tablet-app`](tablet-app/README.md): handwriting, PDFs, and pages or snippets of PDFs on endless whiteboards.
+
+---
+
 ## Preview
 
 windows preview

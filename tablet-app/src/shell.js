@@ -1,0 +1,95 @@
+// What the Android app around this page can do. In a browser, plain web features
+// take over, so everything except handwriting recognition also works there.
+
+const native = window.NppShell;
+const replies = new Map();
+let counter = 0;
+
+export const isApp = Boolean(native);
+export const canRecognize = () => Boolean(native?.canRecognize?.());
+
+/** Called by the app when it has an answer. */
+window.nppReply = (id, ok, value) => {
+  const reply = replies.get(id);
+  replies.delete(id);
+  if (ok) reply?.resolve(value);
+  else reply?.reject(new Error(value));
+};
+
+function ask(method, ...args) {
+  return new Promise((resolve, reject) => {
+    const id = String(++counter);
+    replies.set(id, { resolve, reject });
+    native[method](id, ...args);
+  });
+}
+
+/** Strokes are [[x, y], ...] lists of one line of writing. */
+export const recognizeLine = (language, strokes, height) => ask("recognize", language, JSON.stringify(strokes), height);
+export const languageReady = (language) => ask("languageReady", language);
+export const downloadLanguage = (language) => ask("downloadLanguage", language);
+export const languages = () => (native?.languages ? JSON.parse(native.languages()) : []);
+
+function base64(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/** Collects a file piece by piece, then saves or shares it. */
+export class FileWriter {
+  constructor(name, type) {
+    this.name = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 120) || "file";
+    this.type = type;
+    this.parts = [];
+    if (native) this.token = native.beginFile(this.name);
+  }
+
+  write(bytes) {
+    if (!native) this.parts.push(bytes.slice());
+    else for (let i = 0; i < bytes.length; i += 0x60000) native.writeFile(this.token, base64(bytes.subarray(i, i + 0x60000)));
+  }
+
+  /** `how` is "save" or "share". Resolves to false if the user changed their mind. */
+  async finish(how = "save") {
+    if (native) return (await ask("finishFile", this.token, this.type, how)) === "done";
+    const blob = new Blob(this.parts, { type: this.type });
+    const file = new File([blob], this.name, { type: this.type });
+    if (how === "share" && navigator.canShare?.({ files: [file] })) {
+      return navigator.share({ files: [file] }).then(() => true, () => false);
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = this.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    return true;
+  }
+
+  cancel() {
+    this.parts = [];
+    if (native) native.cancelFile(this.token);
+  }
+}
+
+export function copyText(text) {
+  if (native) native.copyText(text);
+  else navigator.clipboard?.writeText(text).catch(() => {});
+}
+
+export async function shareText(title, text) {
+  if (native) native.shareText(title, text);
+  else if (navigator.share) await navigator.share({ title, text }).catch(() => {});
+  else copyText(text);
+}
+
+/** Files that were opened with this app from somewhere else. */
+export async function incomingFiles() {
+  if (!native) return [];
+  const files = [];
+  for (const { url, name, type } of JSON.parse(native.takeIncoming())) {
+    const response = await fetch(url);
+    if (response.ok) files.push(new File([await response.blob()], name, { type }));
+  }
+  return files;
+}

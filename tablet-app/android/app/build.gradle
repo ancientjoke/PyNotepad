@@ -1,0 +1,41 @@
+plugins { id "com.android.application" version "8.7.3" }
+
+// Your own key signs the app, see README. Without one, a test key is used.
+def key = new Properties()
+def keyFile = rootProject.file("key.properties")
+if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace "app.notepadppp.tablet"
+    compileSdk 34
+    defaultConfig {
+        applicationId "app.notepadppp.tablet"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a", "x86_64" }
+    }
+    signingConfigs {
+        if (keyFile.exists()) own {
+            storeFile rootProject.file(key.storeFile)
+            storePassword key.password
+            keyAlias key.alias
+            keyPassword key.password
+        }
+    }
+    buildTypes { release { signingConfig keyFile.exists() ? signingConfigs.own : signingConfigs.debug } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets { main { assets.srcDirs = [layout.buildDirectory.dir("web").get().asFile] } }
+    lint { checkReleaseBuilds false }
+}
+
+// The web part goes into the app as it is
+def web = tasks.register("copyWeb", Copy) {
+    from rootProject.file("../www")
+    into layout.buildDirectory.dir("web/www")
+    doFirst { if (!rootProject.file("../www/index.html").exists()) throw new GradleException("Run 'npm run build' first.") }
+}
+tasks.named("preBuild") { dependsOn web }
+
+dependencies { implementation "com.google.mlkit:digital-ink-recognition:18.1.0" }

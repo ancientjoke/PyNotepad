@@ -1,0 +1,19 @@
+{
+  "name": "notepadppp-tablet",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Notepad+++ for tablets: handwriting, PDFs and infinite whiteboards",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node tests/run.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "4.10.38"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

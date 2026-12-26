@@ -1,0 +1,61 @@
+# Notepad+++ for Android tablets
+
+Handwritten notes, PDFs and endless whiteboards. Everything is stored on the tablet.
+
+## Install
+
+1. Copy `Notepad+++.apk` to the tablet and tap it.
+2. Android asks whether this source may install apps. Allow it.
+
+It needs Android 8 or newer. To update, install a newer `.apk` over it; your notes stay.
+Removing the app deletes the notes, so make a backup now and then: *View > Settings > Back Up Everything*.
+
+## What it can do
+
+**Write**
+- Ballpoint, fountain pen, brush and pencil, with pressure. The palm is ignored while the pen is in use.
+- Hold the pen still at the end of a line, circle, triangle or rectangle to get a clean shape.
+- Scribble over something to delete it. Tap with two fingers to undo, with three to redo.
+- Marker (with a straight mode), two kinds of eraser, lasso, shapes, axes, typed text, checklists, sticky notes, a pointer for presenting.
+- Paper: lined, narrow, grid, dots, blank, Cornell, music, week planner.
+
+**PDFs on a whiteboard**
+- *Insert > PDF: pages or snippets*. Choose one or several PDFs, then tap the pages you want or type `1-3, 7`.
+- Under *Snippets*, drag over the parts you need. Only the pages you use are stored, not the whole file.
+- *Whole PDF* puts a card on the board. *Open* it, write in it, go back: the changes are on the card.
+- In an open PDF, the *Snippet* tool copies a part or sends it to a whiteboard, with your notes on it. *Open Its PDF* leads back to the page.
+- Pieces can be cropped, arranged in a grid, row or column, and locked. They stay sharp when you zoom in, and their text can be searched.
+
+**Everything else**
+- Handwriting to text, and search in handwriting. The language is downloaded once (about 20 MB); after that it works offline.
+- Record sound while you write. Select something you wrote and tap *Play* to hear what was said at that moment.
+- Two documents side by side, folders, favorites, trash, dark pages.
+- Save or share as PDF, picture or text. In other apps, share a PDF to Notepad+++.
+
+## Build it
+
+You need Node 20, a JDK 17 or newer, Gradle 8.9 or newer, and the Android SDK (platform 34) with `ANDROID_HOME` set.
+
+```bash
+npm install && npm test
+```
+
+```bash
+cd android && gradle assembleRelease
+```
+
+The app is in `android/app/build/outputs/apk/release`.
+
+Android only accepts an update that is signed with the same key as the installed app. Put your `notepadppp.keystore` and `key.properties` into `android/` before building. Both are ignored by git: never publish them.
+
+## How it is made
+
+| Part | Where |
+|---|---|
+| Drawing, erasing, shapes | `src/ink.js`, `src/editor.js` |
+| Painting | `src/render.js`, `src/pdf.js` |
+| Pieces of PDFs | `src/clips.js`, `src/picker.js` |
+| Screens | `src/library.js`, `src/workspace.js`, `src/app.js` |
+| PDF export, backup | `src/export.js` |
+| Android: files, camera, handwriting | `android/app/src/main/java` |
+| Tests in a real browser | `tests/` |
