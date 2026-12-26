@@ -23,12 +23,14 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 - Sticky notes, text, checklists, shapes, frames, arrows between cards, *Spread All Pages*, export to PDF or PNG.
 - Collect excerpts: send selected text or a snipped area of a PDF (`S`) to the board. Each one links back to the exact spot it came from.
 - *Present* (`Shift+F11`) flies from frame to frame in full screen. `L` turns the mouse into a laser pointer.
+- Group cards (`Ctrl+Alt+G`) or lock them in place (`Ctrl+Shift+L`).
 - Cards line up with their neighbours while you move them, and a small map shows where you are.
 
 **PDFs**
 - Pen, text marker, shapes, text boxes, sticky notes, eraser (whole drawing or only what it touches), lens.
 - Select text to copy, highlight, underline or strike it out. Search, outline, thumbnails, list of all notes.
 - Five pens on the keys `1` to `5`; right-click one to replace it with the current pen.
+- *Dark Pages* (`Ctrl+Shift+D`) for reading at night. Colors stay what they are.
 - Bookmarks (`Ctrl+F2`, then `F2` for the next one).
 - Insert empty, lined or grid pages, or start an empty notebook.
 - Annotations save themselves. The PDF file stays clean; *Export* writes a copy with everything drawn in.
@@ -37,6 +39,7 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 - Link any folder on your computer, or import files and folders into collections.
 - Select many files or whole folders to open, move, copy, rename, tag, favorite, merge, trash or put on a whiteboard.
 - Annotations follow a file when it is moved or renamed.
+- *Back Up Everything* writes files, boards, annotations and tags into one zip. Restoring works on another computer, too.
 - Search by name, by `#tag`, or inside all files (`Ctrl+Shift+F`).
 
 **Documents**
@@ -57,7 +60,7 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 - The *Document* panel (`F10`) shows pages, headings, functions or frames of whatever is open.
 - Smooth zooming, scrolling and page turns. Switch them off with *View > Smooth Transitions*.
 
-`Ctrl+K` opens any file or command by name. `F1` lists all shortcuts.
+`Ctrl+,` opens the settings. `Ctrl+K` opens any file or command by name. `F1` lists all shortcuts.
 
 ## Windowns Installation 1/2
 
@@ -86,29 +89,26 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 
 ---
 
-## Build a Standalone .exe App
+## Build the .exe
 
-1. **Install PyInstaller and Pillow**
+1. **Double-click `build_exe.bat`**
 
-	```powershell
-	pip install pyinstaller pillow
-	```
+	It sets up everything it needs, builds the program and opens the folder with it. The first time takes a few minutes.
 
-2. **Build the executable app**
+	- Output: `dist\Notepad+++.exe`, a single file that runs without Python. Pin it to the taskbar.
+	- `build_exe.bat --folder` builds a folder instead of a single file, which starts faster.
+	- Run it again at any time to build from the newest code.
 
-	```powershell
-	pyinstaller --noconfirm --onefile --windowed --name "Notepad+++" --icon notepadplusplusplus.ico --add-data "notepadplusplusplus.png;." main.py
-	```
+2. **Update it without building again**
 
-	- Output: `dist\Notepad+++.exe`
-	- If the icon does not show, ensure notepadplusplusplus.ico is valid and in the project root, alternatively whatever .ico image u choose
-	- `--windowed` removes the console window; omit it for debug output, if choosing to modify the app
+	The code inside the .exe can be replaced. In the program choose *Help > Update* and pick
 
-3. **Run the app**
-	located in dist folder as .exe file, pin to taskbar
-	```powershell
-	.\dist\Notepad+++.exe
-	```
+	- a zip file of the project (GitHub: *Code > Download ZIP*), or
+	- your own folder with the code. With *Look for new code in this folder on every start*, the program offers the update by itself after a `git pull` or an edit.
+
+	New code is checked first. If it does not start, the version before it comes back on its own, and *Go Back* does the same by hand.
+	You only need to build again when new code needs a library that is not in the .exe yet; the program tells you so.
+
 ---
 
 ## Mac Installation 2/2
@@ -136,29 +136,14 @@ PDF annotation, whiteboards, notes and a small code editor in one app, built wit
 
 ---
 
-## Build a Standalone .app
+## Build a Standalone App
 
-1. **Install PyInstaller and Pillow**
+```bash
+python3 build_exe.py
+```
 
-	```bash
-	pip install pyinstaller pillow
-	```
+The program is in the `dist` folder. For a Mac icon, put a `notepadplusplusplus.icns` next to the `.ico` first. Updating works as described for the .exe.
 
-2. **Build the app bundle**
-
-	```bash
-	pyinstaller --noconfirm --onefile --windowed --name "Notepad+++" --icon notepadplusplusplus.icns --add-data "notepadplusplusplus.png:." main.py
-	```
-	- For a proper Mac icon, use a `.icns` file. Convert your icon if needed with `iconutil` or online tools
-	- `--windowed` removes the terminal window , omit for debug output
-
-3. **Run the app**
-
-	located in dist folder as Notepad+++ file, pin to taskbar
-	```bash
-	./dist/Notepad+++
-	```
- 
 ---
 
 ## Preview

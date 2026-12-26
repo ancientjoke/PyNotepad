@@ -56,10 +56,11 @@ from core.ink import (
     erase_items,
     simplify_points,
 )
-from core.page_image import PageImage, PageImageCache
+from core.page_image import DARK_PAPER, PageImage, PageImageCache
 from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
 from ui import motion
 from ui.clipboard import clipboard_data
+from ui.dialogs.settings_dialog import setting
 from ui.editor_base import EditorBase
 from ui.tool_state import SHAPES
 
@@ -274,6 +275,10 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         return self._zoom
 
     @property
+    def dark_pages(self) -> bool:
+        return self._tools.dark_pages
+
+    @property
     def view_mode(self) -> str:
         return self._mode
 
@@ -302,7 +307,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         state = self._services["library"].view_state(self._session.path)
         self._zoom = min(max(state.get("zoom") or 1.0, self.MIN_ZOOM), self.MAX_ZOOM)
         self._rotation = state.get("rotation", 0)
-        self._mode = state.get("mode") or "single"
+        self._mode = state.get("mode") or setting("Pdf/mode")
         wanted = page if page is not None else state.get("page", 0)
         self._page = max(0, min(wanted, self.page_count - 1))
         self._relayout()
@@ -314,9 +319,17 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             self.verticalScrollBar().setValue(int(self._tops[self._page]) - MARGIN)
         # The final size is known only once the tab is shown
         QTimer.singleShot(0, lambda: self._restore_scroll(state if restore_scroll else None))
+        if not state and page is None:
+            QTimer.singleShot(0, self._apply_first_zoom)
         self.page_changed.emit(self._page, self.page_count)
         self.zoom_changed.emit(self._zoom)
         return True
+
+    def _apply_first_zoom(self) -> None:
+        """Preferred size of a PDF that is opened for the first time."""
+        if self._session is not None:
+            {"width": self.fit_width, "page": self.fit_page}.get(setting("Pdf/zoom"), lambda: None)()
+            self._zoom_glide.finish()
 
     def _restore_scroll(self, state: Optional[Dict]) -> None:
         if self._session is None:
@@ -928,7 +941,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             self._paint_lens(painter)
             painter.end()
             return
-        show_ink = self._tools.drawings_visible
+        show_ink, dark = self._tools.drawings_visible, self._tools.dark_pages
         skip = tuple(self._preview)
         if self._editing:
             skip += (self._editing[1].uid,)
@@ -940,15 +953,15 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
             painter.fillRect(rect.translated(4, 4), QColor(0, 0, 0, 60))
             image = self._images.get(page)
             if image is not None and image.rotation == self._rotation:
-                pixmap = image.pixmap(show_ink, skip)
+                pixmap = image.pixmap(show_ink, skip, dark)
                 painter.drawPixmap(rect, pixmap, QRectF(pixmap.rect()))
             else:
-                painter.fillRect(rect, QColor(255, 255, 255))
+                painter.fillRect(rect, QColor(DARK_PAPER, DARK_PAPER, DARK_PAPER) if dark else QColor(255, 255, 255))
             stale = stale or not self._is_current(page, image)
             transform = self._transform(page)
             detail = self._detail
             if detail and detail[0] == (page, self._zoom * self.devicePixelRatioF(), self._rotation):
-                pixmap = detail[2].pixmap(show_ink, skip)
+                pixmap = detail[2].pixmap(show_ink, skip, dark)
                 painter.drawPixmap(transform.mapRect(detail[1]), pixmap, QRectF(pixmap.rect()))
             self._paint_overlays(painter, page, transform)
         if stale:
@@ -982,10 +995,10 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         painter.save()
         painter.setTransform(transform, True)
         if self._press_page == page and self._live is not None:
-            self._live.paint(painter, multiply=True)
+            self._paint_moving(painter, self._live)
         if self._selection_page == page:
             for item in self._preview.values():
-                item.paint(painter, multiply=True)
+                self._paint_moving(painter, item)
         painter.restore()
         if self._selection_page == page:
             self._paint_selection(painter, transform)
@@ -993,6 +1006,13 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
                 painter.setPen(QPen(SELECTION_COLOR, 1))
                 painter.setBrush(QColor(0, 120, 212, 40))
                 painter.drawRect(transform.mapRect(self._band))
+
+    def _paint_moving(self, painter: QPainter, item: InkItem) -> None:
+        """A drawing that is not part of the page picture yet."""
+        if self._tools.dark_pages:
+            item.for_dark_paper().paint(painter)
+        else:
+            item.paint(painter, multiply=True)
 
     @staticmethod
     def _paint_ribbon(painter: QPainter, page: QRectF) -> None:
@@ -1037,7 +1057,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         if image is None or image.rotation != self._rotation:
             image = self._render_now(self._page)
         painter.fillRect(QRectF(0, 0, panel.left() - 10, self.viewport().height()), QColor(50, 50, 50))
-        pixmap = image.pixmap(self._tools.drawings_visible)
+        pixmap = image.pixmap(self._tools.drawings_visible, dark=self._tools.dark_pages)
         painter.drawPixmap(thumb, pixmap, QRectF(pixmap.rect()))
         painter.setPen(QPen(QColor(100, 100, 100), 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1059,7 +1079,7 @@ class ViewerWidget(EditorBase, QAbstractScrollArea):
         key = (self._page, self._rotation, scale, round(clip.x(), 1), round(clip.y(), 1), round(clip.width(), 1))
         if self._lens_image is None or self._lens_image[0] != key:
             self._lens_image = (key, PageImage(self._session, self._page, scale, self._rotation, clip))
-        pixmap = self._lens_image[1].pixmap(self._tools.drawings_visible)
+        pixmap = self._lens_image[1].pixmap(self._tools.drawings_visible, dark=self._tools.dark_pages)
         shown = QRectF(0, 0, seen.width() * lens, seen.height() * lens)
         shown.moveCenter(panel.center())
         painter.drawPixmap(shown, pixmap, QRectF(pixmap.rect()))

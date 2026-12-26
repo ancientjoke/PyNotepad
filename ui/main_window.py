@@ -8,6 +8,7 @@ be rearranged freely, saved under a name and reset.
 
 from __future__ import annotations
 import json
+import sqlite3
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -21,9 +22,12 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QInputDialog,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QStackedWidget,
     QStatusBar,
@@ -33,6 +37,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+import updater
 from core.filetypes import BOARD, BOARD_SUFFIX, IMAGE, NOTE, OPEN_FILTER, PDF, kind_of, looks_like_text
 from core.pdf_session import create_notebook, write_atomic
 from services.library_service import remap_path, unique_path, valid_name
@@ -47,6 +52,8 @@ from ui.dialogs.history_dialog import HistoryDialog
 from ui.dialogs.quick_open import QuickOpenDialog
 from ui.dialogs.replace_dialog import ReplaceDialog
 from ui.dialogs.search_dialog import SearchDialog
+from ui.dialogs.settings_dialog import SettingsDialog
+from ui.dialogs.update_dialog import UpdateDialog
 from ui.document_panel import DocumentPanel
 from ui.editor_base import DraftMixin
 from ui.latex import LatexUnavailable, render_latex
@@ -115,6 +122,7 @@ class MainWindow(QMainWindow):
         self._replace_dialog: Optional[ReplaceDialog] = None
         self._search_dialog: Optional[SearchDialog] = None
         self._shutting_down = False
+        self.restart_requested = False
         self._sync_timer = QTimer(self)
         self._sync_timer.setSingleShot(True)
         self._sync_timer.timeout.connect(self._sync_ui)
@@ -169,8 +177,13 @@ class MainWindow(QMainWindow):
     def _build_start_page(self) -> QWidget:
         """Shown while nothing is open."""
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer = QVBoxLayout(page)
+        column = QWidget()
+        column.setFixedWidth(440)
+        outer.addStretch()
+        outer.addWidget(column, 0, Qt.AlignmentFlag.AlignHCenter)
+        outer.addStretch()
+        layout = QVBoxLayout(column)
         title = bold_label("Drop PDFs, documents or folders here", 14)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setMargin(12)
@@ -181,10 +194,29 @@ class MainWindow(QMainWindow):
             ("New Python File", lambda: self.new_code(".py")), ("New C File", lambda: self.new_code(".c")),
         ):
             button = QPushButton(text)
-            button.setMinimumWidth(220)
             button.clicked.connect(lambda _=False, s=slot: s())
             layout.addWidget(button)
+        self._start_label = bold_label("Continue with")
+        self._start_label.setMargin(8)
+        layout.addWidget(self._start_label)
+        self._start_recent = QListWidget()
+        self._start_recent.itemActivated.connect(lambda item: self.open_path(item.data(Qt.ItemDataRole.UserRole)))
+        self._start_recent.itemClicked.connect(lambda item: self.open_path(item.data(Qt.ItemDataRole.UserRole)))
+        layout.addWidget(self._start_recent)
         return page
+    
+    def _fill_start_page(self) -> None:
+        recent = self._library.recent(7)
+        self._start_recent.clear()
+        for path in recent:
+            item = QListWidgetItem(f"{path.name}    {path.parent.name}")
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            item.setToolTip(str(path))
+            self._start_recent.addItem(item)
+        row = self._start_recent.sizeHintForRow(0) if recent else 0
+        self._start_recent.setFixedHeight(row * len(recent) + 8)
+        self._start_recent.setVisible(bool(recent))
+        self._start_label.setVisible(bool(recent))
     
     def _add_action(
         self, menu: QMenu, text: str, slot: Callable, shortcut: Any = None,
@@ -219,6 +251,8 @@ class MainWindow(QMainWindow):
         self._create_run_menu(bar.addMenu("&Run"))
         help_menu = bar.addMenu("&Help")
         self._add_action(help_menu, "&Keyboard Shortcuts", self._on_shortcuts, "F1")
+        if updater.running is not None:  # only the .exe can be updated from inside
+            self._add_action(help_menu, "&Update...", self._on_update)
         self._add_action(help_menu, "&About", self._on_about)
         self._add_action(help_menu, "About &Qt", QApplication.aboutQt)
     
@@ -255,10 +289,9 @@ class MainWindow(QMainWindow):
         self._add_action(menu, "&Export...", self._on_export, "Ctrl+E", enabled_for="any")
         self._add_action(menu, "&Print...", self._on_print, keys.Print, enabled_for="print")
         menu.addSeparator()
-        restore = self._add_action(
-            menu, "Reopen Tabs on Start", lambda on: self._settings.setValue("Session/restore", on), checkable=True
-        )
-        restore.setChecked(self._flag("Session/restore", True))
+        self._add_action(menu, "&Back Up Everything...", self._on_backup)
+        self._add_action(menu, "Restore a Back&up...", self._on_restore_backup)
+        self._add_action(menu, "Se&ttings...", self._on_settings, "Ctrl+,")
         menu.addSeparator()
         self._add_action(menu, "&Close", self._on_close_tab, keys.Close, enabled_for="any")
         self._add_action(menu, "Close All", self._on_close_all, enabled_for="any")
@@ -274,6 +307,12 @@ class MainWindow(QMainWindow):
         self._add_action(menu, "&Paste", lambda: self._call("paste"), keys.Paste, enabled_for="any")
         self._add_action(menu, "Select &All", lambda: self._call("select_all"), keys.SelectAll, enabled_for="any")
         self._add_action(menu, "&Duplicate", self._on_duplicate, "Ctrl+D", enabled_for="board code")
+        board = menu.addMenu("&Whiteboard Items")
+        for text, method, shortcut in (
+            ("Group", "group_selection", "Ctrl+Alt+G"), ("Ungroup", "ungroup_selection", "Ctrl+Alt+Shift+G"),
+            ("Lock or Unlock", "toggle_lock", "Ctrl+Shift+L"),
+        ):
+            self._add_action(board, text, lambda m=method: self._call(m), shortcut, enabled_for="board")
         menu.addSeparator()
         self._add_action(menu, "&Find...", self._on_find, keys.Find, enabled_for="find")
         self._add_action(menu, "Find &Next", lambda: self._main_toolbar.find_again(), "F3", enabled_for="find")
@@ -359,8 +398,12 @@ class MainWindow(QMainWindow):
             action = self._add_action(theme_menu, name, lambda _on, n=name: self._set_theme(n), checkable=True)
             self._theme_actions[name] = action
         self._set_theme(self._settings.value("Theme", "System"))
-        smooth = self._add_action(menu, "Smooth &Transitions", self._set_motion, checkable=True)
-        smooth.setChecked(motion.enabled())
+        self._action_dark_pages = self._add_action(
+            menu, "&Dark Pages", self._set_dark_pages, "Ctrl+Shift+D", checkable=True
+        )
+        self._action_dark_pages.setChecked(self._tools.dark_pages)
+        self._action_smooth = self._add_action(menu, "Smooth &Transitions", self._set_motion, checkable=True)
+        self._action_smooth.setChecked(motion.enabled())
         self._add_action(menu, "Pr&esent", self.present, "Shift+F11", enabled_for="pdf board")
         self._action_fullscreen = self._add_action(menu, "&Full Screen", self._on_fullscreen, "F11", checkable=True)
     
@@ -571,7 +614,11 @@ class MainWindow(QMainWindow):
         if isinstance(widget, BoardWidget):
             self._last_board = widget
         self._track_place(widget)
-        self._center.setCurrentIndex(1 if self._tabs.widgets() else 0)
+        if self._tabs.widgets():
+            self._center.setCurrentIndex(1)
+        elif self._center.currentIndex() != 0 or self._start_recent.count() == 0:
+            self._fill_start_page()
+            self._center.setCurrentIndex(0)
         is_pdf = isinstance(editor, ViewerWidget)
         is_board = isinstance(editor, BoardWidget)
         is_code = isinstance(editor, CodeWidget)
@@ -1035,6 +1082,132 @@ class MainWindow(QMainWindow):
         stage.setGeometry(self.screen().geometry())  # the screen this window is on
         stage.showFullScreen()
         stage.setFocus()
+    
+    def _set_dark_pages(self, dark: bool) -> None:
+        self._tools.dark_pages = dark
+        self._settings.setValue("Pdf/dark", dark)
+        self._action_dark_pages.setChecked(dark)
+        self._refresh_viewers()
+        for widget in self._tabs.widgets():
+            if isinstance(widget, BoardWidget):
+                widget.view.viewport().update()
+    
+    # ------------------------------------------------------------------
+    # Settings, backup, updates
+    # ------------------------------------------------------------------
+    
+    def _on_settings(self) -> None:
+        dialog = SettingsDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.apply_settings(dialog.values())
+    
+    def apply_settings(self, values: Dict[str, Any]) -> None:
+        """Remember preferences and show their effect right away."""
+        for key, value in values.items():
+            self._settings.setValue(key, value)
+        self._set_theme(values["Theme"])
+        self._set_motion(values["View/motion"])
+        self._action_smooth.setChecked(values["View/motion"])
+        self._set_dark_pages(values["Pdf/dark"])
+        self._action_wrap.setChecked(values["Code/word_wrap"])
+        self._action_whitespace.setChecked(values["Code/whitespace"])
+        for editor in self._code_editors():
+            self._apply_code_settings(editor)
+            editor.edit.set_font_size(float(values["Code/font_size"]))
+        for widget in self._tabs.widgets():
+            if isinstance(widget, BoardWidget):
+                widget.set_minimap(values["Board/map"])
+        self._sync_ui()
+    
+    def _on_backup(self) -> None:
+        start = Path.home() / f"Notepad+++ backup {date.today().isoformat()}.zip"
+        name, _ = QFileDialog.getSaveFileName(self, "Back Up Everything", str(start), "Zip Files (*.zip)")
+        if not name:
+            return
+        for widget in self._tabs.widgets():  # what is still in memory belongs into the backup, too
+            if widget.has_unsaved_changes() and widget.file_path is not None:
+                widget.save()
+        self._services["sessions"].save_all()
+        progress = QProgressDialog("Backing up...", "Cancel", 0, 100, self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        
+        def step(done: int, total: int) -> bool:
+            progress.setMaximum(total)
+            progress.setValue(done)
+            return not progress.wasCanceled()
+        
+        try:
+            count = self._services["backup"].create(Path(name).with_suffix(".zip"), step)
+        except InterruptedError:
+            self._message("Backup cancelled")
+            return
+        except (OSError, sqlite3.Error) as error:
+            QMessageBox.critical(self, "Back Up", f"The backup could not be written:\n{error}")
+            return
+        finally:
+            progress.close()
+        linked = self._library.linked_folders()
+        note = "\n\nLinked folders are not included, only the notes you made on their files." if linked else ""
+        QMessageBox.information(self, "Back Up", f"{count} files were saved to\n{name}{note}")
+    
+    def _on_restore_backup(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(self, "Restore a Backup", "", "Zip Files (*.zip)")
+        if not name:
+            return
+        question = (
+            "Replace your whole library, whiteboards and annotations by this backup?\n\n"
+            "The program restarts. What you have now is moved to a separate folder, not deleted."
+        )
+        if QMessageBox.question(self, "Restore a Backup", question) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._services["backup"].schedule_restore(Path(name))
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Restore a Backup", str(error))
+            return
+        self.restart()
+    
+    def _on_update(self) -> None:
+        dialog = UpdateDialog(updater.running, self)
+        dialog.exec()
+        if dialog.changed:
+            self.restart()
+    
+    def offer_pending_update(self) -> None:
+        """There is newer code in the folder the user wants to be watched."""
+        release = updater.running.pending() if updater.running is not None else None
+        if release is None:
+            return
+        buttons = QMessageBox.StandardButton
+        reply = QMessageBox.question(
+            self, "Update", f"There is new program code (version {release.version}) in\n{release.folder}\n\n"
+            "Install it and restart?", buttons.Yes | buttons.No,
+        )
+        if reply != buttons.Yes:
+            updater.running.skip(release)
+            return
+        try:
+            updater.running.install(release.folder)
+        except (updater.UpdateError, OSError) as error:
+            updater.running.skip(release)
+            QMessageBox.warning(self, "Update", str(error))
+            return
+        self.restart()
+    
+    def restart(self) -> None:
+        """Close and start again. Unsaved work is asked for as usual."""
+        self.restart_requested = True
+        if not self.close():
+            self.restart_requested = False
+    
+    def open_from_outside(self, paths: List[str]) -> None:
+        """The program was started once more: open its files here and come to the front."""
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        for path in paths:
+            self.open_path(path)
     
     def _set_motion(self, enabled: bool) -> None:
         motion.set_enabled(enabled)

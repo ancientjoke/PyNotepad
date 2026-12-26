@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsTextItem,
 
 from core.filetypes import BOARD, CODE, kind_of
 from core.ink import InkItem, contrast_color
-from core.page_image import PageImage
+from core.page_image import DARK_PAPER, PageImage
 from core.pdf_session import PdfOpenError, PdfPasswordError, PdfSession
 from services.board_store import to_json
 
@@ -51,10 +51,19 @@ class BoardItem:
 
     def _init_item(self, uid: Optional[str]) -> None:
         self.uid = uid or uuid.uuid4().hex
+        self.locked = False  # stays in place until it is unlocked
+        self.group = ""  # items with the same group are selected together
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
 
     def state(self) -> Dict[str, Any]:
         raise NotImplementedError
+
+    def _marks(self) -> Dict[str, Any]:
+        """The part of the state that all kinds of items share."""
+        return {**({"locked": True} if self.locked else {}), **({"group": self.group} if self.group else {})}
+
+    def _load_marks(self, state: Dict[str, Any]) -> None:
+        self.locked, self.group = state.get("locked", False), state.get("group", "")
 
     def to_json(self) -> str:
         return to_json(self.state())
@@ -173,13 +182,14 @@ class Card(BoardItem, QGraphicsItem):
         }
         if self.source:
             state["source"] = self.source
-        return state
+        return {**state, **self._marks()}
 
     def _load_base(self, state: Dict[str, Any]) -> None:
         self.prepareGeometryChange()
         self.setPos(state["x"], state["y"])
         self._size = QSizeF(state["w"], state["h"])
         self.source = state.get("source")
+        self._load_marks(state)
         self.setZValue(state.get("z", 0))
 
     def _paint_shadow(self, painter: QPainter) -> None:
@@ -376,7 +386,8 @@ class PdfCard(Card):
         if self.error:
             self._paint_message(painter, area, self.error)
             return
-        painter.fillRect(area, QColor(255, 255, 255))
+        dark = self._services["tools"].dark_pages and not scene.exporting
+        painter.fillRect(area, QColor(DARK_PAPER, DARK_PAPER, DARK_PAPER) if dark else QColor(255, 255, 255))
         if self.session is None:
             scene.request(self)
             return
@@ -384,11 +395,11 @@ class PdfCard(Card):
         image = scene.page_image(self, self.wanted_width(pixels))
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if image is not None:
-            pixmap = image.pixmap()
+            pixmap = image.pixmap(dark=dark)
             painter.drawPixmap(area, pixmap, QRectF(pixmap.rect()))
         if pixels > BUCKETS[-1] * 1.1:
             if self.detail and self.detail[0] == (self.page, round(pixels)):
-                clip, pixmap = self.detail[1], self.detail[2].pixmap()
+                clip, pixmap = self.detail[1], self.detail[2].pixmap(dark=dark)
                 factor = self.units_per_point()
                 painter.drawPixmap(
                     QRectF(clip.x() * factor, HEADER + clip.y() * factor, clip.width() * factor, clip.height() * factor),
@@ -707,18 +718,21 @@ class InkGraphicsItem(BoardItem, QGraphicsPathItem):
 
     def state(self) -> Dict[str, Any]:
         self.settle()
-        return {"type": self.kind, "uid": self.uid, "z": self.zValue(), "ink": self.ink.to_dict()}
+        return {
+            "type": self.kind, "uid": self.uid, "z": self.zValue(), "ink": self.ink.to_dict(), **self._marks(),
+        }
 
     def to_json(self) -> str:
         """Strokes rarely change once drawn, so their encoding is kept."""
         self.settle()
-        key = (self.ink, self.zValue())
+        key = (self.ink, self.zValue(), self.locked, self.group)
         if self._encoded is None or self._encoded[0] != key:
             self._encoded = (key, super().to_json())
         return self._encoded[1]
 
     def load(self, state: Dict[str, Any]) -> None:
         self.set_ink(InkItem.from_dict(state["ink"]))
+        self._load_marks(state)
         self.setZValue(state.get("z", 0))
 
     def rect(self) -> QRectF:

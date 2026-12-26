@@ -44,7 +44,10 @@ def isolated(tmp_path, monkeypatch, app):
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(settings))
     for name in ("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+        # The folders must exist: without them, Qt puts deleted files into the current folder
+        folder = tmp_path / f"system-{name.lower()}"
+        folder.mkdir()
+        monkeypatch.setenv(name, str(folder))
     monkeypatch.setenv("HOME", str(tmp_path))
     from ui import motion
 

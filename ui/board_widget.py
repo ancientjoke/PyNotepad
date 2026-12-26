@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QMarginsF, QMimeData, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QMarginsF, QMimeData, QPoint, QPointF, QRectF, QSettings, QSizeF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QCursor,
@@ -59,6 +59,7 @@ from ui.board_items import (
 from ui import motion
 from ui.board_view import BoardScene, BoardView
 from ui.clipboard import clipboard_data
+from ui.dialogs.settings_dialog import setting
 from ui.editor_base import EditorBase
 from ui.rich_text import RichTextCommands
 from ui.theme import bold_label
@@ -190,10 +191,11 @@ class BoardWidget(EditorBase, QWidget):
                 self._unreadable.append(state)
         self._loading = False
         self.route_connectors()
+        self._view.minimap.wanted = setting("Board/map")
         self._view.minimap.mark_dirty()
         view = data.get("view", {})
-        self._view.background = view.get("background", "dark")
-        self._view.grid = view.get("grid", "dots")
+        self._view.background = view.get("background") or setting("Board/background")
+        self._view.grid = view.get("grid") or setting("Board/grid")
         self._view.snap = view.get("snap", False)
         self._view.set_zoom(view.get("zoom", 1.0))
         center = QPointF(view.get("x", 0.0), view.get("y", 0.0))
@@ -374,6 +376,45 @@ class BoardWidget(EditorBase, QWidget):
             for item in items:
                 item.setSelected(True)
 
+    def group_of(self, item: Any) -> List[Any]:
+        """The item together with everything it is grouped with."""
+        return [i for i in self._items.values() if i.group == item.group] if item.group else [item]
+
+    def _movable_selection(self) -> List[Any]:
+        return [i for i in self.selected_items() if not isinstance(i, ConnectorItem) and not i.locked]
+
+    def group_selection(self) -> None:
+        """Keep the selected items together from now on."""
+        items = self.selected_items()
+        if len(items) < 2:
+            self.status_message.emit("Select at least two items to group them")
+            return
+        before = self.snapshot(items)
+        name = uuid.uuid4().hex[:12]
+        for item in items:
+            item.group = name
+        self.record("Group", before)
+
+    def ungroup_selection(self) -> None:
+        items = [item for item in self.selected_items() if item.group]
+        before = self.snapshot(items)
+        for item in items:
+            item.group = ""
+        self.record("Ungroup", before)
+
+    def toggle_lock(self) -> None:
+        """Lock the selection in place, or unlock it if all of it is locked."""
+        items = self.selected_items()
+        if not items:
+            return
+        before = self.snapshot(items)
+        locked = not all(item.locked for item in items)
+        for item in items:
+            item.locked = locked
+        self.record("Lock" if locked else "Unlock", before)
+        self._view.viewport().update()
+        self.status_message.emit("Locked in place" if locked else "Unlocked")
+
     def with_companions(self, items: List[Any]) -> List[Any]:
         """Add what lies on top of the given cards, so notes on a PDF move with it."""
         result = {item.uid: item for item in items}
@@ -450,7 +491,7 @@ class BoardWidget(EditorBase, QWidget):
         card.session.set_live(card.page, remaining)
 
     def erase_item(self, item: Any, scene_pos: QPointF, radius: float) -> None:
-        if item.uid not in self._items:
+        if item.uid not in self._items or item.locked:
             return
         pieces: List[InkItem] = []
         if isinstance(item, InkGraphicsItem):
@@ -758,8 +799,10 @@ class BoardWidget(EditorBase, QWidget):
     # ------------------------------------------------------------------
 
     def delete_selection(self) -> None:
-        chosen = {item.uid: item for item in self.selected_items()}
+        chosen = {item.uid: item for item in self.selected_items() if not item.locked}
         if not chosen:
+            if self.selected_items():
+                self.status_message.emit("This is locked. Unlock it first (Ctrl+Shift+L)")
             return
         for item in self._items.values():
             if isinstance(item, ConnectorItem) and (item.source in chosen or item.target in chosen):
@@ -770,7 +813,9 @@ class BoardWidget(EditorBase, QWidget):
         self.record("Delete", before)
 
     def nudge(self, delta: QPointF) -> None:
-        items = [i for i in self.with_companions(self.selected_items()) if not isinstance(i, ConnectorItem)]
+        items = [
+            i for i in self.with_companions(self.selected_items()) if not isinstance(i, ConnectorItem) and not i.locked
+        ]
         before = self.snapshot(items)
         for item in items:
             item.setPos(item.pos() + delta)
@@ -787,7 +832,7 @@ class BoardWidget(EditorBase, QWidget):
         self.record("Change Order", before)
 
     def arrange_selection(self) -> None:
-        items = [i for i in self.selected_items() if not isinstance(i, ConnectorItem)]
+        items = self._movable_selection()
         if len(items) < 2:
             return
         before = self.snapshot(items)
@@ -797,7 +842,7 @@ class BoardWidget(EditorBase, QWidget):
         self.record("Arrange", before)
 
     def align_selection(self, edge: str) -> None:
-        items = [i for i in self.selected_items() if not isinstance(i, ConnectorItem)]
+        items = self._movable_selection()
         if len(items) < 2:
             return
         before = self.snapshot(items)
@@ -914,9 +959,11 @@ class BoardWidget(EditorBase, QWidget):
 
     def _paste_items(self, states: List[Dict[str, Any]], pos: QPointF) -> None:
         new_ids = {state["uid"]: uuid.uuid4().hex for state in states}
+        groups = {state["group"]: uuid.uuid4().hex[:12] for state in states if state.get("group")}
         items = []
         for state in sorted(states, key=lambda s: s.get("z", 0)):
-            state = {**state, "uid": new_ids[state["uid"]], "z": 0}
+            state = {**state, "uid": new_ids[state["uid"]], "z": 0, "locked": False}
+            state["group"] = groups.get(state.get("group"), "")
             if state["type"] == "connector":
                 if state["from"] not in new_ids or state["to"] not in new_ids:
                     continue
@@ -1301,6 +1348,7 @@ class BoardWidget(EditorBase, QWidget):
         self._schedule_save()
 
     def set_minimap(self, visible: bool) -> None:
+        QSettings().setValue("Board/map", visible)
         self._view.minimap.wanted = visible
         self._view.minimap.refresh()
         self._view.minimap.mark_dirty()
@@ -1437,6 +1485,11 @@ class BoardWidget(EditorBase, QWidget):
             menu.addAction("Bring to Front", lambda: self.reorder(True))
             menu.addAction("Send to Back", lambda: self.reorder(False))
             menu.addAction("Add Frame Around...", self.add_frame)
+            menu.addAction("Unlock" if item.locked else "Lock in Place", self.toggle_lock)
+            if any(entry.group for entry in selected):
+                menu.addAction("Ungroup", self.ungroup_selection)
+            elif len(selected) > 1:
+                menu.addAction("Group", self.group_selection)
             if len(selected) > 1:
                 menu.addSeparator()
                 menu.addAction("Arrange in Grid", self.arrange_selection)

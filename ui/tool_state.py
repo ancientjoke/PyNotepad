@@ -57,6 +57,7 @@ class ToolState(QObject):
         self.lens_zoom = 3.0
         self.drawings_visible = True
         self.partial_eraser = False
+        self.dark_pages = QSettings().value("Pdf/dark", False) in (True, "true", 1)
         self._styles = {group: dict(style) for group, style in DEFAULTS.items()}
         self.pens = [dict(pen) for pen in DEFAULT_PENS]
         pens = QSettings().value("Tools/pens")

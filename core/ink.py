@@ -382,6 +382,15 @@ class InkItem:
         context.palette.setColor(QPalette.ColorRole.Text, self.text_color())
         self._text_document().documentLayout().draw(painter, context)
 
+    def for_dark_paper(self) -> InkItem:
+        """How the item will look on a dark page (see page_image.darkened)."""
+        def turned(name: str) -> str:
+            color = QColor(name)
+            shift = 255 - max(color.red(), color.green(), color.blue()) - min(color.red(), color.green(), color.blue())
+            return color_str(QColor(color.red() + shift, color.green() + shift, color.blue() + shift, color.alpha()))
+
+        return self.replace(color=turned(self.color), fill=turned(self.fill))
+
     # ------------------------------------------------------------------
     # Erasing
     # ------------------------------------------------------------------

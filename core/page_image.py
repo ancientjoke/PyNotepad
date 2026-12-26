@@ -11,10 +11,33 @@ from collections import OrderedDict
 from typing import Hashable, List, Optional, Tuple
 
 from PyQt6.QtCore import QRectF
-from PyQt6.QtGui import QPainter, QPixmap
+from PyQt6.QtGui import QImage, QPainter, QPixmap
 
 from core.ink import InkItem
 from core.pdf_session import PdfSession
+
+DARK_PAPER = 32  # grey level of dark pages; pure black is too harsh
+
+
+def darkened(pixmap: QPixmap) -> QPixmap:
+    """
+    Turn lightness around but keep colors: white paper becomes dark, black text
+    light, and a red line stays red.
+    """
+    import numpy as np
+
+    image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB32)
+    memory = image.bits()
+    memory.setsize(image.sizeInBytes())
+    pixels = np.frombuffer(memory, np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
+    colors = pixels[:, :, :3].astype(np.int16)
+    highest = np.maximum(np.maximum(colors[:, :, 0], colors[:, :, 1]), colors[:, :, 2])
+    lowest = np.minimum(np.minimum(colors[:, :, 0], colors[:, :, 1]), colors[:, :, 2])
+    turned = (colors + (255 - highest - lowest)[:, :, None]).astype(np.uint16)
+    pixels[:, :, :3] = DARK_PAPER + turned * (240 - DARK_PAPER) // 255
+    result = QPixmap.fromImage(image)
+    result.setDevicePixelRatio(pixmap.devicePixelRatio())
+    return result
 
 
 class PageImage:
@@ -29,14 +52,29 @@ class PageImage:
         self._paper, self._x, self._y = session.render_paper(page, scale, rotation, clip)
         self._painted: List[InkItem] = []
         self._composed: Optional[QPixmap] = None
+        self._dark: Optional[QPixmap] = None
+        self._dark_items: Optional[List[InkItem]] = None
 
     @property
     def cost(self) -> int:
         size = self._paper.width() * self._paper.height() * 4
-        return size * (2 if self._composed is not None else 1)
+        return size * (1 + (self._composed is not None) + (self._dark is not None))
 
-    def pixmap(self, show_ink: bool = True, skip: Tuple[str, ...] = ()) -> QPixmap:
-        """The page with its current drawings, except those with a uid in `skip`."""
+    def pixmap(self, show_ink: bool = True, skip: Tuple[str, ...] = (), dark: bool = False) -> QPixmap:
+        """
+        The page with its current drawings, except those with a uid in `skip`.
+        `dark` turns it into light text on dark paper, without changing hues.
+        """
+        picture = self._compose(show_ink, skip)
+        if not dark:
+            self._dark = None
+            return picture
+        if self._dark is None or self._dark_items != self._painted:
+            self._dark = darkened(picture)
+            self._dark_items = list(self._painted)
+        return self._dark
+
+    def _compose(self, show_ink: bool, skip: Tuple[str, ...]) -> QPixmap:
         items = self._session.items(self.page) if show_ink else []
         if skip:
             items = [item for item in items if item.uid not in skip]

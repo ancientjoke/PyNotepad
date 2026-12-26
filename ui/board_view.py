@@ -31,6 +31,7 @@ from ui.viewer_widget import ERASER_RADIUS, SELECTION_COLOR, eraser_cursor
 
 GRID = 20
 GUIDE_COLOR = QColor(255, 64, 160)
+LOCKED_COLOR = QColor(230, 150, 30)
 BACKGROUNDS = {"dark": QColor(64, 64, 64), "light": QColor(245, 245, 245), "black": QColor(24, 24, 24)}
 
 
@@ -321,15 +322,18 @@ class BoardView(GlidingView):
                 factor = self._live_card.units_per_point()
                 painter.translate(self._live_card.mapToScene(self._live_card.page_area().topLeft()))
                 painter.scale(factor, factor)
-            self._live.paint(painter, multiply=self._live_card is not None)
+            if self._live_card is not None and self._tools.dark_pages:
+                self._live.for_dark_paper().paint(painter)
+            else:
+                self._live.paint(painter, multiply=self._live_card is not None)
             painter.restore()
         selected = self._board.selected_items()
         painter.setBrush(Qt.BrushStyle.NoBrush)
         dashed = QPen(SELECTION_COLOR, 1.4 * pixel)
         for item in selected:
-            painter.setPen(dashed)
+            painter.setPen(QPen(LOCKED_COLOR, 1.4 * pixel, Qt.PenStyle.DashLine) if item.locked else dashed)
             painter.drawRect(item.rect().adjusted(-3 * pixel, -3 * pixel, 3 * pixel, 3 * pixel))
-        if len(selected) == 1:
+        if len(selected) == 1 and not selected[0].locked:
             painter.setBrush(QColor(255, 255, 255))
             for point in selected[0].handles().values():
                 painter.drawRect(QRectF(point - QPointF(4.5, 4.5) * pixel, QSizeF(9, 9) * pixel))
@@ -396,7 +400,7 @@ class BoardView(GlidingView):
 
     def _handle_at(self, pos: QPoint) -> str:
         selected = self._board.selected_items()
-        if len(selected) != 1:
+        if len(selected) != 1 or selected[0].locked:
             return ""
         for name, point in selected[0].handles().items():
             if (self.mapFromScene(point) - pos).manhattanLength() <= 11:
@@ -477,11 +481,15 @@ class BoardView(GlidingView):
             self._action = "band"
             self._band = QRectF(scene_pos, scene_pos)
         else:
+            together = self._board.group_of(item)
             if toggle:
-                item.setSelected(not item.isSelected())
+                chosen = not item.isSelected()
+                for member in together:
+                    member.setSelected(chosen)
             elif not item.isSelected():
                 self.scene().clearSelection()
-                item.setSelected(True)
+                for member in together:
+                    member.setSelected(True)
             self._action = "click"
         self.viewport().update()
 
@@ -531,10 +539,11 @@ class BoardView(GlidingView):
         elif action == "band":
             chosen = [
                 item for item in self._board.items()
-                if self._band.contains(item.rect()) and self._band.width() * self.zoom > 3
+                if not item.locked and self._band.contains(item.rect()) and self._band.width() * self.zoom > 3
             ]
             for item in chosen:
-                item.setSelected(True)
+                for member in self._board.group_of(item):
+                    member.setSelected(True)
         elif action == "move":
             for item in self._moving:
                 if isinstance(item, InkGraphicsItem):
@@ -655,7 +664,11 @@ class BoardView(GlidingView):
         if not selected:
             return
         items = selected if alone else self._board.with_companions(selected)
-        items = [item for item in items if not isinstance(item, ConnectorItem)]
+        items = [item for item in items if not isinstance(item, ConnectorItem) and not item.locked]
+        if not items:
+            self._action = "pan"  # dragging something that is locked moves the board instead
+            self.update_cursor()
+            return
         self._action = "move"
         self._moving = {item: item.pos() for item in items}
         self._before = self._board.snapshot(items)

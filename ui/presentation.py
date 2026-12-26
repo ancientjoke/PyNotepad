@@ -150,6 +150,7 @@ class PdfPresentation(_Stage, QWidget):
     def __init__(self, viewer):
         super().__init__()
         self._session = viewer.session
+        self._dark = viewer.dark_pages
         self._images = {}
         self._init_stage(viewer.page_count, viewer.current_page)
 
@@ -161,7 +162,7 @@ class PdfPresentation(_Stage, QWidget):
         if image is None or abs(image.scale - scale) > 1e-4:
             self._images = {p: i for p, i in self._images.items() if abs(p - page) <= 2}
             image = self._images[page] = PageImage(self._session, page, scale)
-        return image.pixmap()
+        return image.pixmap(dark=self._dark)
 
     def _show_stop(self, previous: int) -> None:
         picture = None

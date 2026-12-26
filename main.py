@@ -4,8 +4,11 @@ import os
 from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtGui import QIcon
+
+import updater
+from version import __version__
 
 
 def setup_environment() -> None:
@@ -19,14 +22,7 @@ def setup_environment() -> None:
 
 def get_app_data_dir() -> Path:
     """Get the application data directory."""
-    if sys.platform == "win32":
-        app_data = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    elif sys.platform == "darwin":
-        app_data = Path.home() / "Library" / "Application Support"
-    else:
-        app_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    
-    data_dir = app_data / "NotepadPlusPlusPlus"
+    data_dir = updater.app_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
 
@@ -71,6 +67,7 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
     from services.import_service import ImportService
     from services.export_service import ExportService
     from services.annotation_store import AnnotationStore
+    from services.backup_service import BackupService
     from services.board_store import BoardStore
     from services.history_service import HistoryService
     from services.library_service import LibraryService
@@ -129,6 +126,7 @@ def initialize_services(data_dir: Path, cache_dir: Path, engine):
         "import_service": import_service,
         "export_service": export_service,
         "session": session,
+        "backup": BackupService(data_dir),
     }
 
 
@@ -202,7 +200,7 @@ def main():
     # Create application
     app = QApplication(sys.argv)
     app.setApplicationName("Notepad+++")
-    app.setApplicationVersion("2.1.0")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("Notepad+++")
     app.setOrganizationDomain("notepadplusplus.local")
     
@@ -213,7 +211,19 @@ def main():
     data_dir = get_app_data_dir()
     cache_dir = get_cache_dir()
     
+    # Two programs working on the same library would overwrite each other's
+    # changes, so a second start only hands its files to the first one
+    from services.single_instance import SingleInstance
+    
+    instance = SingleInstance(data_dir)
+    if instance.hand_over(arguments):
+        return 0
+    
     try:
+        from services.backup_service import apply_pending_restore
+        
+        restored = apply_pending_restore(data_dir)
+        
         # Initialize database
         engine = initialize_database(data_dir)
         
@@ -226,16 +236,28 @@ def main():
         window.restore_session()
         for path in arguments:
             window.open_path(path)
+        instance.received.connect(window.open_from_outside)
+        for message in (updater.notice, restored):
+            if message:
+                QTimer.singleShot(300, lambda text=message: QMessageBox.information(window, "Notepad+++", text))
+        if updater.running is not None:
+            QTimer.singleShot(3000, updater.running.confirm)
+            QTimer.singleShot(1500, window.offer_pending_update)
         
         # Run application
         result = app.exec()
         
         # Cleanup
+        instance.close()
         services["session"].close()
+        engine.dispose()
         
-        return result
+        return updater.RESTART_CODE if window.restart_requested else result
         
     except Exception as e:
+        instance.close()
+        if updater.running is not None and updater.running.previous is not None:
+            raise  # the launcher starts the previous version instead
         QMessageBox.critical(
             None,
             "Startup Error",
@@ -245,6 +267,10 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exit_code = main()
+    if exit_code == updater.RESTART_CODE:
+        updater.restart()
+        exit_code = 0
+    sys.exit(exit_code)
 
 

@@ -26,7 +26,7 @@ def pen_icon(color: QColor, marker: bool) -> QIcon:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     cap = Qt.PenCapStyle.FlatCap if marker else Qt.PenCapStyle.RoundCap
-    for width, shade in ((17 if marker else 9, QColor(128, 128, 128, 110)), (14 if marker else 6, color)):
+    for width, shade in ((17 if marker else 9, QColor(150, 150, 150, 170)), (14 if marker else 6, color)):
         painter.setPen(QPen(shade, width, Qt.PenStyle.SolidLine, cap))
         painter.drawLine(8, 27, 28, 9)
     painter.end()
