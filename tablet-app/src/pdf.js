@@ -148,6 +148,45 @@ async function work() {
   busy = false;
 }
 
+/** Lines of text with their place on the visible page: { x, y, w, h, text }. */
+export async function pdfLines({ file, page }) {
+  const source = await (await openPdf(file)).getPage(page + 1), { items } = await source.getTextContent();
+  const { transform } = source.getViewport({ scale: 1 }), lines = [];
+  for (const item of items) {
+    if (!item.str.trim()) continue;
+    const [, , , , x, base] = pdfjs.Util.transform(transform, item.transform), h = item.height || 10;
+    const line = lines.find((l) => Math.abs(l.base - base) < 3);
+    if (line) line.parts.push({ x, w: item.width, text: item.str });
+    else lines.push({ base, h, parts: [{ x, w: item.width, text: item.str }] });
+  }
+  return lines.map(({ base, h, parts }) => {
+    parts.sort((a, b) => a.x - b.x);
+    const last = parts[parts.length - 1];
+    const text = parts.reduce((all, part, i) => all + (i && part.x - parts[i - 1].x - parts[i - 1].w > 1.5 ? " " : "") + part.text, "");
+    return { x: parts[0].x, y: base - h, w: last.x + last.w - parts[0].x, h, text: text.trim() };
+  }).sort((a, b) => a.y - b.y);
+}
+
+/** The part of an area in which there is anything at all, or null. */
+export async function inkedPart(ref, page, area) {
+  const width = 420, canvas = await renderPdfPage({ file: ref.file, page: ref.page }, width), scale = canvas.width / page.w;
+  const [x0, y0] = [Math.max(0, Math.floor(area.x * scale)), Math.max(0, Math.floor(area.y * scale))];
+  const w = Math.min(canvas.width - x0, Math.ceil(area.w * scale)), h = Math.min(canvas.height - y0, Math.ceil(area.h * scale));
+  if (w < 1 || h < 1) return null;
+  const { data } = canvas.getContext("2d").getImageData(x0, y0, w, h);
+  let [left, top, right, bottom] = [w, h, -1, -1];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (data[i] + data[i + 1] + data[i + 2] > 690) continue;
+      left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = y;
+    }
+  }
+  if (right < 0) return null;
+  const pad = 7, x = Math.max(0, (x0 + left) / scale - pad), y = Math.max(0, (y0 + top) / scale - pad);
+  return { x, y, w: Math.min(page.w, (x0 + right + 1) / scale + pad) - x, h: Math.min(page.h, (y0 + bottom + 1) / scale + pad) - y };
+}
+
 /** Text of a page, or only of a part of it. */
 export async function pdfText({ file, page, crop }) {
   const source = await (await openPdf(file)).getPage(page + 1);

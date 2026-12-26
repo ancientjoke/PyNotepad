@@ -15,7 +15,7 @@ const next = async () => {
       console.log(`ok      ${name} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
     } catch (error) {
       failed++;
-      console.log(`FAILED  ${name}\n${String(error.stack || error).split("\n").slice(0, 7).join("\n")}`);
+      console.log(`FAILED  ${name}\n${String(error.stack || error).split("\n").slice(0, 26).join("\n")}`);
     }
   }
 };

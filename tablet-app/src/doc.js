@@ -3,6 +3,7 @@
 
 import { contains, uid, union } from "./geometry.js";
 import { boundsOf, packed } from "./ink.js";
+import { cloned } from "./versions.js";
 
 export const GAP = 26;
 export const A4 = { w: 595, h: 842 };
@@ -24,11 +25,15 @@ export class Doc {
     this.meta = meta;
     this.layout = content.layout;
     this.pages = content.pages;
-    this.items = content.items.map((item) => (item.pts && !(item.pts instanceof Float32Array) ? { ...item, pts: packed(item.pts) } : item));
+    const pack = (item) => (item.v ? { ...item, v: item.v.map((version) => version && version.map(pack)) }
+      : item.pts && !(item.pts instanceof Float32Array) ? { ...item, pts: packed(item.pts) } : item);
+    this.items = content.items.map(pack);
     this.view = content.view || null;
     this.writing = content.writing || {}; // recognised handwriting: page id -> [{ text, box }]
     this.texts = content.texts || {}; // text of imported PDF pages: page id -> text
     this.marks = content.marks || []; // bookmarked page ids
+    this.revealed = new Set(content.revealed || []); // covers that are lifted at the moment
+    this.exam = content.exam || null; // questions to practice, see exam.js
     this.audio = content.audio || []; // recordings: { id, file, name, length, at }
     this.undoStack = [];
     this.redoStack = [];
@@ -37,8 +42,8 @@ export class Doc {
   }
 
   get content() {
-    const { layout, pages, items, view, writing, texts, marks, audio } = this;
-    return { layout, pages, items, view, writing, texts, marks, audio };
+    const { layout, pages, items, view, writing, texts, marks, audio, revealed, exam } = this;
+    return { layout, pages, items, view, writing, texts, marks, audio, revealed: [...revealed], exam };
   }
 
   get isBoard() {
@@ -109,6 +114,20 @@ export class Doc {
     this.changed(info);
   }
 
+  /**
+   * Change the items without a step to undo: the change is made in the whole history
+   * as well. Questions and solutions come and go this way, while undo keeps its meaning.
+   */
+  patch(change) {
+    const done = new Map(), once = (items) => done.get(items) || done.set(items, change(items)).get(items);
+    this.items = once(this.items);
+    for (const entry of [...this.undoStack, ...this.redoStack]) {
+      entry.before = { ...entry.before, items: once(entry.before.items) };
+      entry.after = { ...entry.after, items: once(entry.after.items) };
+    }
+    this.changed({});
+  }
+
   add(items, info) {
     this.apply({ items: [...this.items, ...items] }, info);
   }
@@ -149,7 +168,7 @@ export class Doc {
 
   copyPage(id) {
     const index = this.pages.findIndex((p) => p.id === id), copy = { ...this.pages[index], id: uid() };
-    const items = this.itemsOn(id).map((item) => ({ ...item, id: uid(), p: copy.id }));
+    const items = cloned(this.itemsOn(id), { p: copy.id });
     this.texts = { ...this.texts, [copy.id]: this.texts[id] };
     this.apply({ pages: [...this.pages.slice(0, index + 1), copy, ...this.pages.slice(index + 1)], items: [...this.items, ...items] });
   }
@@ -172,9 +191,25 @@ export class Doc {
     this.apply({ pages: this.pages.map((p) => (p.id === id ? { ...p, paper } : p)) });
   }
 
+  /** Lift covers or put them back. That is no change of the notes, so it is not undone. */
+  reveal(ids, on) {
+    const next = new Set(this.revealed);
+    for (const id of ids) if (on ?? !next.has(id)) next.add(id); else next.delete(id);
+    this.revealed = next;
+    this.changed({ covers: ids });
+  }
+
+  /** Covers in reading order. */
+  covers() {
+    const order = new Map(this.pages.map((p, i) => [p.id, i])), at = (i) => boundsOf(i);
+    return this.items.filter((i) => i.t === "tape")
+      .sort((a, b) => (order.get(a.p) ?? 0) - (order.get(b.p) ?? 0) || Math.round((at(a).y - at(b).y) / 14) || at(a).x - at(b).x);
+  }
+
   /** Text that search should find. */
   searchText() {
-    const typed = this.items.filter((i) => i.text || i.words).map((i) => i.text || i.words);
+    const every = this.items.flatMap((i) => (i.v ? i.v.flat().filter(Boolean) : [i]));
+    const typed = every.filter((i) => i.text || i.words).map((i) => i.text || i.words);
     const written = Object.values(this.writing).flat().map((line) => line.text);
     return [...typed, ...written, ...Object.values(this.texts)].join("\n").slice(0, 400000);
   }

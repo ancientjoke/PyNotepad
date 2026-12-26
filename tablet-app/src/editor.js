@@ -1,10 +1,11 @@
 // The drawing surface: view, pointer input and tools.
 
-import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, uid, union } from "./geometry.js";
+import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, segmentDistance, uid, union } from "./geometry.js";
 import {
   boundsOf, eraseFrom, hits, isScratch, isStroke, moved, pointsOf, radiusAt, recognizeShape, scaled, straightened, StrokeBuilder,
 } from "./ink.js";
 import { onPdfPicture } from "./pdf.js";
+import { adopt, framesOf, membersOf } from "./versions.js";
 import { background, BLACK, drawItem, drawScene, HEADER, onImage, OPEN, shown, textHeight, TICKED, toggleBox } from "./render.js";
 import { settings } from "./settings.js";
 
@@ -66,6 +67,8 @@ export class Editor {
     this.doc = doc;
     this.known = { items: doc.items, pages: doc.pages };
     this.selection.clear();
+    this.bars?.forEach((bar) => bar.element.remove());
+    this.bars = null;
     this.stopDoc = doc.onChange((info) => this.docChanged(info));
     this.resize();
     if (doc.view) this.view = { ...doc.view };
@@ -84,7 +87,7 @@ export class Editor {
 
   get env() {
     return {
-      linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages,
+      linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages, frames: true, revealed: this.doc?.revealed,
     };
   }
 
@@ -242,6 +245,7 @@ export class Editor {
     this.stillView = null;
     this.drawOverlay();
     this.painted = performance.now();
+    this.placeFrames();
     if (areas === all) this.cost = this.painted - start;
     this.events.view?.();
   }
@@ -267,6 +271,7 @@ export class Editor {
     const { scale } = this.pixelView(), before = this.stillView || this.snapView;
     if (!before || before.scale === scale || performance.now() - this.painted > Math.max(120, this.cost * 4)) return this.paint();
     this.stretch();
+    this.placeFrames();
     this.drawOverlay();
     this.events.view?.();
   }
@@ -307,9 +312,32 @@ export class Editor {
     const ids = new Set(this.doc.items.map((i) => i.id));
     for (const id of this.selection) if (!ids.has(id)) this.selection.delete(id);
     if (info.painted === this) this.drawOverlay();
+    else if (info.covers) this.repaint(this.doc.items.filter((i) => info.covers.includes(i.id)).map((i) => this.doc.worldBounds(i)));
     else this.repaintChanges();
     this.known = { items: this.doc.items, pages: this.doc.pages };
     this.events.change?.(info);
+  }
+
+  /** Small buttons on every place that has versions. They work with every tool. */
+  placeFrames() {
+    const frames = this.events.versions ? framesOf(this.doc) : [];
+    if (!frames.length && !this.bars?.size) return;
+    this.bars ??= new Map();
+    const seen = new Set(frames.map((f) => f.id));
+    for (const [id, bar] of this.bars) if (!seen.has(id)) { bar.element.remove(); this.bars.delete(id); }
+    for (const frame of frames) {
+      let bar = this.bars.get(frame.id);
+      if (bar?.frame !== frame) {
+        bar?.element.remove();
+        bar = { frame, element: this.events.versions(frame) };
+        this.host.append(bar.element);
+        this.bars.set(frame.id, bar);
+      }
+      const o = this.doc.origin(frame.p), [x, y] = this.toScreen(frame.x + o.x, frame.y + o.y), width = frame.w * this.view.scale;
+      const bottom = y + frame.h * this.view.scale; // below, because the bar of a selection appears above
+      bar.element.hidden = width < 70 || x > this.width || y > this.height - 20 || x + width < 0 || bottom < 0;
+      bar.element.style.transform = `translate(${clamp(x, 4, Math.max(4, this.width - 210))}px, ${Math.min(bottom + 6, this.height - 44)}px)`;
+    }
   }
 
   /** Paint again where items appeared, changed or went away. */
@@ -390,7 +418,7 @@ export class Editor {
     on("pointercancel", (e) => this.up(e, true));
     on("wheel", (e) => this.wheel(e));
     on("contextmenu", (e) => e.preventDefault());
-    on("touchstart", (e) => e.target.tagName !== "TEXTAREA" && e.preventDefault());
+    on("touchstart", (e) => !e.target.closest(".text-editor, .versions") && e.preventDefault());
   }
 
   position(event) {
@@ -410,7 +438,7 @@ export class Editor {
   }
 
   down(event) {
-    if (!this.doc || event.target.closest?.(".text-editor")) return;
+    if (!this.doc || event.target.closest?.(".text-editor, .versions")) return;
     event.preventDefault();
     cancelAnimationFrame(this.gliding);
     if (this.isPalm(event)) return;
@@ -618,6 +646,12 @@ export class Editor {
       if (place) this.action = { type: "snip", id, live: true, page: place.page, x: place.x, y: place.y };
       return;
     }
+    if (tool === "tape") {
+      if (!place) return;
+      this.action = { type: "tape", id, live: true, page: place.page, x: place.x, y: place.y, from: [x, y], builder: new StrokeBuilder("tape", settings.tape.c, settings.tape.w, place.page ? { p: place.page } : {}) };
+      this.action.builder.add(place.x, place.y);
+      return;
+    }
     if (tool === "laser") {
       this.laser(x, y, true);
       this.action = { type: "laser", id, live: true };
@@ -718,7 +752,8 @@ export class Editor {
         clearTimeout(this.holding);
         if (settings.holdShapes) this.holding = setTimeout(() => this.hold(), HOLD_MS);
       }
-    } else if (action.type === "laser") this.laser(x, y);
+    } else if (action.type === "tape") this.drawTape(x, y);
+    else if (action.type === "laser") this.laser(x, y);
     else if (action.type === "snip") this.drawSnip(x, y);
     else if (action.type === "shape") this.drawShape(x, y);
     else if (action.type === "erase") this.eraseTo(x, y);
@@ -731,6 +766,7 @@ export class Editor {
     clearTimeout(this.holding);
     this.action = null;
     if (action.type === "draw") this.finishStroke(action, x, y);
+    else if (action.type === "tape") this.finishTape(action, x, y);
     else if (action.type === "snip") this.finishSnip(action);
     else if (action.type === "shape") this.finishShape(action);
     else if (action.type === "erase") this.finishErasing(action);
@@ -768,15 +804,28 @@ export class Editor {
 
   commit(drawn) {
     const item = this.events.ink?.(drawn) || drawn;
-    this.paintItem(item);
     const last = this.doc.pages[this.doc.pages.length - 1];
-    this.doc.add([item], { painted: this });
+    // What is written inside of a version belongs to it. Covers always lie on top, so with
+    // covers the place is painted again instead of just adding the new line.
+    if (!this.join([item])) {
+      const quick = !this.doc.items.some((i) => i.t === "tape") && item.t !== "tape";
+      if (quick) this.paintItem(item);
+      this.doc.add([item], quick ? { painted: this } : {});
+    }
     // There is always an empty page to go on writing
     if (settings.endless && this.doc.meta.kind === "notebook" && last && item.p === last.id && !last.pdf) {
       this.doc.pages = [...this.doc.pages, { ...last, id: uid() }];
       this.doc.arrange();
       this.redraw();
     }
+  }
+
+  /** Add items to the version in whose frame they were made. Returns false if there is none. */
+  join(items) {
+    const { items: next, grown } = adopt(this.doc, items);
+    if (!grown.size) return false;
+    this.doc.apply({ items: [...this.doc.items.map((i) => grown.get(i.id) || i), ...next] });
+    return true;
   }
 
   /** The pen rests at the end of a line: turn it into a clean shape if it is one. */
@@ -833,6 +882,58 @@ export class Editor {
   finishShape({ shape }) {
     this.clearLive();
     if (shape && Math.max(shape.w, shape.h) * this.view.scale > 6) this.commit(shape);
+  }
+
+  // Covers
+
+  drawTape(x, y) {
+    const { action } = this, place = this.place(x, y, action.page);
+    action.moved ||= distance(...action.from, x, y) > 8;
+    if (settings.tape.box) {
+      // A box is a line through its middle that is as thick as the box is high
+      const { x: bx, y: by, w, h } = this.boxFrom(action, x, y);
+      action.item = { ...action.builder.item, b: true, w: Math.max(1, h), pts: [bx, by + h / 2, 0.5, bx + w, by + h / 2, 0.5] };
+    } else {
+      action.builder.add(place.x, place.y);
+      const item = { ...action.builder.item };
+      action.item = straightened(item)?.pts && this.nearlyStraight(item.pts) ? straightened(item) : item;
+    }
+    this.clearLive();
+    drawItem(this.liveContext(action.page), action.item, { ...this.env, revealed: null });
+  }
+
+  /** Along a line of text one wants a straight strip, not a wobbly one. */
+  nearlyStraight(pts) {
+    const n = pts.length, length = distance(pts[0], pts[1], pts[n - 3], pts[n - 2]);
+    if (length < 20) return false;
+    for (let i = 3; i < n; i += 3) if (segmentDistance(pts[i], pts[i + 1], pts[0], pts[1], pts[n - 3], pts[n - 2]) > Math.max(5, length * 0.05)) return false;
+    return true;
+  }
+
+  finishTape({ item, moved: wasMoved }, x, y) {
+    this.clearLive();
+    if (!wasMoved || !item) return this.tap(x, y);
+    this.commit({ ...item, pts: Float32Array.from(item.pts) });
+  }
+
+  coverAt(x, y) {
+    const [wx, wy] = this.toWorld(x, y);
+    return [...this.doc.items].reverse().find((item) => {
+      const o = this.doc.origin(item.p);
+      return item.t === "tape" && hits(item, wx - o.x, wy - o.y, 2 / this.view.scale);
+    });
+  }
+
+  /** Lift the next cover, for practicing without looking for it. */
+  revealNext() {
+    const next = this.doc.covers().find((cover) => !this.doc.revealed.has(cover.id));
+    if (!next) return false;
+    const box = this.doc.worldBounds(next), [x, y] = this.toScreen(box.x, box.y), s = this.view.scale;
+    this.doc.reveal([next.id], true);
+    if (y < this.top + 20 || y + box.h * s > this.height - 40 || x + box.w * s < 0 || x > this.width) {
+      this.glide({ ...this.view, y: this.view.y + this.height * 0.35 - y, x: x + box.w * s < 0 || x > this.width ? this.view.x + this.width / 2 - x : this.view.x });
+    }
+    return true;
   }
 
   // Cutting out a part of a page
@@ -902,10 +1003,13 @@ export class Editor {
     const place = this.place(x, y);
     if (!place) return;
     const { mode, size, markers } = settings.eraser, radius = ERASERS[size - 1] / this.view.scale;
-    const changed = [], items = [];
+    const changed = [], items = [], { action } = this;
+    // Whoever rubs out a cover does not want to lose what is below it
+    const onCover = (item) => item.t === "tape" && !markers && !this.doc.revealed.has(item.id) && (item.p || null) === place.page && hits(item, place.x, place.y, 0);
+    action.covers ||= this.doc.items.some(onCover);
     for (const item of this.doc.items) {
-      const erasable = (markers ? item.t === "marker" : isStroke(item) || item.t === "shape") && !item.lock && (item.p || null) === place.page;
-      const rest = erasable && (mode === "part" ? eraseFrom(item, place.x, place.y, radius) : hits(item, place.x, place.y, radius) ? [] : null);
+      const erasable = (markers ? item.t === "marker" : action.covers ? item.t === "tape" : isStroke(item) || item.t === "shape") && !item.lock && (item.p || null) === place.page;
+      const rest = erasable && (mode === "part" && item.t !== "tape" ? eraseFrom(item, place.x, place.y, radius) : hits(item, place.x, place.y, radius) ? [] : null);
       if (rest) { items.push(...rest); changed.push(this.doc.worldBounds(item)); } else items.push(item);
     }
     if (changed.length) {
@@ -946,6 +1050,11 @@ export class Editor {
       const from = this.doc.items.indexOf(base);
       this.doc.items.forEach((i, index) => index > from && (i.p || null) === (base.p || null) && !i.lock && encloses(boundsOf(base), boundsOf(i)) && result.set(i.id, i));
     }
+    // When a whole version moves, its place and the other versions move along
+    for (const frame of framesOf(this.doc)) {
+      const members = membersOf(this.doc, frame);
+      if (members.length && members.every((i) => result.has(i.id))) result.set(frame.id, frame);
+    }
     return [...result.values()];
   }
 
@@ -972,7 +1081,7 @@ export class Editor {
     if (size < 10) return this.tap(x, y);
     const polygon = path.map(([px, py]) => this.toWorld(px, py));
     const inside = this.doc.items.filter((item) => {
-      if (item.lock) return false;
+      if (item.lock || item.t === "alt") return false;
       const o = this.doc.origin(item.p), b = this.doc.worldBounds(item);
       const points = isStroke(item)
         ? pointsOf(item).map(([px, py]) => [px + o.x, py + o.y])
@@ -1023,7 +1132,8 @@ export class Editor {
       if (type === "scale") return [item.id, this.refit(scaled(item, box.x - o.x, box.y - o.y, factor, factor))];
       const to = target ? this.doc.origin(target.id) : o;
       const next = moved(item, dx + o.x - to.x, dy + o.y - to.y);
-      return [item.id, target ? { ...next, p: target.id } : next];
+      const on = (i) => ({ ...i, p: target.id, ...(i.v ? { v: i.v.map((version) => version && version.map(on)) } : {}) });
+      return [item.id, target ? on(next) : next];
     }));
     this.doc.replace(changes);
     this.events.selection?.();
@@ -1047,6 +1157,10 @@ export class Editor {
     const again = this.tapped && now - this.tapped.time < 380 && distance(this.tapped.x, this.tapped.y, x, y) < 25;
     this.tapped = { time: now, x, y };
     if (this.events.tap?.(item)) return;
+    const cover = this.coverAt(x, y);
+    if (cover && this.tool !== "lasso") return this.doc.reveal([cover.id]);
+    if (cover && !this.selection.has(cover.id)) return this.select([cover.id]);
+    if (this.tool === "tape") return;
     if (item?.text && !item.lock) {
       const [wx, wy] = this.toWorld(x, y), o = this.doc.origin(item.p), ticked = toggleBox(item, wx - o.x, wy - o.y);
       if (ticked) return this.doc.replace(new Map([[item.id, ticked]]));
@@ -1182,7 +1296,7 @@ export class Editor {
       if (!isNew) this.doc.remove(new Set([item.id]));
     } else if (text !== item.text || styled) {
       const next = this.refit({ ...item, text });
-      if (isNew) this.doc.add([next]);
+      if (isNew) this.join([next]) || this.doc.add([next]);
       else this.doc.replace(new Map([[item.id, next]]));
     }
     this.redraw();
@@ -1202,7 +1316,7 @@ export class Editor {
   }
 
   copies(items, offset = 18) {
-    return items.map((item) => ({ ...moved(item, offset, offset), id: uid() }));
+    return items.map((item) => ({ ...moved(item, offset, offset), id: uid() })).map(({ g, ...item }) => item);
   }
 
   duplicate() {
@@ -1258,10 +1372,10 @@ export class Editor {
       dy = clamp(dy, -box.y, Math.max(-box.y, page.h - box.h - box.y));
     }
     const next = items.map((item) => {
-      const { p, ...rest } = { ...moved(item, dx, dy), id: uid() };
+      const { p, g, ...rest } = { ...moved(item, dx, dy), id: uid() };
       return page ? { ...rest, p: page.id } : rest;
     });
-    this.doc.add(next);
+    this.join(next) || this.doc.add(next);
     this.setTool("lasso");
     this.select(next.map((i) => i.id));
     if (this.doc.isBoard) this.showAll(this.selectionBox());

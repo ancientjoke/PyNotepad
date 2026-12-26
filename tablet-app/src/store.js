@@ -79,7 +79,8 @@ export const store = {
 export function filesOf(content) {
   const files = new Set();
   for (const page of content.pages) if (page.pdf) files.add(page.pdf.file);
-  for (const item of content.items) if (item.file) files.add(item.file);
+  for (const item of content.items) for (const one of item.v ? item.v.flat() : [item]) if (one?.file) files.add(one.file);
   for (const { file } of content.audio || []) files.add(file);
+  for (const { q, s } of content.exam?.questions || []) for (const one of [...q, ...s]) if (one.file) files.add(one.file);
   return files;
 }

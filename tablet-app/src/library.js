@@ -95,6 +95,7 @@ export class Library {
       { icon: "notebook", label: "Notebook", action: () => this.app.create("notebook", this.folder) },
       { icon: "board", label: "Whiteboard", action: () => this.app.create("board", this.folder) },
       { icon: "pdf", label: "PDF to write on...", action: () => this.app.importFiles(this.folder) },
+      { icon: "exam", label: "Practice an exam paper...", action: () => this.app.practiceExam(null, this.folder) },
       { icon: "snip", label: "Whiteboard from parts of PDFs...", action: async () => { const files = await pickFiles("application/pdf"); if (files.length) await this.app.piecesToBoard(files); } },
       "-", { icon: "folder", label: "Folder...", action: () => this.newFolder() },
       { label: `Paper: ${PAPERS[settings.paper]}...`, action: () => menu(anchor, Object.entries(PAPERS).map(([key, label]) => ({ label, checked: settings.paper === key, action: () => { settings.paper = key; this.newMenu(anchor); } }))) },
@@ -133,7 +134,8 @@ export class Library {
   }
 
   showGrid() {
-    this.urls.forEach((url) => URL.revokeObjectURL(url));
+    const old = this.urls;
+    setTimeout(() => old.forEach((url) => URL.revokeObjectURL(url)), 10000); // some may still be loading
     this.urls = [];
     const docs = this.visible();
     const cards = docs.map((doc) => this.card(doc));
@@ -149,13 +151,8 @@ export class Library {
 
   card(doc) {
     const chosen = this.chosen?.has(doc.id);
-    const picture = h("div", { class: `thumb ${doc.kind}` });
-    store.thumb(doc.id).then((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      this.urls.push(url);
-      picture.append(h("img", { src: url, alt: "", draggable: false }));
-    });
+    const picture = h("div", { class: `thumb ${doc.kind}`, "data-id": doc.id });
+    this.showThumb(doc.id, picture);
     const when = new Date(doc.modified).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
     const pages = doc.kind === "board" ? "" : `, ${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
     const element = h("button", {
@@ -168,6 +165,14 @@ export class Library {
       oncontextmenu: (e) => { e.preventDefault(); if (!this.chosen && !doc.deleted) this.docMenu(element, doc); },
     }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${KINDS[doc.kind]}${pages}, ${when}`));
     return element;
+  }
+
+  async showThumb(id, picture = this.grid.querySelector(`[data-id="${id}"]`)) {
+    const blob = picture && (await store.thumb(id));
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    this.urls.push(url);
+    picture.replaceChildren(h("img", { src: url, alt: "", draggable: false }));
   }
 
   choose(chosen) {

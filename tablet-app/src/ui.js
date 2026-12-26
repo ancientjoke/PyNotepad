@@ -77,10 +77,10 @@ export function menu(anchor, entries) {
 }
 
 /** Resolves to the chosen value, or null if the dialog was closed. */
-export function dialog(title, body, choices = [["Cancel", null], ["OK", true]]) {
+export function dialog(title, body, choices = [["Cancel", null], ["OK", true]], look = "") {
   return new Promise((resolve) => {
     let result = null;
-    const box = h("form", { class: "dialog", role: "dialog", "aria-label": title },
+    const box = h("form", { class: `dialog ${look}`, role: "dialog", "aria-label": title },
       h("h2", {}, title), h("div", { class: "body" }, body),
       h("div", { class: "choices" }, choices.map(([label, value], i) => {
         const main = i === choices.length - 1;

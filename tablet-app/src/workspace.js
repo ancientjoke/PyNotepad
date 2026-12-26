@@ -3,26 +3,29 @@
 import { arranged, cutOut, grouped } from "./clips.js";
 import { Doc, PAPERS } from "./doc.js";
 import { Editor } from "./editor.js";
+import { Exam } from "./exam.js";
 import { importImage, toPdf, toPicture } from "./export.js";
 import { grow, uid } from "./geometry.js";
 import { PENS } from "./ink.js";
 import { openPdf, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
-import { drawPage, HEADER, OPEN, shown } from "./render.js";
+import { drawItem, drawPage, HEADER, OPEN, shown } from "./render.js";
 import { canRecognize, copyText, shareText } from "./shell.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecord, playing, Recorder } from "./sound.js";
 import { store } from "./store.js";
-import { askText, button, colorDots, h, iconButton, menu, palette, pickFiles, popover, segments, slider, time, toast } from "./ui.js";
+import { askText, button, closeTop, colorDots, dialog, h, iconButton, menu, palette, pickFiles, popover, segments, slider, time, toast } from "./ui.js";
+import { addVersion, allVersions, keepVersion, letter, removeVersion, showVersion, startVersions } from "./versions.js";
 import { convertToText, prepareLanguage, readWriting } from "./writing.js";
 
 const TOOLS = [
   ["pen", "Pen"], ["marker", "Marker"], ["eraser", "Eraser"], ["lasso", "Select"], ["shape", "Shape"], ["text", "Text"], ["note", "Note"],
-  ["snip", "Snippet"], ["laser", "Pointer"], ["hand", "Hand"],
+  ["tape", "Cover"], ["snip", "Snippet"], ["laser", "Pointer"], ["hand", "Hand"],
 ];
 const SHAPES = { line: "Line", arrow: "Arrow", rect: "Rectangle", ellipse: "Ellipse", triangle: "Triangle", axes: "Axes" };
 const INK = ["#1e1e1e", "#1e66f5", "#d62828", "#2e9e44", "#f77f00", "#7c3aed", "#0e9f9a", "#8b5e34"];
 const MARKERS = ["#ffe600", "#a5f28f", "#8fd8ff", "#ffb3d1", "#ffc078", "#d5b8ff"];
+const COVERS = ["#f2a65a", "#8ab6d6", "#9ccc9c", "#d9a5c7", "#c9ccd1", "#1e1e1e"];
 const NOTES = ["#fff2a8", "#ffd6d6", "#d7f5d0", "#cfe8ff", "#e9dcff", "#ffffff"];
 let clipboard = []; // items that were copied, for all documents
 
@@ -36,13 +39,15 @@ export class Workspace {
     this.area = h("div", { class: "panes" });
     this.panel = h("aside", { class: "pages", hidden: true, "aria-label": "Pages" });
     this.selectionBar = h("div", { class: "selection", hidden: true, role: "toolbar", "aria-label": "Selection" });
+    this.examBar = h("div", { class: "exam", hidden: true, role: "toolbar", "aria-label": "Practice" });
+    setInterval(() => this.tick(), 1000);
     this.calm = iconButton("fit", "Show Tools", () => this.setCalm(false), { class: "calm-button" });
-    this.root = h("section", { class: "workspace", hidden: true }, this.top, h("div", { class: "columns" }, this.panel, h("div", { class: "stage" }, this.area, this.options)), this.selectionBar, this.calm);
+    this.root = h("section", { class: "workspace", hidden: true }, this.top, h("div", { class: "columns" }, this.panel, h("div", { class: "stage" }, this.area, this.options, this.examBar)), this.selectionBar, this.calm);
     // Touching the options must not close the keyboard while typing
     this.options.addEventListener("pointerdown", (e) => { if (this.editor?.typing && e.target.tagName !== "INPUT") e.preventDefault(); });
     onSetting((key) => {
       if (this.root.hidden) return;
-      if (["pen", "marker", "shape", "tool", "darkPages", "eraser", "text", "note", "lasso", "options"].includes(key)) this.showTools();
+      if (["pen", "marker", "shape", "tool", "darkPages", "eraser", "text", "note", "lasso", "tape", "options"].includes(key)) this.showTools();
       if (key === "darkPages") this.panes.forEach((p) => p.editor.redraw());
     });
     document.addEventListener("keydown", (e) => this.key(e));
@@ -82,6 +87,7 @@ export class Workspace {
       room: () => (this.panes.length > 1 ? 0 : 54),
       typing: () => this.showTools(),
       ink: (item) => this.recorder.stamp(item),
+      versions: (frame) => this.versionBar(pane.editor, frame),
     });
     host.append(label);
     this.active = pane;
@@ -132,10 +138,90 @@ export class Workspace {
     this.showTools();
     this.showSelection();
     this.showPosition();
+    this.openExam();
     if (!this.panel.hidden) this.showPages();
   }
 
+  // Practicing an exam ------------------------------------------------------------------------------
+
+  openExam() {
+    const { doc } = this;
+    if (this.exam?.doc === doc) return;
+    this.exam = doc.exam ? new Exam(doc) : null;
+    this.root.classList.toggle("practicing", Boolean(this.exam));
+    if (this.exam && !Object.keys(doc.exam.placed).length) this.lookAt(this.exam.place(), false);
+    this.showExam();
+  }
+
+  /** Question at the top, with room to write below it. */
+  lookAt(box, smooth = true) {
+    const { editor } = this, room = 90, height = editor.height - editor.top - room;
+    const wide = Math.min(1.7, (editor.width - 40) / box.w), scale = this.upright ? wide : Math.max(0.3, Math.min(wide, height / Math.max(box.h + 120, 260)));
+    const view = { scale, x: editor.width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 6 - box.y * scale };
+    // Upright, a solution lies at the end: if not all of it fits, show the end
+    if (this.upright && this.exam?.solutionShown) view.y = Math.min(view.y, editor.height - room - (box.y + box.h) * scale);
+    if (smooth) editor.glide(view, 320);
+    else { editor.view = view; editor.redraw(); }
+  }
+
+  get upright() {
+    return this.editor.height > this.editor.width * 1.1;
+  }
+
+  showExam() {
+    const { exam } = this;
+    this.examBar.hidden = !exam;
+    if (!exam) return;
+    const { data, question } = exam, checking = exam.solutionShown, has = question.s.length > 0, sealed = data.phase === "solve" && data.check === "end";
+    const next = async () => { if (exam.last) await this.finishExam(); else this.lookAt(exam.go(data.pos + 1, this.upright)); this.showExam(); };
+    const rate = (result) => () => { exam.rate(result); if (data.phase === "solve" || data.phase === "check") next(); else this.showExam(); };
+    const toggle = () => { this.lookAt(exam.toggleSolution(undefined, this.upright)); this.showExam(); };
+    this.clock = h("span", { class: "clock" }, time(question.time));
+    this.examBar.replaceChildren(...[
+      iconButton("back", "Previous Question", () => { this.lookAt(exam.go(data.pos - 1, this.upright)); this.showExam(); }, { disabled: data.pos === 0 }),
+      button([h("span", {}, `Question ${question.name}`), h("small", {}, `${data.pos + 1} of ${exam.count}`)], (e) => this.examList(e.currentTarget), { class: "where", "aria-label": "All Questions" }), this.clock,
+      checking && has && button("Hide Solution", toggle, { class: "chip" }),
+      checking && button("Again", rate("again"), { class: `chip again${question.result === "again" ? " on" : ""}` }),
+      checking && button("Got It", rate("good"), { class: "main good" }),
+      !checking && has && !sealed && button("Check Solution", toggle, { class: "main" }),
+      !checking && (has && !sealed ? iconButton("next", "Next Question", next) : button(exam.last ? "Finish" : "Next Question", next, { class: "main" })),
+    ].filter(Boolean));
+  }
+
+  examList(anchor) {
+    const { exam } = this, mark = { good: "\u2713 ", again: "\u21BB " };
+    menu(anchor, [...exam.summary.round.map((question, i) => ({
+      label: `${mark[question.result] || ""}Question ${question.name}${question.time ? `  (${time(question.time)})` : ""}`, checked: i === exam.data.pos,
+      action: () => { this.lookAt(exam.go(i, this.upright)); this.showExam(); },
+    })), "-", { icon: "check", label: "Finish and See Results", action: async () => { exam.data.phase = exam.data.phase === "solve" && exam.data.check === "end" ? "solve" : "check"; await this.finishExam(); this.showExam(); } }]);
+  }
+
+  async finishExam() {
+    const { exam } = this;
+    if (!exam.finish()) {
+      toast("Now compare your work with the solutions.");
+      this.lookAt(exam.go(0, this.upright));
+      return;
+    }
+    const { round, time: total, good, again, open } = exam.summary, all = exam.data.questions.map((_, i) => i);
+    const rows = round.map(({ name, result, time: t }) => h("tr", { class: result || "" }, h("td", {}, `Question ${name}`), h("td", {}, { good: "Got it", again: "Again" }[result] || "Not rated"), h("td", {}, time(t))));
+    const missed = [...again, ...open];
+    const choice = await dialog(`${good.length} of ${round.length} right`, h("div", { class: "results" }, h("p", {}, `Time: ${time(total)}, ${time(total / round.length)} per question.`), h("table", {}, rows)),
+      [["Close", null], ...(missed.length && missed.length < all.length ? [["Practice All", all]] : []), missed.length ? [`Practice ${missed.length} Again`, missed] : ["Practice All Again", all]]);
+    if (choice) this.lookAt(exam.again(choice));
+  }
+
+  /** Time runs while a question is being worked on. */
+  tick() {
+    const { exam } = this;
+    if (!exam || this.root.hidden || document.hidden || exam.data.phase !== "solve" || exam.solutionShown || document.querySelector(".cover, .picker")) return;
+    exam.question.time++;
+    this.clock.textContent = time(exam.question.time);
+    if (exam.question.time % 10 === 0) this.app.changed(this.doc);
+  }
+
   changed() {
+    if (this.editor.tool === "tape") this.showOptions();
     this.undoButton.disabled = !this.doc.undoStack.length;
     this.redoButton.disabled = !this.doc.redoStack.length;
     this.showSelection();
@@ -165,14 +251,14 @@ export class Workspace {
   showTools() {
     if (!this.doc) return;
     const { doc } = this, parent = this.app.parentTitle(), { tool } = this.editor;
-    this.undoButton = iconButton("undo", "Undo", () => this.doc.undo(), { disabled: !doc.undoStack.length });
-    this.redoButton = iconButton("redo", "Redo", () => this.doc.redo(), { disabled: !doc.redoStack.length });
+    this.undoButton = iconButton("undo", "Undo", () => this.doc?.undo(), { disabled: !doc.undoStack.length });
+    this.redoButton = iconButton("redo", "Redo", () => this.doc?.redo(), { disabled: !doc.redoStack.length });
     this.top.replaceChildren(...[
       h("div", { class: "side-group" }, iconButton("back", parent ? `Back to ${parent}` : "Back", () => this.app.back()),
         button(doc.meta.title, () => this.rename(), { class: "name", title: "Rename" })),
       h("div", { class: "tools", role: "toolbar", "aria-label": "Tools" }, TOOLS.map(([name, label]) => iconButton(name, label, () => this.choose(name), {
         class: tool === name ? "on" : "", "aria-pressed": String(tool === name),
-        ...(["pen", "marker"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.darkPages }) } } : {}),
+        ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.darkPages }) } } : {}),
       }))),
       h("div", { class: "side-group end" }, this.undoButton, this.redoButton, iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)),
         !doc.isBoard && iconButton("pages", "Pages", () => this.togglePages()), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
@@ -209,9 +295,9 @@ export class Workspace {
     const tool = this.editor.typing ? "text" : this.editor.tool, dark = settings.darkPages;
     const set = (key, values) => { settings[key] = { ...settings[key], ...values }; };
     const colors = (key, list, use = (c) => set(key, { c })) => colorDots(list, settings[key].c, use, (c) => shown(c, { dark }));
-    const widths = (key, list) => h("div", { class: "widths" }, list.map((w) => button(h("i", { style: { height: `${Math.max(2, Math.min(18, w * 1.6))}px` } }), () => set(key, { w }), {
+    const widths = (key, list) => h("div", { class: "widths" }, list.map((w) => button(h("i", { style: { height: `${Math.max(2, Math.min(18, key === "tape" ? w * 0.42 : w * 1.6))}px` } }), () => set(key, { w }), {
       class: settings[key].w === w ? "on" : "", "aria-label": `Width ${w}`, "aria-pressed": String(settings[key].w === w),
-    })), button("...", (e) => popover(e.currentTarget, () => slider("Width", settings[key].w, 0.5, key === "marker" ? 40 : 14, 0.5, (w) => set(key, { w }))), { "aria-label": "Other width" }));
+    })), button("...", (e) => popover(e.currentTarget, () => slider("Width", settings[key].w, 0.5, { marker: 40, tape: 80 }[key] || 14, 0.5, (w) => set(key, { w }))), { "aria-label": "Other width" }));
     const toggle = (label, on, action) => button(label, action, { class: on ? "chip on" : "chip", "aria-pressed": String(Boolean(on)) });
     const line = () => h("hr");
     const style = (values) => { set("text", values); this.editor.styleText(values); };
@@ -228,6 +314,8 @@ export class Workspace {
       text: () => [iconButton("box", "Checklist", () => this.editor.toggleLineStart(OPEN), { disabled: !this.editor.typing }), iconButton("dot", "List", () => this.editor.toggleLineStart("\u2022 "), { disabled: !this.editor.typing }), line(),
         segments([[13, "Small"], [16, "Normal"], [24, "Title"]], settings.text.size, (size) => style({ size })), toggle("Bold", settings.text.b, () => style({ b: !settings.text.b })), line(), colors("text", INK.slice(0, 6), (c) => style({ c }))],
       note: () => [colorDots(NOTES, settings.note, (c) => { settings.note = c; }, (c) => c)],
+      tape: () => [segments([[false, "Pen"], [true, "Box"]], settings.tape.box, (box) => set("tape", { box })), line(), !settings.tape.box && widths("tape", [16, 26, 40]), !settings.tape.box && line(), colors("tape", COVERS), line(),
+        ...this.coverButtons()],
       snip: () => [h("span", { class: "hint" }, "Drag over the part that you want to use somewhere else.")],
       laser: () => [h("span", { class: "hint" }, "Point at things. The line fades away.")],
       hand: () => [button(this.doc.isBoard ? "Show Everything" : "Fit Width", () => this.editor.glide(this.editor.zoomedOut()), { class: "chip" }), button("100%", () => { const e = this.editor; e.zoomAt(1, e.width / 2, e.height / 2); e.redraw(); }, { class: "chip" })],
@@ -235,6 +323,59 @@ export class Workspace {
     this.options.hidden = !settings.options && !this.editor.typing;
     this.options.replaceChildren(...build().filter(Boolean));
     if (this.recorder.active) this.options.prepend(this.recorder.button, line());
+  }
+
+  /** For practicing: lift all covers, put them back, or go from one to the next. */
+  coverButtons() {
+    const { doc, editor } = this, covers = doc.covers(), lifted = covers.filter((c) => doc.revealed.has(c.id)).length;
+    if (!covers.length) return [h("span", { class: "hint" }, "Draw over what you want to hide. Tap a cover to look below it.")];
+    const all = lifted < covers.length;
+    return [
+      button(all ? "Show All" : "Hide All", () => { doc.reveal(covers.map((c) => c.id), all); this.showOptions(); }, { class: "chip" }),
+      lifted > 0 && all && button("Hide All", () => { doc.reveal(covers.map((c) => c.id), false); this.showOptions(); }, { class: "chip" }),
+      all && button("Show Next", () => { editor.revealNext(); this.showOptions(); }, { class: "chip on" }),
+      h("span", { class: "hint" }, `${lifted} / ${covers.length}`),
+    ].filter(Boolean);
+  }
+
+  // Versions --------------------------------------------------------------------------------------
+
+  /** The buttons above a place with several versions: A, B, C ... */
+  versionBar(editor, frame) {
+    const { doc } = editor, act = (action) => () => { editor.finishText(); editor.select([]); action(); };
+    return h("div", { class: "versions", role: "group", "aria-label": "Versions" },
+      frame.v.map((_, i) => button(letter(i), act(() => showVersion(doc, frame, i)), { class: i === frame.cur ? "on" : "", "aria-label": `Version ${letter(i)}`, "aria-pressed": String(i === frame.cur) })),
+      button("+", act(() => addVersion(doc, frame)), { "aria-label": "New Version" }),
+      iconButton("more", "Version Options", (e) => menu(e.currentTarget, [
+        { icon: "check", label: `Keep ${letter(frame.cur)}, Drop the Others`, action: () => { keepVersion(doc, frame); toast(`Version ${letter(frame.cur)} kept.`, { label: "Undo", action: () => doc.undo() }); } },
+        { icon: "split", label: "Compare Side by Side...", action: () => this.compare(editor, frame) },
+        { icon: "plus", label: "New Empty Version", action: () => addVersion(doc, frame) },
+        { icon: "versions", label: "New Version from a Copy", action: () => addVersion(doc, frame, true) },
+        "-", { icon: "trash", label: `Delete Version ${letter(frame.cur)}`, danger: true, action: () => { removeVersion(doc, frame); toast("Version deleted.", { label: "Undo", action: () => doc.undo() }); } },
+      ])));
+  }
+
+  async compare(editor, frame) {
+    const { doc } = editor, versions = allVersions(doc, frame), width = Math.min(420, (innerWidth - 120) / Math.min(versions.length, innerWidth > 900 ? 3 : 2));
+    const cards = versions.map((items, i) => {
+      const scale = width / frame.w, canvas = h("canvas", { width: Math.round(width * 2), height: Math.round(frame.h * scale * 2) }), ctx = canvas.getContext("2d");
+      ctx.fillStyle = settings.darkPages ? "#202020" : "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(scale * 2, 0, 0, scale * 2, -frame.x * scale * 2, -frame.y * scale * 2);
+      for (const item of items) drawItem(ctx, item, { dark: settings.darkPages, pixels: scale * 2 });
+      canvas.style.width = `${width}px`;
+      return h("div", { class: i === frame.cur ? "version on" : "version" }, canvas, h("div", { class: "row" }, h("strong", {}, `Version ${letter(i)}`), h("span", { class: "space" }),
+        button("Show", () => { closeTop(); showVersion(doc, frame, i); }, { class: "chip" }), button("Keep This", () => { closeTop(); keepVersion(doc, frame, i); toast(`Version ${letter(i)} kept.`, { label: "Undo", action: () => doc.undo() }); }, { class: "chip on" })));
+    });
+    await dialog("Which one do you like?", h("div", { class: "compare" }, cards), [["Close", null]], "wide");
+  }
+
+  startVersions(items) {
+    const { doc, editor } = this;
+    menu(this.selectionBar, [
+      { icon: "versions", label: "Put Aside and Try Again", action: () => { startVersions(doc, items); editor.select([]); editor.setTool("pen"); this.showTools(); toast("Version A is put aside. Write version B in its place."); } },
+      { icon: "all", label: "Change a Copy", action: () => { startVersions(doc, items, true); editor.select([]); this.showTools(); toast("This is version B now. A stays as it was."); } },
+    ]);
   }
 
   clear() {
@@ -396,6 +537,7 @@ export class Workspace {
       canRecognize() && { icon: "text", label: doc.isBoard ? "Handwriting to Text" : "Handwriting on This Page to Text", action: () => this.convert(pens()) },
       canRecognize() && { icon: "text", label: "Share as Text...", action: () => this.exportText() },
       { icon: this.panes.length > 1 ? "single" : "split", label: this.panes.length > 1 ? "Close Other Side" : "Side by Side...", action: () => this.split() },
+      !doc.isBoard && { icon: "exam", label: "Practice as Exam...", action: () => this.app.practiceExam({ title: doc.meta.title, doc }, doc.meta.folder) },
       doc.audio.length > 0 && { icon: "mic", label: "Recordings...", action: () => this.recordings(anchor) },
       { icon: "fit", label: "Hide Tools", action: () => this.setCalm(true) },
       { label: "Dark Pages", checked: settings.darkPages, action: () => { settings.darkPages = !settings.darkPages; } },
@@ -512,6 +654,7 @@ export class Workspace {
       items.some((i) => i.c) && button("Color", (e) => popover(e.currentTarget, (close) => palette(only?.t === "note" ? only.f : items.find((i) => i.c).c, (c) => { editor.recolor(c); close(); }))),
       button("Copy", () => { clipboard = items; toast("Copied. Paste it with Insert."); }),
       button("Cut", () => { clipboard = items; editor.deleteSelection(); }),
+      !items.some((i) => i.g || i.t === "tape") && button("Versions", () => this.startVersions(items)),
       button("Duplicate", () => editor.duplicate()),
       iconButton("more", "More for Selection", (e) => menu(e.currentTarget, [
         only?.src && { icon: "pdf", label: "Open Its PDF", action: () => this.app.openSource(editor, only.src) },

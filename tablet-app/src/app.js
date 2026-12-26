@@ -3,6 +3,7 @@
 import { Doc, newContent } from "./doc.js";
 import { uid, union } from "./geometry.js";
 import { boundsOf, moved } from "./ink.js";
+import { setUpExam } from "./exampicker.js";
 import { importImage, readBackup, writeBackup } from "./export.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
@@ -265,7 +266,7 @@ class App {
     const doc = await this.load(meta.id), all = doc.extent(), box = items.reduce((b, i) => union(b, boundsOf(i)), null);
     const [dx, dy] = all ? [all.x + all.w + 60 - box.x, all.y - box.y] : [-box.x - box.w / 2, -box.y - box.h / 2];
     doc.add(items.map((item) => {
-      const { p, lock, ...rest } = moved(item, dx, dy);
+      const { p, g, lock, ...rest } = moved(item, dx, dy);
       return { ...rest, id: uid() };
     }));
     const current = this.workspace.active, from = this.workspace.doc?.meta.id, view = { ...this.workspace.editor.view };
@@ -322,18 +323,34 @@ class App {
     this.makeThumb(doc).catch(() => {});
   }
 
-  async showLibrary() {
+  showLibrary() {
+    this.leaving ??= this.leave().finally(() => { this.leaving = null; });
+    return this.leaving;
+  }
+
+  async leave() {
     const { workspace, library } = this;
     workspace.recorder.stop();
-    const docs = new Set(workspace.panes.map((p) => p.editor.doc));
-    workspace.editor.finishText();
-    await this.saveAll();
-    for (const doc of docs) await this.makeThumb(doc).catch((error) => console.warn("No preview", error));
+    workspace.editor?.finishText();
+    const docs = [...new Set(workspace.panes.map((p) => p.editor.doc))];
     workspace.root.hidden = true;
-    workspace.closeAll();
-    for (const doc of docs) this.open_.get(doc.meta.id) && (await store.save({ ...doc.meta }, doc.content)); // remembers the position
+    for (const doc of docs) { const entry = this.open_.get(doc.meta.id); if (entry) entry.busy++; }
+    workspace.closeAll(); // remembers the position in every document
+    try {
+      for (const doc of docs) {
+        const entry = this.open_.get(doc.meta.id);
+        if (entry) { entry.dirty = true; await this.save(entry); }
+      }
+    } finally {
+      for (const doc of docs) { const entry = this.open_.get(doc.meta.id); if (entry) entry.busy--; }
+    }
     library.root.hidden = false;
     await library.refresh();
+    // The previews follow; nobody has to wait for them
+    (async () => {
+      for (const doc of docs) await this.makeThumb(doc).then(() => library.showThumb(doc.meta.id)).catch((error) => console.warn("No preview", error));
+      await this.released();
+    })();
   }
 
   // Files --------------------------------------------------------------------------------------------
@@ -392,6 +409,34 @@ class App {
       await this.create("board", this.library.folder);
     }
     await this.workspace.insertFiles(files);
+  }
+
+  /** One PDF, from the tablet or from the library, to take questions from. */
+  async choosePaper(title) {
+    const meta = await this.chooseDocument(title, (d) => d.kind !== "board" && !d.deleted, "From This Tablet...");
+    if (!meta) return null;
+    if (meta !== "new") return { title: meta.title, doc: await this.load(meta.id) };
+    const [file] = await pickFiles("application/pdf", false);
+    return file ? this.borrow(file) : null;
+  }
+
+  /** Practice with an exam paper: a new whiteboard shows one question after the other. */
+  async practiceExam(paper = null, folder = "") {
+    const opened = [], choose = async (title) => {
+      const source = await this.choosePaper(title);
+      if (source) opened.push(source);
+      return source;
+    };
+    const from = paper || (await choose("Which exam paper?"));
+    if (!from) return;
+    const result = await setUpExam(from, () => choose("Where are the solutions?"));
+    if (result) {
+      const content = { ...newContent("board"), exam: result.exam };
+      const doc = await store.create("board", await this.freeTitle(`Practice: ${result.title}`), content, { folder });
+      if (!this.workspace.root.hidden) await this.showLibrary();
+      await this.open(doc.id);
+    }
+    opened.forEach((source) => source.release?.());
   }
 
   /** A PDF to look at and take parts from, without storing it. */

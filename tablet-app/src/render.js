@@ -131,6 +131,10 @@ export function drawItem(ctx, item, env = {}) {
     ctx.lineCap = "butt";
     ctx.lineJoin = "round";
     ctx.stroke(pathOf(item));
+  } else if (item.t === "tape") {
+    drawCover(ctx, item, env);
+  } else if (item.t === "alt") {
+    if (env.frames) drawFrame(ctx, item, env);
   } else if (item.t === "shape") {
     if (item.f) {
       ctx.fillStyle = item.f;
@@ -143,6 +147,7 @@ export function drawItem(ctx, item, env = {}) {
     ctx.lineCap = ctx.lineJoin = "round";
     if (item.d) ctx.setLineDash([item.w0 * 3, item.w0 * 2.6]);
     ctx.stroke(pathOf(item));
+    if (item.label) drawLabel(ctx, item);
   } else if (item.t === "note") {
     ctx.fillStyle = "rgba(0,0,0,.12)";
     ctx.beginPath();
@@ -166,6 +171,61 @@ export function drawItem(ctx, item, env = {}) {
     drawCard(ctx, item, env);
   }
   ctx.restore();
+}
+
+/** The number of a question that is marked in a paper. */
+function drawLabel(ctx, { x, y, label, c }) {
+  ctx.setLineDash([]);
+  ctx.font = `bold 13px ${FONT}`;
+  const w = Math.max(22, ctx.measureText(label).width + 12);
+  ctx.fillStyle = c;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, 20, 5);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, x + w / 2, y + 10.5);
+}
+
+/** A thick line that hides what is below. Lifted, only a trace of it is left. */
+function drawCover(ctx, item, env) {
+  const lifted = env.revealed?.has(item.id);
+  if (lifted && !env.frames) return;
+  ctx.lineCap = item.b ? "butt" : "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = item.c;
+  ctx.lineWidth = item.w;
+  if (lifted) ctx.globalAlpha = 0.16;
+  ctx.stroke(pathOf(item));
+  if (lifted) return;
+  // A lighter middle, so that it looks like a strip of tape and not like ink
+  ctx.globalAlpha = 0.22;
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = item.w * 0.74;
+  ctx.stroke(pathOf(item));
+}
+
+/** The place where several versions take turns. */
+function drawFrame(ctx, { x, y, w, h }, env) {
+  const s = 1 / (env.pixels || 1) * (env.ratio || 1);
+  ctx.strokeStyle = env.dark ? "#4fc3cd" : "#0e7c86";
+  ctx.lineWidth = 1.4 * s;
+  ctx.setLineDash([6 * s, 5 * s]);
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 8);
+  ctx.stroke();
+}
+
+/** Covers come last, whatever was drawn after them. */
+function drawItems(ctx, items, env) {
+  const covers = [];
+  for (const item of items) {
+    if (env.hidden?.has(item.id) || (env.region && !intersects(boundsOf(item), env.region))) continue;
+    if (item.t === "tape") covers.push(item);
+    else drawItem(ctx, item, env);
+  }
+  for (const cover of covers) drawItem(ctx, cover, env);
 }
 
 /** A page of a PDF, or a piece of one, that lies on a board or page. */
@@ -200,7 +260,7 @@ function drawCard(ctx, item, env) {
     const scale = w / page.w;
     ctx.translate(x, y + HEADER);
     ctx.scale(scale, scale);
-    drawPage(ctx, doc, page, { ...env, onPaper: true, region: null, pixels: (env.pixels || 1) * scale });
+    drawPage(ctx, doc, page, { ...env, onPaper: true, frames: false, region: null, pixels: (env.pixels || 1) * scale });
   }
   ctx.restore();
   ctx.fillStyle = env.dark ? "#34373b" : "#eef1f5";
@@ -305,9 +365,7 @@ export function drawPage(ctx, doc, page, env = {}) {
   ctx.beginPath();
   ctx.rect(0, 0, page.w, page.h);
   ctx.clip();
-  for (const item of doc.items) {
-    if (item.p === page.id && !env.hidden?.has(item.id) && (!env.region || intersects(boundsOf(item), env.region))) drawItem(ctx, item, env);
-  }
+  drawItems(ctx, doc.items.filter((item) => item.p === page.id), { ...env, revealed: doc.revealed });
   ctx.restore();
 }
 
@@ -348,8 +406,7 @@ function paintScene(ctx, doc, view, area, env) {
   const details = { ...env, pixels: view.scale };
   if (doc.isBoard) {
     if (env.grid !== false) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark);
-    const near = grow(region, 8);
-    for (const item of doc.items) if (!env.hidden?.has(item.id) && intersects(boundsOf(item), near)) drawItem(ctx, item, details);
+    drawItems(ctx, doc.items, { ...details, region: grow(region, 8), revealed: doc.revealed });
     return;
   }
   for (const page of doc.pages) {

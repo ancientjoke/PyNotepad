@@ -158,7 +158,7 @@ export async function backup_and_restore() {
   const other = await launch();
   await choose(other, "Import", path);
   await card(other).first().waitFor();
-  await other.wait(800);
+  await other.page.locator(".card img").first().waitFor();
   assert.equal(await other.page.locator(".card img").count(), 1, "preview was made");
   await card(other).first().click();
   await other.wait(500);

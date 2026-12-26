@@ -70,7 +70,7 @@ export async function convertToText(doc, strokes) {
   while (width < room && wrapText(text, size, width).length > lines.length) width += 20;
   const item = {
     id: uid(), t: "text", x: box.x, y: box.y, w: Math.round(Math.min(width, room)), h: 0, text, size, c: strokes[0].c,
-    ...(page ? { p: page } : {}),
+    ...(page ? { p: page } : {}), ...(strokes[0].g ? { g: strokes[0].g } : {}),
   };
   item.h = textHeight(item);
   const gone = new Set(strokes.map((s) => s.id));

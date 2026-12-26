@@ -11,7 +11,7 @@ import { grow, uid } from "./geometry.js";
 import { round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
 import { drawScene, fontOf, linesOf, loadImages, ruling } from "./render.js";
-import { store } from "./store.js";
+import { filesOf, store } from "./store.js";
 
 // PDF ------------------------------------------------------------------------------
 
@@ -101,7 +101,9 @@ class PdfPainter {
     this.sources = new Map();
   }
 
-  async page(page, matrix, items) {
+  async page(page, matrix, all, revealed = new Set()) {
+    // Covers lie on top; lifted ones and the frames of versions are not part of the result
+    const items = [...all.filter((i) => i.t !== "tape" && i.t !== "alt"), ...all.filter((i) => i.t === "tape" && !revealed.has(i.id))];
     this.font ??= await this.pdf.embedFont(StandardFonts.Helvetica);
     this.bold ??= await this.pdf.embedFont(StandardFonts.HelveticaBold);
     page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrix));
@@ -128,6 +130,10 @@ class PdfPainter {
       ops.push(setFillingColor(colorOf(item.c)), ...path.ops, fill());
     } else if (item.t === "clip") {
       ops.push(...(await this.clip(page, item)));
+    } else if (item.t === "tape") {
+      const path = new PdfPath();
+      trace(item, path);
+      ops.push(setStrokingColor(colorOf(item.c)), setLineWidth(item.w), setLineCap(item.b ? 0 : 1), setLineJoin(1), ...path.ops, stroke());
     } else if (item.t === "marker" || item.t === "shape") {
       const path = new PdfPath(), width = item.w0 ?? item.w;
       trace(item, path);
@@ -282,7 +288,7 @@ export async function toPdf(doc, linked, progress) {
     const box = grow(doc.extent() || { x: 0, y: 0, w: 400, h: 300 }, 30);
     const scale = Math.min(1, 14000 / Math.max(box.w, box.h));
     const page = pdf.addPage([box.w * scale, box.h * scale]);
-    await painter.page(page, [scale, 0, 0, -scale, -box.x * scale, (box.y + box.h) * scale], doc.items);
+    await painter.page(page, [scale, 0, 0, -scale, -box.x * scale, (box.y + box.h) * scale], doc.items, doc.revealed);
     return pdf.save();
   }
   const sources = new Map();
@@ -306,7 +312,7 @@ export async function toPdf(doc, linked, progress) {
       const copy = entry.used.has(number) ? (await pdf.copyPages(entry.source, [number]))[0] : entry.copies.get(number);
       entry.used.add(number);
       target = pdf.addPage(copy);
-      await painter.page(target, pageMatrix(target.getRotation().angle, target.getCropBox()), items);
+      await painter.page(target, pageMatrix(target.getRotation().angle, target.getCropBox()), items, doc.revealed);
     } else {
       const waiting = index === doc.pages.length - 1 && !items.length && doc.pages.length > 1 && doc.meta.kind === "notebook";
       if (waiting) continue; // the empty page that waits at the end of a notebook
@@ -315,7 +321,7 @@ export async function toPdf(doc, linked, progress) {
       if (lines.length) {
         target.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrix), setStrokingColor(colorOf("#ccd9e6")), setLineWidth(page.paper === "dots" ? 1.4 : 0.7), setLineCap(1), ...lines, stroke(), popGraphicsState());
       }
-      await painter.page(target, matrix, items);
+      await painter.page(target, matrix, items, doc.revealed);
     }
   }
   return pdf.save();
@@ -390,9 +396,7 @@ export async function writeBackup(writer, progress) {
     const content = await store.content(meta.id);
     if (!content) continue;
     add(`documents/${meta.id}.json`, strToU8(JSON.stringify({ meta, content }, compact)), true);
-    for (const page of content.pages) if (page.pdf) files.set(page.pdf.file, "");
-    for (const item of content.items) if (item.file) files.set(item.file, "");
-    for (const { file } of content.audio || []) files.set(file, "");
+    for (const file of filesOf(content)) files.set(file, "");
   }
   for (const id of files.keys()) {
     const entry = await store.file(id);

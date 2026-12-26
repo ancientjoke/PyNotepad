@@ -13,7 +13,7 @@ export const PENS = { ball: "Ballpoint", fountain: "Fountain pen", brush: "Brush
 
 export const round = (value) => Math.round(value * 100) / 100;
 export const pointCount = (item) => item.pts.length / STEP;
-export const isStroke = (item) => item.t === "pen" || item.t === "marker";
+export const isStroke = (item) => item.t === "pen" || item.t === "marker" || item.t === "tape";
 
 export function pointsOf(item) {
   const points = [];
@@ -170,7 +170,7 @@ function arrow(path, ax, ay, bx, by, width) {
 const axesOf = ({ x, y, w, h }) => [[[x, y + h / 2], [x + w, y + h / 2]], [[x + w / 2, y + h], [x + w / 2, y]]];
 
 export function trace(item, path) {
-  return item.t === "pen" ? penPath(item.pts, item.w, path, item.k) : item.t === "marker" ? centerPath(item.pts, path) : shapePath(item, path);
+  return item.t === "pen" ? penPath(item.pts, item.w, path, item.k) : isStroke(item) ? centerPath(item.pts, path) : shapePath(item, path);
 }
 
 export function pathOf(item) {
@@ -212,6 +212,7 @@ export function hits(item, x, y, radius) {
     }
     return false;
   }
+  if (item.t === "alt") return false; // frames of versions are used through their buttons
   if (item.t !== "shape") return true;
   const reach = radius + item.w0 / 2;
   if (item.poly) {
@@ -255,6 +256,7 @@ export function moved(item, dx, dy) {
   if (isStroke(item)) return { ...item, pts: item.pts.map((v, i) => (i % STEP === 0 ? v + dx : i % STEP === 1 ? v + dy : v)) };
   const next = { ...item, x: round(item.x + dx), y: round(item.y + dy) };
   if (item.poly) next.poly = item.poly.map(([x, y]) => [round(x + dx), round(y + dy)]);
+  if (item.v) next.v = item.v.map((version) => version && version.map((i) => moved(i, dx, dy)));
   return next;
 }
 
@@ -268,6 +270,7 @@ export function scaled(item, ox, oy, sx, sy) {
   const next = { ...item, x: X(item.x), y: Y(item.y), w: round(item.w * sx), h: round(item.h * sy) };
   if (item.poly) next.poly = item.poly.map(([x, y]) => [X(x), Y(y)]);
   if (item.size) next.size = round(item.size * even);
+  if (item.v) next.v = item.v.map((version) => version && version.map((i) => scaled(i, ox, oy, sx, sy)));
   return next;
 }
 

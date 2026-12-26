@@ -18,9 +18,9 @@ export async function cutOut(doc, page, crop = null, { notes = true, source = nu
     words: (await pdfText({ ...page.pdf, crop }).catch(() => "")).slice(0, 5000),
     ...(crop ? { crop } : {}), ...(source ? { src: { doc: source, page: page.id } } : {}),
   };
-  const written = notes ? doc.itemsOn(page.id).filter((item) => encloses(grow(area, 6), boundsOf(item))) : [];
+  const written = notes ? doc.itemsOn(page.id).filter((item) => item.t !== "alt" && encloses(grow(area, 6), boundsOf(item))) : [];
   return [piece, ...written.map((item) => {
-    const { p, lock, ...rest } = moved(item, -area.x, -area.y);
+    const { p, g, lock, ...rest } = moved(item, -area.x, -area.y);
     return { ...rest, id: uid() };
   })];
 }

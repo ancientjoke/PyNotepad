@@ -19,6 +19,7 @@ const DEFAULTS = {
   note: "#fff2a8",
   eraser: { mode: "stroke", size: 2, markers: false }, // mode: stroke or part
   lasso: "free", // free or box
+  tape: { c: "#f2a65a", w: 26, box: false },
 };
 
 let values = { ...DEFAULTS };
