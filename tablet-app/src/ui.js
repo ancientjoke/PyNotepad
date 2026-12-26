@@ -81,7 +81,7 @@ export function dialog(title, body, choices = [["Cancel", null], ["OK", true]], 
   return new Promise((resolve) => {
     let result = null;
     const box = h("form", { class: `dialog ${look}`, role: "dialog", "aria-label": title },
-      h("h2", {}, title), h("div", { class: "body" }, body),
+      h("h2", {}, title), h("div", { class: "content" }, body),
       h("div", { class: "choices" }, choices.map(([label, value], i) => {
         const main = i === choices.length - 1;
         return h("button", { type: main ? "submit" : "button", class: main ? "main" : "", onclick: main ? undefined : () => { result = value; entry.close(); } }, label);
@@ -89,6 +89,9 @@ export function dialog(title, body, choices = [["Cancel", null], ["OK", true]], 
     box.addEventListener("submit", (e) => { e.preventDefault(); result = choices[choices.length - 1][1]; entry.close(); });
     const entry = layer(h("div", { class: "cover shade" }, box), () => resolve(result));
     (box.querySelector("input, select") || box.querySelector(".main"))?.focus();
+    const content = box.querySelector(".content"), hint = () => box.classList.toggle("longer", content.scrollHeight - content.clientHeight - content.scrollTop > 6);
+    content.addEventListener("scroll", hint);
+    hint();
   });
 }
 

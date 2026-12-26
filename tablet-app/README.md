@@ -13,8 +13,10 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 ## What it can do
 
 **Write**
+- Lines are smoothed while you write and stay exactly as they were drawn. In the settings you choose how much, and how firmly you press.
 - Ballpoint, fountain pen, brush and pencil, with pressure. The palm is ignored while the pen is in use.
 - While you write, the recognized text appears above the line. Tap it if a word was misread. Tap your writing twice to turn it into text.
+- In PDFs, the marker and covers follow the lines of text.
 - *Make Room* pushes everything below apart, or closes a gap.
 - Tap the active pen for its options; they go away when you write. The pin keeps them open.
 - Hold the pen still at the end of a line, circle, triangle or rectangle to get a clean shape.
@@ -44,6 +46,8 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - Favorite pens at the side: one tap changes color and width. Under *More > Choose Tools* you decide which tools you see.
 - Graphs of functions, tables, links to other notes, pages and web sites, and your own elements to use again.
 - The contents of a PDF, a slider for long documents, and a zoom that can be locked (tap the page number).
+- Dark by default; *More > Dark Mode* switches to light. Files that you save or share stay white.
+- Tap the title for the notes that you used last.
 - *More > Gestures* lists everything you can do with the pen and your fingers.
 - Two documents side by side, collections, notebook covers, favorites, trash, dark pages.
 - Save or share as PDF, picture or text. In other apps, share a PDF to Notepad+++.

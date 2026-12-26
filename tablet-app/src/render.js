@@ -9,7 +9,7 @@ import { store } from "./store.js";
 export const CANVAS = { light: "#e9ebee", dark: "#121314" };
 export const HEADER = 30;
 export const BLACK = "#1e1e1e";
-const BOARD = { light: "#ffffff", dark: "#202020" };
+const BOARD = { light: "#ffffff", dark: "#1c1d20" };
 const INVERTED = "invert(0.87) hue-rotate(180deg)"; // dark paper, but red stays red
 export const FONT = "Arial, 'Helvetica Neue', sans-serif";
 const LINE = 1.32;
@@ -74,8 +74,19 @@ export function wrapText(text, size, width, bold = false) {
 const padding = (item) => (item.t === "note" ? PAD : 0);
 export const linesOf = (item) => wrapText(item.text, item.size, item.w - 2 * padding(item), item.b);
 
+/** Distance of lines. On ruled paper, text keeps to the rules. */
+export const spacing = (item) => item.lh || item.size * LINE;
+
 export function textHeight(item) {
-  return linesOf(item).length * item.size * LINE + 2 * padding(item);
+  return linesOf(item).length * spacing(item) + 2 * padding(item);
+}
+
+/** Where typed text has to go so that it sits on the lines of the paper. */
+export function onRules(page, y, size) {
+  const step = { lined: RULE, grid: RULE, narrow: 18, cornell: RULE }[page?.paper];
+  if (!step || page.pdf || size > step * 0.84) return null;
+  const rule = Math.max(1, Math.ceil((y + 10) / step - 0.15)) * step; // the next rule below the touched place
+  return { y: rule - 1.5 - 0.905 * size - (step - size) * 0.44, lh: step };
 }
 
 export const OPEN = "\u2610 ", TICKED = "\u2611 "; // boxes of a checklist
@@ -83,7 +94,7 @@ export const OPEN = "\u2610 ", TICKED = "\u2611 "; // boxes of a checklist
 /** Tick the box at a point, if there is one. Returns the changed item or null. */
 export function toggleBox(item, x, y) {
   if (!item.text || x > item.x + padding(item) + item.size * 1.5) return null;
-  let row = Math.floor((y - item.y - padding(item)) / (item.size * LINE));
+  let row = Math.floor((y - item.y - padding(item)) / spacing(item));
   const paragraphs = item.text.split("\n");
   for (const [i, paragraph] of paragraphs.entries()) {
     const rows = wrapText(paragraph, item.size, item.w - 2 * padding(item), item.b).length;
@@ -104,7 +115,7 @@ function drawText(ctx, item, color) {
   ctx.font = fontOf(item);
   ctx.textBaseline = "top";
   ctx.fillStyle = color;
-  lines.forEach((line, i) => ctx.fillText(line, item.x + padding(item), item.y + padding(item) + (i * LINE + 0.14) * item.size));
+  lines.forEach((line, i) => ctx.fillText(line, item.x + padding(item), item.y + padding(item) + i * spacing(item) + (spacing(item) - item.size) * 0.44));
 }
 
 export function readableOn(color) {
@@ -114,8 +125,31 @@ export function readableOn(color) {
 
 // Items ------------------------------------------------------------------------
 
-/** Black ink is shown white on dark pages; every other color stays what it is. */
-export const shown = (color, env) => (env.dark && color === BLACK ? "#f0f0f0" : color);
+const lightness = (color) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const ON_DARK = new Map([[BLACK, "#f0f0f0"]]), PAPER = lightness(BOARD.dark);
+
+/**
+ * How ink looks on dark pages: black becomes white, and colors that are too dark to
+ * read (contrast below 5) get lighter, while red stays red and blue stays blue.
+ */
+export function shown(color, env) {
+  if (!env.dark || !color) return color;
+  let light = ON_DARK.get(color);
+  if (!light) {
+    light = color;
+    // First as bright as the color can get, and only then paler
+    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)), full = 255 / Math.max(...rgb, 1);
+    for (let k = 0.1; k <= 2 && (lightness(light) + 0.05) / (PAPER + 0.05) < 5; k += 0.1) {
+      const bright = 1 + (full - 1) * Math.min(1, k), pale = Math.max(0, k - 1);
+      light = `#${rgb.map((v) => Math.round(Math.min(255, v * bright) + (255 - Math.min(255, v * bright)) * pale).toString(16).padStart(2, "0")).join("")}`;
+    }
+    ON_DARK.set(color, light);
+  }
+  return light;
+}
 
 /** `env.linked(id)` returns another open document, for PDFs that lie on a board. */
 export function drawItem(ctx, item, env = {}) {
@@ -235,7 +269,7 @@ function drawPlot(ctx, item, env) {
   for (let v = Math.ceil(y0 / dy) * dy; v <= y1; v += dy) if (Math.abs(v) > dy / 2 && Y(v) > y + 8 && Y(v) < y + h - 8) ctx.fillText(round(v), ax + (ctx.textAlign === "left" ? 5 : -5), Y(v));
   ctx.lineJoin = "round";
   curves.forEach((values, n) => {
-    ctx.strokeStyle = CURVES[n % CURVES.length];
+    ctx.strokeStyle = shown(CURVES[n % CURVES.length], env);
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     let before = null;
@@ -250,7 +284,12 @@ function drawPlot(ctx, item, env) {
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.font = `bold 13px ${FONT}`;
-  item.f.forEach((text, n) => { ctx.fillStyle = CURVES[n % CURVES.length]; ctx.fillText(`y = ${text.replace(/^\s*y\s*=\s*/i, "")}`, x + 10, y + 8 + n * 18); });
+  const legend = item.f.map((text) => `y = ${text.replace(/^\s*y\s*=\s*/i, "")}`), widest = Math.max(...legend.map((text) => ctx.measureText(text).width));
+  ctx.globalAlpha = 0.86;
+  ctx.fillStyle = env.dark ? BOARD.dark : "#ffffff";
+  ctx.fillRect(x + 4, y + 3, widest + 12, legend.length * 18 + 6);
+  ctx.globalAlpha = 1;
+  legend.forEach((text, n) => { ctx.fillStyle = shown(CURVES[n % CURVES.length], env); ctx.fillText(text, x + 10, y + 8 + n * 18); });
   ctx.restore();
   ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
   ctx.lineWidth = 1;
@@ -511,18 +550,14 @@ export async function thumbnail(doc, env, width = 320, height = 420) {
   [canvas.width, canvas.height] = [width, height];
   const ctx = canvas.getContext("2d");
   const box = doc.isBoard ? doc.extent() && grow(doc.extent(), 40) : doc.rects.get(doc.pages[0].id);
+  if (!box) return null; // an empty whiteboard
   const first = doc.isBoard ? null : doc.pages[0];
   if (first?.pdf) await preparePdfPicture(first.pdf, width);
   await loadImages(doc.itemsOn(first?.id));
   const near = doc.isBoard && box ? Math.min(width / box.w, 1) : 1;
   for (const clip of doc.itemsOn(first?.id).filter((i) => i.t === "clip").slice(0, 60)) await preparePdfPicture(clip, clip.w * near).catch(() => {});
-  if (!box) {
-    ctx.fillStyle = background(doc, env);
-    ctx.fillRect(0, 0, width, height);
-  } else {
-    const scale = doc.isBoard ? Math.min(width / box.w, height / box.h, 1) : width / box.w;
-    const view = { scale, x: width / 2 - (box.x + box.w / 2) * scale, y: doc.isBoard ? height / 2 - (box.y + box.h / 2) * scale : 0 };
-    drawScene(ctx, doc, view, width, height, env);
-  }
+  const scale = doc.isBoard ? Math.min(width / box.w, height / box.h, 1) : width / box.w;
+  const view = { scale, x: width / 2 - (box.x + box.w / 2) * scale, y: doc.isBoard ? height / 2 - (box.y + box.h / 2) * scale : 0 };
+  drawScene(ctx, doc, view, width, height, env);
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
 }

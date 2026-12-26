@@ -146,6 +146,11 @@ class Shell {
     }
 
     @JavascriptInterface
+    public void setLight(boolean light) {
+        activity.runOnUiThread(() -> activity.setLight(light));
+    }
+
+    @JavascriptInterface
     public void openWeb(String address) {
         Uri uri = Uri.parse(address);
         if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) return; // only the web, no other apps

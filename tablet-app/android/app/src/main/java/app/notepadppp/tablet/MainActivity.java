@@ -1,6 +1,7 @@
 package app.notepadppp.tablet;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
@@ -15,6 +16,8 @@ import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.PermissionRequest;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
@@ -59,7 +62,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
-        web = new WebView(this);
+        web = new DirectWebView(this);
         setContentView(web);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -70,6 +73,7 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setTextZoom(100);
         shell = new Shell(this, web);
+        web.setBackgroundColor(0xFF141518);
         web.addJavascriptInterface(shell, "NppShell");
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new Files());
@@ -77,6 +81,30 @@ public class MainActivity extends Activity {
         if (state == null) receive(getIntent());
         if (tooOld()) return;
         web.loadUrl(START);
+    }
+
+    /** Hands over the movements of the pen at once instead of collecting them for the next picture. */
+    private static class DirectWebView extends WebView {
+        DirectWebView(Activity activity) {
+            super(activity);
+        }
+
+        @Override
+        @SuppressLint("ClickableViewAccessibility")
+        public boolean onTouchEvent(MotionEvent event) {
+            int tool = event.getToolType(0);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)) requestUnbufferedDispatch(event);
+            return super.onTouchEvent(event);
+        }
+    }
+
+    /** Bars of the system in the colors of the app. */
+    void setLight(boolean light) {
+        int color = light ? 0xFFFFFFFF : 0xFF222428;
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        int bars = light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0;
+        getWindow().getDecorView().setSystemUiVisibility(bars);
     }
 
     private boolean tooOld() {

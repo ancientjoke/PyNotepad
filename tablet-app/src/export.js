@@ -11,7 +11,7 @@ import { loadElements, saveElements } from "./elements.js";
 import { grow, uid } from "./geometry.js";
 import { round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
-import { drawScene, fontOf, linesOf, loadImages, ruling } from "./render.js";
+import { drawScene, fontOf, linesOf, loadImages, ruling, spacing } from "./render.js";
 import { filesOf, store } from "./store.js";
 
 // PDF ------------------------------------------------------------------------------
@@ -164,14 +164,14 @@ class PdfPainter {
     const name = page.node.newFontDictionary("Text", font.ref);
     for (const [i, line] of lines.entries()) {
       if (!line) continue;
-      const x = item.x + pad, y = item.y + pad + (i * 1.32 + 0.14 + 0.905) * item.size;
+      const x = item.x + pad, start = item.y + pad + i * spacing(item) + (spacing(item) - item.size) * 0.44, y = start + 0.905 * item.size;
       const wanted = measure.measureText(line).width;
       let encoded;
       try {
         encoded = font.encodeText(line);
       } catch {
         // Letters outside of Western Europe: the line goes in as a sharp picture
-        ops.push(...(await this.textPicture(page, line, item, x, item.y + pad + i * 1.32 * item.size, wanted)));
+        ops.push(...(await this.textPicture(page, line, item, x, start - 0.14 * item.size, wanted)));
         continue;
       }
       const squeeze = (wanted / font.widthOfTextAtSize(line, item.size)) * 100;

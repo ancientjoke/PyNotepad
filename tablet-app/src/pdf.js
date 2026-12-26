@@ -176,10 +176,24 @@ export async function pdfLines({ file, page }) {
   }
   return lines.map(({ base, h, parts }) => {
     parts.sort((a, b) => a.x - b.x);
+    // Borders of words, from the average width of the letters of each part
+    const edges = parts.flatMap(({ x, w, text }) => { const found = [x, x + w]; for (const m of text.matchAll(/\s+/g)) found.push(x + (w * m.index) / text.length, x + (w * (m.index + m[0].length)) / text.length); return found; });
     const last = parts[parts.length - 1];
     const text = parts.reduce((all, part, i) => all + (i && part.x - parts[i - 1].x - parts[i - 1].w > 1.5 ? " " : "") + part.text, "");
-    return { x: parts[0].x, y: base - h, w: last.x + last.w - parts[0].x, h, text: text.trim() };
+    return { x: parts[0].x, y: base - h, w: last.x + last.w - parts[0].x, h, text: text.trim(), edges };
   }).sort((a, b) => a.y - b.y);
+}
+
+const lineCache = new Map();
+/** The lines of a page if they are known already; otherwise they are looked up for the next time. */
+export function knownLines(ref) {
+  const key = `${ref.file}:${ref.page}`, known = lineCache.get(key);
+  if (!known) {
+    lineCache.set(key, "loading");
+    pdfLines(ref).then((lines) => lineCache.set(key, lines), () => lineCache.delete(key));
+    if (lineCache.size > 60) lineCache.delete(lineCache.keys().next().value);
+  }
+  return Array.isArray(known) ? known : null;
 }
 
 /** The part of an area in which there is anything at all, or null. */

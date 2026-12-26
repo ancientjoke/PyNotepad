@@ -108,6 +108,7 @@ export class Library {
     menu(anchor, [
       sort("modified", "Last changed first"), sort("created", "Newest first"), sort("title", "By name"), "-",
       { icon: "notebook", label: "Notebook Covers", checked: settings.covers, action: () => { settings.covers = !settings.covers; this.show(); } },
+      { label: "Dark Mode", checked: settings.theme === "dark", action: () => { const dark = settings.theme !== "dark"; settings.theme = dark ? "dark" : "light"; settings.darkPages = dark; } },
       { icon: "list", label: "As a List", checked: Boolean(settings.list), action: () => { settings.list = !settings.list; this.show(); } }, "-",
       { icon: "hint", label: "Gestures...", action: () => this.app.workspace.gestures() },
       { icon: "settings", label: "Settings...", action: () => this.app.showSettings() },
@@ -163,8 +164,7 @@ export class Library {
       picture.style.background = doc.color || COVERS[parseInt(doc.id.slice(0, 6), 16) % COVERS.length];
       picture.append(h("span", { class: "plate" }, doc.title));
     } else this.showThumb(doc.id, picture);
-    const when = new Date(doc.modified).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    const pages = doc.kind === "board" ? "" : `, ${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
+    const when = daysAgo(doc.modified), what = doc.kind === "board" ? KINDS.board : `${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
     const element = h("button", {
       type: "button", class: `card${chosen ? " on" : ""}`, "aria-pressed": this.chosen ? String(Boolean(chosen)) : undefined,
       onclick: () => {
@@ -173,7 +173,7 @@ export class Library {
         else this.app.open(doc.id, { from: picture });
       },
       oncontextmenu: (e) => { e.preventDefault(); if (!this.chosen && !doc.deleted) this.docMenu(element, doc); },
-    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${KINDS[doc.kind]}${pages}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
+    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${settings.list && doc.kind !== "board" ? `${KINDS[doc.kind]}, ` : ""}${what}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
     return element;
   }
 
@@ -258,7 +258,7 @@ export class Library {
 
   async rename(doc) {
     const title = await askText("Rename", doc.title);
-    if (title) await this.change({ title }, "", [doc.id]);
+    if (title) await this.change({ title, unnamed: false }, "", [doc.id]);
   }
 
   async change(values, message = "", ids = [...this.chosen]) {
@@ -292,6 +292,14 @@ export class Library {
     this.chosen = null;
     await this.refresh();
   }
+}
+
+/** "today 14:05", "yesterday", "3 May" or, for older notes, with the year. */
+function daysAgo(time) {
+  const date = new Date(time), now = new Date(), day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), days = Math.round((day(now) - day(date)) / DAY);
+  if (days <= 0) return `today ${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  if (days === 1) return "yesterday";
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }
 
 export const cleanFolder = (name) => (name || "").split("/").map((p) => p.trim()).filter(Boolean).join("/");

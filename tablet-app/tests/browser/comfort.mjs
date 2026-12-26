@@ -170,3 +170,77 @@ export async function notebook_covers() {
   assert.match(await t.page.locator(".cover-page").getAttribute("style"), /rgb\(122, 79, 163\)/);
   await done(t);
 }
+
+export async function marker_follows_text_of_a_pdf() {
+  const t = await launch();
+  await t.choose(() => t.click("Import"), `${FILES}lecture.pdf`);
+  await t.page.waitForSelector(".workspace:not([hidden])");
+  await t.wait(400);
+  await t.click("Marker");
+  await t.wait(300);
+  const [x, y] = await t.at(76, 124);
+  await t.pen(line(x, y, x + 100, y + 6));
+  let [mark] = (await t.state()).items;
+  assert.equal(mark.pts.length, 6);
+  assert.ok(Math.abs(mark.pts[0] - 71) < 2 && Math.abs(mark.w - 12 * 1.28) < 3, `${mark.pts} ${mark.w}`);
+  // Next to the text it stays a free line
+  const [fx, fy] = await t.at(100, 300);
+  await t.pen(line(fx, fy, fx + 100, fy + 30));
+  assert.ok((await t.state()).items[1].pts.length > 12);
+  await done(t);
+}
+
+export async function title_leads_to_recent_notes() {
+  const t = await start();
+  await t.click("Back");
+  await t.page.locator(".card").first().waitFor();
+  await t.click("New");
+  await t.click("Whiteboard");
+  await t.wait(300);
+  await t.page.locator(".name").click();
+  await t.click("Notebook");
+  await t.wait(400);
+  assert.equal((await t.state()).title, "Notebook");
+  await done(t);
+}
+
+export async function library_with_many_notes() {
+  const t = await launch();
+  await t.page.evaluate(async () => { for (let i = 0; i < 60; i++) { await npp.create(i % 3 ? "notebook" : "board"); } await npp.showLibrary(); });
+  await t.page.locator(".card").nth(59).waitFor({ state: "attached" });
+  const heights = await t.page.evaluate(() => [...document.querySelectorAll(".card")].map((c) => c.getBoundingClientRect().height));
+  assert.ok(Math.min(...heights) > 180, `cards keep their height, ${Math.min(...heights)}`);
+  await done(t);
+}
+
+export async function typed_text_sits_on_the_lines() {
+  const t = await start();
+  await t.click("Text");
+  const [x, y] = await t.at(80, 128);
+  await t.pen([[x, y], [x, y]]);
+  await t.page.keyboard.type("Line one");
+  await t.page.keyboard.press("Enter");
+  await t.page.keyboard.type("Line two");
+  await t.click("Select");
+  const [item] = (await t.state()).items;
+  assert.equal(item.lh, 24);
+  const baseline = item.y + (24 - item.size) * 0.44 + 0.905 * item.size;
+  assert.ok(Math.abs(((baseline + 1.5) % 24)) < 0.1 || Math.abs(((baseline + 1.5) % 24) - 24) < 0.1, `baseline ${baseline}`);
+  assert.ok(Math.abs(baseline - 144) < 3, "on the rule below the touched place");
+  await done(t);
+}
+
+export async function new_notes_get_a_name() {
+  const t = await start();
+  await t.click("Text");
+  const [x, y] = await t.at(80, 128);
+  await t.pen([[x, y], [x, y]]);
+  await t.page.keyboard.type("Linear Algebra");
+  await t.click("Back");
+  await t.click("Back"); // the first one only ends typing
+  await t.click("Give It a Name");
+  assert.equal(await t.page.inputValue(".dialog input"), "Linear Algebra", "what was written first is suggested");
+  await t.click("OK");
+  await t.page.locator(".card", { hasText: "Linear Algebra" }).first().waitFor();
+  await done(t);
+}

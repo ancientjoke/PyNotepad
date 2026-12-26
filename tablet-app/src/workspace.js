@@ -7,7 +7,7 @@ import { Exam } from "./exam.js";
 import { importImage, toPdf, toPicture } from "./export.js";
 import { grow, uid } from "./geometry.js";
 import { moved, PENS } from "./ink.js";
-import { openPdf, pdfContents, previewPdf } from "./pdf.js";
+import { openPdf, pdfContents, pdfText, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
 import { drawItem, drawPage, HEADER, OPEN, shown } from "./render.js";
 import { canRecognize, copyText, languageReady, openWeb, shareText } from "./shell.js";
@@ -87,7 +87,11 @@ export class Workspace {
       view: () => { this.placeScrub(pane); if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); } },
       selection: (moving) => this.showSelection(moving),
       tool: () => this.panes.forEach((p) => { p.editor.tool = pane.editor.tool; }),
-      gesture: (kind, worked) => worked && kind !== "scratch" && toast(kind === "undo" ? "Undone" : "Redone"),
+      gesture: (kind, worked) => {
+        if (kind === "scratch") toast("Deleted.", { label: "Undo", action: () => pane.editor.doc.undo() });
+        else if (worked) toast(kind === "undo" ? "Undone" : "Redone");
+      },
+      margins: () => (this.dockShown ? (settings.side === "right" ? [0, 58] : [58, 0]) : [0, 0]),
       turnCard: (item, step) => this.turnCard(pane.editor, item, step),
       openCard: (item) => this.app.openCard(pane.editor, item),
       snip: (page, box) => this.snipped(pane.editor, page, box),
@@ -164,8 +168,9 @@ export class Workspace {
   /** Question at the top, with room to write below it. */
   lookAt(box, smooth = true) {
     const { editor } = this, room = 90, height = editor.height - editor.top - room;
-    const wide = Math.min(1.7, (editor.width - 40) / box.w), scale = this.upright ? wide : Math.max(0.3, Math.min(wide, height / Math.max(box.h + 120, 260)));
-    const view = { scale, x: editor.width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 6 - box.y * scale };
+    const [left, right] = editor.events.margins(), free = editor.width - left - right, middle = left + free / 2; // beside the favorite pens
+    const wide = Math.min(1.7, (free - 32) / box.w), scale = this.upright ? wide : Math.max(0.3, Math.min(wide, height / Math.max(box.h + 120, 260)));
+    const view = { scale, x: middle - (box.x + box.w / 2) * scale, y: editor.top + 6 - box.y * scale };
     // Upright, a solution lies at the end: if not all of it fits, show the end
     if (this.upright && this.exam?.solutionShown) view.y = Math.min(view.y, editor.height - room - (box.y + box.h) * scale);
     if (smooth) editor.glide(view, 320);
@@ -287,8 +292,13 @@ export class Workspace {
 
   // Favorite pens -------------------------------------------------------------------------------
 
+  get dockShown() {
+    return settings.dock && this.panes.length < 2 && this.root.clientWidth > 600;
+  }
+
   showDock() {
-    this.dock.hidden = !settings.dock || this.panes.length > 1;
+    this.dock.hidden = !this.dockShown;
+    this.dock.classList.toggle("right", settings.side === "right");
     if (this.dock.hidden) return;
     const { tool } = this.editor, same = (f) => f.tool === tool && ["k", "c", "w"].every((k) => f[k] === undefined || f[k] === settings[tool][k]);
     const use = ({ tool: name, ...style }) => { settings[name] = { ...settings[name], ...style }; this.editor.setTool(name); this.showTools(); };
@@ -394,7 +404,7 @@ export class Workspace {
       return h("div", { class: "elements" }, list.map((element) => {
         const scale = Math.min(220 / element.w, 150 / element.h, 4), canvas = h("canvas", { width: 240, height: 170 }), ctx = canvas.getContext("2d");
         ctx.setTransform(scale, 0, 0, scale, (240 - element.w * scale) / 2, (170 - element.h * scale) / 2);
-        for (const item of element.items) drawItem(ctx, item, { pixels: scale });
+        for (const item of element.items) drawItem(ctx, item, { pixels: scale, dark: settings.theme === "dark" });
         const card = button(canvas, () => { close(); this.editor.insert(element.items); this.showTools(); }, {
           "aria-label": "Insert Element", oncontextmenu: (e) => { e.preventDefault(); menu(card, [{ icon: "trash", label: "Delete", danger: true, action: async () => { await saveElements(list.filter((o) => o !== element)); close(); } }]); },
         });
@@ -449,7 +459,7 @@ export class Workspace {
       { icon: "room", label: "Make Room Below", action: () => this.roomBelow(editor, page, read.box) },
       "-", { icon: "close", label: "Turn Off Preview", action: () => { settings.preview = false; editor.showGuide(null); toast("Turn it on again in the settings."); } },
     ]));
-    editor.showGuide({ element: h("div", { class: "guide" }, text, more), box: read.box, page });
+    editor.showGuide({ element: h("div", { class: "guide" }, text, more), box: read.box, page, ids: new Set(strokes.map((s) => s.id)) });
   }
 
   roomBelow(editor, page, box) {
@@ -473,7 +483,7 @@ export class Workspace {
     this.redoButton = iconButton("redo", "Redo", () => this.doc?.redo(), { disabled: !doc.redoStack.length });
     this.top.replaceChildren(...[
       h("div", { class: "side-group" }, iconButton("back", parent ? `Back to ${parent}` : "Back", () => this.app.back()),
-        !doc.isBoard && iconButton("side", "Pages", () => this.togglePages()), button(doc.meta.title, () => this.rename(), { class: "name", title: "Rename" }), this.undoButton, this.redoButton),
+        !doc.isBoard && iconButton("side", "Pages", () => this.togglePages()), button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" }), this.undoButton, this.redoButton),
       h("div", { class: "tools", role: "toolbar", "aria-label": "Tools" }, TOOLS.filter(([name]) => !settings.hiddenTools.includes(name) || name === tool).map(([name, label]) => iconButton(name, label, () => this.choose(name), {
         class: tool === name ? "on" : "", "aria-pressed": String(tool === name),
         ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.darkPages }) } } : {}),
@@ -510,10 +520,20 @@ export class Workspace {
     }
   }
 
+  /** Rename, or jump to what was used lately. */
+  async titleMenu(anchor) {
+    const own = new Set(this.panes.map((p) => p.editor.doc.meta.id)), recent = (await store.docs()).filter((d) => !d.deleted && !own.has(d.id)).sort((a, b) => b.modified - a.modified).slice(0, 6);
+    menu(anchor, [
+      { icon: "pen", label: "Rename...", action: () => this.rename() }, { icon: "star", label: this.doc.meta.fav ? "Remove from Favorites" : "Add to Favorites", action: () => this.app.updateMeta(this.doc.meta.id, { fav: !this.doc.meta.fav }) },
+      recent.length > 0 && "-", ...recent.map((d) => ({ icon: d.kind, label: d.title, action: () => this.app.switchTo(d.id) })),
+    ]);
+  }
+
   async rename() {
     const title = await askText("Rename", this.doc.meta.title);
     if (!title) return;
     this.doc.meta.title = title;
+    this.doc.meta.unnamed = false;
     this.doc.changed({ painted: this.editor });
     this.show();
   }
@@ -537,7 +557,7 @@ export class Workspace {
       lasso: () => [segments([["free", "Lasso"], ["box", "Rectangle"]], settings.lasso, (kind) => { settings.lasso = kind; }), line(), button("Select All", () => this.selectAll(), { class: "chip" }),
         clipboard.length > 0 && button("Paste", () => this.editor.insert(clipboard), { class: "chip" })],
       shape: () => [h("div", { class: "row tight" }, Object.entries(SHAPES).map(([s, label]) => iconButton(s, label, () => set("shape", { s }), { class: settings.shape.s === s ? "on" : "", "aria-pressed": String(settings.shape.s === s) }))), line(), widths("shape", [1, 2, 4]), line(), colors("shape", INK.slice(0, 6)), line(),
-        toggle("Fill", settings.shape.fill, () => set("shape", { fill: !settings.shape.fill })), toggle("Dashed", settings.shape.d, () => set("shape", { d: !settings.shape.d }))],
+        h("div", { class: "pair" }, toggle("Fill", settings.shape.fill, () => set("shape", { fill: !settings.shape.fill })), toggle("Dashed", settings.shape.d, () => set("shape", { d: !settings.shape.d })))],
       text: () => [iconButton("box", "Checklist", () => this.editor.toggleLineStart(OPEN), { disabled: !this.editor.typing }), iconButton("dot", "List", () => this.editor.toggleLineStart("\u2022 "), { disabled: !this.editor.typing }), line(),
         segments([[13, "Small"], [16, "Normal"], [24, "Title"]], settings.text.size, (size) => style({ size })), toggle("Bold", settings.text.b, () => style({ b: !settings.text.b })), line(), colors("text", INK.slice(0, 6), (c) => style({ c }))],
       note: () => [colorDots(NOTES, settings.note, (c) => { settings.note = c; }, (c) => c)],
@@ -624,6 +644,7 @@ export class Workspace {
   selectAll() {
     const { doc, editor } = this;
     editor.setTool("lasso");
+    if (!settings.pinned) settings.options = false;
     editor.select(doc.itemsOn(doc.pages[editor.currentPage]?.id).filter((i) => !i.lock).map((i) => i.id));
     this.showTools();
   }
@@ -730,6 +751,7 @@ export class Workspace {
     menu({ getBoundingClientRect: () => rect }, [
       { icon: "snip", label: "Copy", action: async () => { clipboard = await cut(true); toast("Copied. Paste it with Insert."); } },
       page.pdf && { icon: "pdf", label: "Copy without my notes", action: async () => { clipboard = await cut(false); toast("Copied. Paste it with Insert."); } },
+      page.pdf && { icon: "text", label: "Copy its text", action: async () => { const text = await pdfText({ ...page.pdf, crop: box }); if (text) copyText(text); toast(text ? "Text copied." : "There is no text here."); } },
       { icon: "board", label: "Put on a whiteboard...", action: async () => this.app.sendToBoard(await cut(true)) },
     ]);
   }
@@ -787,6 +809,7 @@ export class Workspace {
       { icon: "tools", label: "Choose Tools...", action: () => this.chooseTools() },
       { icon: "hint", label: "Gestures...", action: () => this.gestures() },
       { icon: "fit", label: "Hide Tools", action: () => this.setCalm(true) },
+      { label: "Dark Mode", checked: settings.theme === "dark", action: () => { const dark = settings.theme !== "dark"; settings.theme = dark ? "dark" : "light"; settings.darkPages = dark; } },
       { label: "Dark Pages", checked: settings.darkPages, action: () => { settings.darkPages = !settings.darkPages; } },
       "-", { icon: "settings", label: "Settings...", action: () => this.app.showSettings() },
     ]);

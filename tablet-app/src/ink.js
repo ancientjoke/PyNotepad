@@ -33,37 +33,61 @@ export function radiusAt(width, pressure, kind = "fountain") {
 /** Points in the compact form in which they are kept and saved. */
 export const packed = (pts) => (pts instanceof Float32Array ? pts : Float32Array.from(pts));
 
-/** Collects raw pen samples and turns them into calm, evenly spaced points. */
+/**
+ * How calm a line gets: [Hz at rest, extra Hz for each unit per second]. Below this
+ * frequency movements are meant, above it they are the jitter of hand and digitizer.
+ */
+export const CALM = { off: [1000, 0], light: [3, 0.3], normal: [2, 0.15], strong: [1.2, 0.07] };
+
+/** Collects raw pen samples and turns them into calm points. */
 export class StrokeBuilder {
-  constructor(kind, color, width, options = {}) {
+  constructor(kind, color, width, options = {}, calm = "normal") {
     this.item = { id: uid(), t: kind, c: color, w: width, pts: [], ...options };
     this.spacing = 0.35;
+    [this.rest, this.gain] = CALM[calm] || CALM.normal;
+    this.state = null; // where the filter is: x, y, speed, pressure, time
   }
 
-  add(x, y, pressure = 0.5) {
-    const pts = this.item.pts;
-    if (pts.length) {
-      const i = pts.length - STEP;
-      const gap = distance(pts[i], pts[i + 1], x, y);
-      if (gap < this.spacing) return false;
-      // A little smoothing removes the jitter of the digitizer. Fast movements get
-      // less of it, so the line never lags behind the pen.
-      const follow = clamp(0.55 + gap * 0.06, 0.55, 1);
-      x = pts[i] + (x - pts[i]) * follow;
-      y = pts[i + 1] + (y - pts[i + 1]) * follow;
-      pressure = pts[i + 2] + (pressure - pts[i + 2]) * 0.4;
+  /**
+   * A low-pass filter that opens up with speed (the "1 euro filter"): slow, careful
+   * lines are calmed a lot, quick ones follow the pen at once.
+   */
+  add(x, y, pressure = 0.5, time = (this.state?.time ?? 0) + 8) {
+    const { state, item: { pts } } = this;
+    this.raw = [x, y];
+    if (!state) {
+      this.state = { x, y, vx: 0, vy: 0, pressure, time };
+      pts.push(x, y, pressure);
+      return true;
     }
-    pts.push(x, y, pressure);
+    const dt = clamp((time - state.time) / 1000, 0.001, 0.05), part = (hz) => 1 / (1 + 1 / (2 * Math.PI * hz * dt));
+    const steady = part(6); // the speed itself is noisy as well
+    state.vx += ((x - state.x) / dt - state.vx) * steady;
+    state.vy += ((y - state.y) / dt - state.vy) * steady;
+    const follow = part(this.rest + this.gain * Math.hypot(state.vx, state.vy));
+    state.x += (x - state.x) * follow;
+    state.y += (y - state.y) * follow;
+    state.pressure += (pressure - state.pressure) * part(11);
+    state.time = time;
+    const i = pts.length - STEP;
+    if (distance(pts[i], pts[i + 1], state.x, state.y) < this.spacing) return false;
+    pts.push(state.x, state.y, state.pressure);
     return true;
   }
 
+  /** The line as it is now, reaching right to the pen and a little ahead. */
+  now(ahead = []) {
+    const { pts } = this.item, end = this.state?.pressure ?? 0.5;
+    const tail = [this.raw, ...ahead].filter((p) => p).flatMap(([x, y]) => [x, y, end]);
+    return { ...this.item, pts: pts.length > STEP || ahead.length ? [...pts, ...tail] : pts.slice() };
+  }
+
   finish(x, y, pressure) {
-    const pts = this.item.pts;
-    if (x !== undefined && pts.length) {
-      const i = pts.length - STEP;
-      if (distance(pts[i], pts[i + 1], x, y) > 0.05) pts.push(x, y, pts[i + 2]);
-    } else if (x !== undefined) {
-      pts.push(x, y, pressure ?? 0.5);
+    const { pts } = this.item;
+    if (!pts.length && x !== undefined) pts.push(x, y, pressure ?? 0.5);
+    else if (this.raw || x !== undefined) {
+      const [ex, ey] = x === undefined ? this.raw : [x, y], i = pts.length - STEP;
+      if (distance(pts[i], pts[i + 1], ex, ey) > 0.05) pts.push(ex, ey, this.state?.pressure ?? pts[i + 2]);
     }
     // A new object: path and bounds are remembered per item, and this one still grew
     return { ...this.item, pts: packed(pts) };

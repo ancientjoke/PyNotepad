@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,8 @@ const download = async (t, action) => {
   await file.saveAs(path);
   return path;
 };
-const python = (code, ...args) => execFileSync("python3", ["-c", `import sys, json\nimport pymupdf\n${code}`, ...args], { encoding: "utf8" }).trim();
+// Not blocking: other tests run at the same time, and their pens must not seem to rest
+const python = async (code, ...args) => (await promisify(execFile)("python3", ["-c", `import sys, json\nimport pymupdf\n${code}`, ...args])).stdout.trim();
 const card = (t) => t.page.locator(".card");
 
 export async function pdf_on_whiteboard_opens_and_keeps_changes() {
@@ -92,7 +94,7 @@ export async function exported_pdf_is_right_for_every_rotation() {
   });
   await t.click("Share");
   const path = await download(t, () => t.click("Save as PDF..."));
-  const result = JSON.parse(python(`
+  const result = JSON.parse(await python(`
 d = pymupdf.open(sys.argv[1]); out = []
 for p in d:
     px = p.get_pixmap(); at = lambda x, y: px.pixel(int(x), int(y))
@@ -119,7 +121,7 @@ export async function notebook_and_board_export() {
   await t.pen(line(x, y + 150, x + 200, y + 150));
   await t.click("Share");
   const path = await download(t, () => t.click("Save as PDF..."));
-  const [pages, dark, yellow] = JSON.parse(python(`
+  const [pages, dark, yellow] = JSON.parse(await python(`
 d = pymupdf.open(sys.argv[1]); p = d[0]; m = pymupdf.Matrix(4, 4); px = p.get_pixmap(matrix=m); w = px.width
 s = px.samples; n = px.n
 print(json.dumps([len(d), sum(1 for i in range(0, len(s), n) if s[i] < 60), sum(1 for i in range(0, len(s), n) if s[i] > 230 and s[i+2] < 170)]))`, path));
@@ -137,10 +139,10 @@ print(json.dumps([len(d), sum(1 for i in range(0, len(s), n) if s[i] < 60), sum(
   ]));
   await t.click("Share");
   const board = await download(t, () => t.click("Save as PDF..."));
-  assert.match(python("d = pymupdf.open(sys.argv[1]); print(len(d), d[0].rect.width > 1100, d[0].get_text())", board), /^1 True On the board/);
+  assert.match(await python("d = pymupdf.open(sys.argv[1]); print(len(d), d[0].rect.width > 1100, d[0].get_text())", board), /^1 True On the board/);
   await t.click("Share");
   const picture = await download(t, () => t.click("Share as Picture..."));
-  assert.match(python("p = pymupdf.Pixmap(sys.argv[1]); print(p.width > 2000)", picture), /True/);
+  assert.match(await python("p = pymupdf.Pixmap(sys.argv[1]); print(p.width > 2000)", picture), /True/);
   await done(t);
 }
 

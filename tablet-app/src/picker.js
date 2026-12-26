@@ -6,6 +6,7 @@ import { Editor } from "./editor.js";
 import { uid } from "./geometry.js";
 import { previewPdf } from "./pdf.js";
 import { drawPage } from "./render.js";
+import { settings } from "./settings.js";
 import { button, h, iconButton, layer, segments, toast } from "./ui.js";
 
 const MARK = "#1f6feb";
@@ -137,7 +138,7 @@ class Picker {
     if (page.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected);
     if (!canvas.isConnected) return;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawPage(ctx, source.doc, page, { pixels: scale });
+    drawPage(ctx, source.doc, page, { pixels: scale, dark: settings.darkPages });
   }
 
   showSnippets() {

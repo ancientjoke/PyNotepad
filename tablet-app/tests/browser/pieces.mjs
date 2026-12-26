@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +37,8 @@ const saved = async (t, name) => {
   await file.saveAs(path);
   return path;
 };
-const python = (code, ...args) => execFileSync("python3", ["-c", `import sys, json\nimport pymupdf\n${code}`, ...args], { encoding: "utf8" }).trim();
+// Not blocking: other tests run at the same time, and their pens must not seem to rest
+const python = async (code, ...args) => (await promisify(execFile)("python3", ["-c", `import sys, json\nimport pymupdf\n${code}`, ...args])).stdout.trim();
 
 export async function selected_pages_go_on_the_board() {
   const t = await board();
@@ -55,7 +57,7 @@ export async function selected_pages_go_on_the_board() {
     const [file] = await new Promise((r) => { const q = db.transaction("files").objectStore("files").getAll(); q.onsuccess = () => r(q.result); });
     return [...new Uint8Array(await file.blob.arrayBuffer())];
   });
-  assert.equal(python("d = pymupdf.open(stream=bytes(json.load(open(sys.argv[1]))), filetype='pdf'); print(len(d))", write(pages)), "1", "only the chosen page is stored");
+  assert.equal(await python("d = pymupdf.open(stream=bytes(json.load(open(sys.argv[1]))), filetype='pdf'); print(len(d))", write(pages)), "1", "only the chosen page is stored");
   await done(t);
 }
 
@@ -99,7 +101,7 @@ export async function snippets_keep_only_their_part_and_stay_sharp() {
   });
   assert.ok(edges < 0.25, `share of blurred edges: ${edges.toFixed(2)}`);
   const path = await saved(t, "Save as PDF...");
-  const [text, drawn] = JSON.parse(python("p = pymupdf.open(sys.argv[1])[0]; print(json.dumps([p.get_text(clip=p.rect), len(p.get_images())]))", path));
+  const [text, drawn] = JSON.parse(await python("p = pymupdf.open(sys.argv[1])[0]; print(json.dumps([p.get_text(clip=p.rect), len(p.get_images())]))", path));
   assert.match(text, /Lecture page 1/);
   assert.equal(drawn, 0, "text stays text, no pictures");
   await done(t);
@@ -115,11 +117,11 @@ export async function pieces_of_rotated_pages_export_correctly() {
   assert.equal(s.items.length, 4);
   // What the PDF looks like has to match what the board looks like
   const path = await saved(t, "Save as PDF...");
-  const result = JSON.parse(python(`
+  const result = JSON.parse(await python(`
 p = pymupdf.open(sys.argv[1])[0]
 print(json.dumps([[w[4], w[0], w[1], w[2], w[3]] for w in p.get_text("words") if w[4].isdigit()]))`, path));
   const box = s.items.reduce((b, i) => ({ x: Math.min(b.x, i.x), y: Math.min(b.y, i.y) }), { x: Infinity, y: Infinity });
-  const reference = JSON.parse(python(`
+  const reference = JSON.parse(await python(`
 d = pymupdf.open(sys.argv[1]); out = []
 for p in d:
     w = [w for w in p.get_text("words") if w[4].isdigit()][0]; r = pymupdf.Rect(w[:4]) * p.rotation_matrix
@@ -218,5 +220,19 @@ export async function recording_sound() {
   await t.click("Play");
   await t.page.waitForSelector(".player");
   await t.click("Close Player");
+  await done(t);
+}
+
+export async function many_pages_can_be_chosen() {
+  const t = await board();
+  const path = join(mkdtempSync(join(tmpdir(), "npp-")), "long.pdf");
+  await python("d = pymupdf.open()\nfor i in range(120): d.new_page().insert_text((72, 80), f'Page {i + 1}', fontsize=24)\nd.save(sys.argv[1])", path);
+  await openPicker(t, path);
+  const layout = await t.page.evaluate(() => { const c = [...document.querySelectorAll(".picker .page")].map((p) => p.getBoundingClientRect()); return { height: c[0].height, overlap: c.some((a, i) => c.slice(i + 1, i + 14).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)) }; });
+  assert.ok(layout.height > 150 && !layout.overlap, JSON.stringify(layout));
+  await t.click("Page 1");
+  await t.page.locator('.picker .page[aria-label="Page 90"]').click();
+  await add(t);
+  assert.equal((await t.state()).items.length, 2);
   await done(t);
 }

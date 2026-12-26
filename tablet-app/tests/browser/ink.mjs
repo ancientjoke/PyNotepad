@@ -256,7 +256,8 @@ export async function ink_is_visible_while_drawing_and_after() {
 
 export async function page_stays_in_the_middle_when_the_room_changes() {
   const t = await start();
-  const middle = async () => { const s = await t.state(); return [s.view.x / s.width, (s.view.scale * s.pages[0].w) / (s.width - 24)]; };
+  // In the middle of the room that the favorite pens leave free
+  const middle = () => t.page.evaluate(() => { const { editor } = npp.workspace, { view, span, doc } = editor; return [(view.x - span.x) / span.w, (view.scale * doc.pages[0].w) / (span.w - 24)]; });
   assert.deepEqual((await middle()).map((v) => Math.round(v * 100)), [50, 100]);
   await t.click("Pages");
   await t.wait(200);
@@ -426,7 +427,11 @@ export async function making_room() {
   const t = await start();
   const [x, y] = await t.at(80, 120);
   for (let i = 0; i < 3; i++) await t.pen(line(x, y + i * 60, x + 200, y + i * 60));
-  const rows = async () => (await t.state()).items.map((i) => Math.round(i.pts[1]));
+  const rows = async () => {
+    const { items } = await t.state();
+    assert.deepEqual(items.map((i) => i.t), ["pen", "pen", "pen"], JSON.stringify(items.map(({ t: type, s: shape, w, h, w0 }) => [type, shape, w, h, w0])));
+    return items.map((i) => Math.round(i.pts[1]));
+  };
   const before = await rows(), { view } = await t.state();
   await t.click("Make Room");
   await t.pen(line(x + 300, y + 30, x + 300, y + 130));
@@ -454,4 +459,80 @@ export async function options_panel_goes_away_while_writing() {
   await t.pen(line(x, y + 50, x + 100, y + 50));
   assert.ok(await t.page.locator(".options:not(.panel):visible").count(), "pinned, it stays");
   await done(t);
+}
+
+export async function line_stays_as_it_was_drawn() {
+  const t = await start({ scale: 2 });
+  for (const count of [60, 420]) {
+    const y = count === 60 ? 330 : 520, points = Array.from({ length: count }, (_, i) => [300 + (i * 500) / count, y + Math.sin(i / (count / 20)) * 40, 0.2 + 0.6 * Math.abs(Math.sin(i / 7))]);
+    await t.mouse("mousePressed", points[0][0], points[0][1], { force: points[0][2] });
+    for (const [x, py, force] of points.slice(1)) await t.mouse("mouseMoved", x, py, { force });
+    await t.wait(120);
+    const picture = () => t.page.evaluate((top) => {
+      const { editor } = npp.workspace, c = document.createElement("canvas");
+      [c.width, c.height] = [editor.base.width, 220];
+      const x = c.getContext("2d"), at = -(top - 70) * editor.ratio;
+      x.drawImage(editor.base, 0, at); x.drawImage(editor.live, 0, at);
+      return Array.from(x.getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 0));
+    }, y - 53);
+    const before = await picture();
+    await t.mouse("mouseReleased", points.at(-1)[0], points.at(-1)[1]);
+    await t.wait(80);
+    const after = await picture(), ink = after.filter((v) => v < 100).length, changed = after.filter((v, i) => Math.abs(v - before[i]) > 60).length;
+    assert.ok(ink > 3000 && changed < ink * 0.004, `${changed} of ${ink} pixels changed with ${count} points`);
+    if (count > 60) assert.ok((await t.state()).items.at(-1).pts.length / 3 > 300, "long enough to be drawn in parts");
+  }
+  await done(t);
+}
+
+export async function pages_cannot_be_lost() {
+  const t = await start();
+  await t.click("Hand");
+  for (let i = 0; i < 4; i++) await t.pen(line(300, 200, 900, 700, 6));
+  await t.wait(700);
+  let s = await t.state();
+  assert.ok(s.view.y > 0 && s.view.y < 80, `the top of the page is still there, ${s.view.y}`);
+  for (let i = 0; i < 9; i++) await t.pen(line(900, 700, 300, 150, 6));
+  await t.wait(700);
+  s = await t.state();
+  const { bottom, middle } = await t.page.evaluate(() => { const { editor } = npp.workspace, all = editor.doc.extent(); return { bottom: editor.toScreen(0, all.y + all.h)[1], middle: Math.abs(editor.view.x - editor.span.middle) }; });
+  assert.ok(bottom > s.height * 0.6 && middle < 20, `${bottom} ${middle}`);
+  await done(t);
+}
+
+export async function small_letters_stay_letters_and_pen_taps_covers() {
+  const t = await start();
+  const [x, y] = await t.at(150, 150);
+  await t.pen(circle(x, y, 14, 14, 20), { hold: 800 });
+  assert.equal((await t.state()).items[0].t, "pen", "a small o is no ellipse, even if the pen rests");
+  await t.click("Undo");
+  await t.click("Cover");
+  await t.pen(line(x, y, x + 150, y));
+  await t.click("Pen");
+  await t.pen([[x + 60, y], [x + 60, y]]);
+  assert.deepEqual([(await t.state()).items.length, await t.page.evaluate(() => npp.workspace.doc.revealed.size)], [1, 1], "lifted, without a dot");
+  await done(t);
+}
+
+export async function dark_by_default_with_readable_ink() {
+  const t = await launch({ pinned: false });
+  assert.equal(await t.page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  await t.click("New Notebook");
+  await t.wait(300);
+  assert.ok((await t.color(900, 500)).every((v) => v < 60), "dark pages");
+  const contrast = await t.page.evaluate(async () => {
+    const dots = [...document.querySelectorAll(".options .dot:not(.any)")].map((d) => d.style.background.match(/\d+/g).map(Number));
+    const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    return dots.map((c) => (light(c) + 0.05) / (light([28, 29, 32]) + 0.05));
+  });
+  assert.ok(contrast.length > 5 && contrast.every((c) => c >= 4.8), `contrast of the pens: ${contrast.map((c) => c.toFixed(1))}`);
+  await t.click("More");
+  await t.click("Dark Mode", { role: "menuitemcheckbox" });
+  await t.wait(200);
+  assert.ok((await t.color(900, 500)).every((v) => v > 230), "and light with one tap");
+  await t.close();
+  // Whoever used the first version gets the new look once
+  const old = await launch({ pinned: false, shell: () => { if (!localStorage.settings) localStorage.settings = JSON.stringify({ darkPages: false, pen: { k: "ball", c: "#1e1e1e", w: 3.5 } }); } });
+  assert.deepEqual(await old.page.evaluate(() => [document.documentElement.dataset.theme, document.body.classList.contains("dark-pages")]), ["dark", true]);
+  await done(old);
 }

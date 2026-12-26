@@ -37,7 +37,7 @@ export async function launch({ width = 1280, height = 800, scale = 1, shell = nu
   page.on("pageerror", (e) => errors.push(e.stack || String(e)));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   // Most tests want the options as a bar that stays; the panel has a test of its own
-  if (pinned) await page.addInitScript(() => { if (!localStorage.settings) localStorage.settings = JSON.stringify({ pinned: true, options: true }); });
+  if (pinned) await page.addInitScript(() => { if (!localStorage.settings) localStorage.settings = JSON.stringify({ pinned: true, options: true, theme: "light", darkPages: false, version: 2 }); });
   if (shell) await page.addInitScript(shell);
   const url = `http://localhost:${server.address().port}/`;
   await page.goto(url);

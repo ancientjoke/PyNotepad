@@ -9,7 +9,7 @@ import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
 import { HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
-import { canRecognize, FileWriter, incomingFiles, languages } from "./shell.js";
+import { canRecognize, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
 import { askText, button, closeTop, dialog, h, pickFiles, toast } from "./ui.js";
 import { Workspace } from "./workspace.js";
@@ -30,12 +30,13 @@ class App {
     navigator.storage?.persist?.().catch(() => {});
     document.addEventListener("visibilitychange", () => document.hidden && this.saveAll());
     window.addEventListener("pagehide", () => this.saveAll());
+    this.dress();
+    onSetting((key) => ["motion", "theme", "darkPages"].includes(key) && this.dress());
+    matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => this.dress());
     window.nppBack = () => this.back();
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
     await this.library.refresh();
-    document.body.classList.toggle("still", !settings.motion);
-    onSetting((key) => key === "motion" && document.body.classList.toggle("still", !settings.motion));
     await this.takeIncoming();
     this.remindOfBackup();
   }
@@ -46,6 +47,15 @@ class App {
     if (docs.length < 3 || now - Math.max(first, settings.lastBackup || 0) < 14 * DAYS || now - (settings.reminded || 0) < 3 * DAYS) return;
     settings.reminded = now;
     toast(settings.lastBackup ? "Your last backup is more than two weeks old." : "There is no backup of your notes yet.", { label: "Back Up", action: () => this.backup() });
+  }
+
+  /** Colors and transitions as chosen in the settings. */
+  dress() {
+    const light = settings.theme === "light" || (settings.theme === "system" && matchMedia("(prefers-color-scheme: light)").matches);
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    document.body.classList.toggle("still", !settings.motion);
+    document.body.classList.toggle("dark-pages", settings.darkPages);
+    shellTheme(light);
   }
 
   /** The language of the tablet, or the closest one that can be recognised. */
@@ -187,7 +197,7 @@ class App {
   async makeThumb(doc) {
     await this.loadLinks(doc);
     const blob = await thumbnail(doc, { linked: (id) => this.linked(id), grid: false });
-    if (blob) await store.setThumb(doc.meta.id, blob);
+    await store.setThumb(doc.meta.id, blob);
   }
 
   // Moving around ----------------------------------------------------------------------------
@@ -201,7 +211,7 @@ class App {
 
   async create(kind, folder = "") {
     const title = await this.freeTitle(kind === "board" ? "Whiteboard" : "Notebook");
-    const doc = await store.create(kind, title, newContent(kind, settings.paper), { folder });
+    const doc = await store.create(kind, title, newContent(kind, settings.paper), { folder, unnamed: true });
     await this.open(doc.id);
     return this.workspace;
   }
@@ -235,11 +245,12 @@ class App {
   /** View of a board in which a card lies exactly where the opened page will be. */
   cardViews(editor, item, doc) {
     const page = doc.pages[Math.min(item.page, doc.pages.length - 1)], rect = doc.rects.get(page.id), { top } = editor;
-    const scale = Math.min(2.2, (editor.width - 24) / Math.max(...doc.pages.map((p) => p.w)));
+    const [left, right] = editor.events.margins(), room = editor.width - left - right, middle = left + room / 2;
+    const scale = Math.min(2.2, (room - 24) / Math.max(...doc.pages.map((p) => p.w)));
     const onBoard = (page.w * scale) / item.w;
     return {
-      page: { scale, x: editor.width / 2, y: top - rect.y * scale },
-      board: { scale: onBoard, x: editor.width / 2 - (page.w * scale) / 2 - item.x * onBoard, y: top - (item.y + HEADER) * onBoard },
+      page: { scale, x: middle, y: top - rect.y * scale },
+      board: { scale: onBoard, x: middle - (page.w * scale) / 2 - item.x * onBoard, y: top - (item.y + HEADER) * onBoard },
     };
   }
 
@@ -291,6 +302,16 @@ class App {
       this.workspace.editor.glide(this.workspace.editor.zoomedOut());
     } });
     this.makeThumb(doc).catch(() => {});
+  }
+
+  /** From one document straight to another one. */
+  async switchTo(id) {
+    const { workspace } = this, before = workspace.doc, doc = await this.load(id);
+    if (!doc) return toast("This document could not be opened.");
+    workspace.editor.finishText();
+    workspace.active.stack = [];
+    workspace.open(doc);
+    this.makeThumb(before).catch(() => {});
   }
 
   parentTitle() {
@@ -357,11 +378,25 @@ class App {
     }
     library.root.hidden = false;
     await library.refresh();
+    this.offerName(docs.find((doc) => doc.meta.unnamed && doc.items.length));
     // The previews follow; nobody has to wait for them
     (async () => {
       for (const doc of docs) await this.makeThumb(doc).then(() => library.showThumb(doc.meta.id)).catch((error) => console.warn("No preview", error));
       await this.released();
     })();
+  }
+
+  /** Once, for a new note: a name instead of "Notebook 7". What was written first is the suggestion. */
+  async offerName(doc) {
+    if (!doc) return;
+    const { id, title } = doc.meta, first = [...Object.values(doc.writing).flat().map((l) => l.text), ...doc.items.map((i) => i.text)].find(Boolean) || "";
+    await this.updateMeta(id, { unnamed: false });
+    toast(`Saved as "${title}".`, { label: "Give It a Name", action: async () => {
+      const name = await askText("Name", first.split("\n")[0].replace(/^[\u2610\u2611\u2022]\s*/, "").slice(0, 50) || title);
+      if (!name) return;
+      await this.updateMeta(id, { title: name });
+      await this.library.refresh();
+    } });
   }
 
   // Files --------------------------------------------------------------------------------------------
@@ -556,11 +591,17 @@ class App {
       options.map(([value, text]) => h("option", { value, selected: settings[key] === value }, text))));
     const known = languages();
     dialog("Settings", h("div", { class: "settings" },
+      h("h3", {}, "Look"),
+      select("theme", "Colors:", [["dark", "Dark"], ["light", "Light"], ["system", "Like the tablet"]]), check("darkPages", "Dark pages (saved and shared files stay white)"), check("motion", "Smooth transitions"),
+      h("h3", {}, "Writing"),
+      select("calm", "Smoothing of lines:", [["off", "Off"], ["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]]),
+      select("touch", "Pressure of my hand:", [["soft", "I write lightly"], ["normal", "Normal"], ["firm", "I press firmly"], ["off", "Ignore, even lines"]]),
+      select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
       check("holdShapes", "Hold the pen still to get a clean shape"), check("scratch", "Scribble over something to delete it"),
-      check("endless", "Always keep an empty page at the end of a notebook"), check("darkPages", "Dark pages"), check("motion", "Smooth transitions"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
+      check("endless", "Always keep an empty page at the end of a notebook"), check("snapMarker", "Marker follows the text of PDFs"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
       canRecognize() ? select("language", "Language of my handwriting:", known) : h("p", { class: "info" }, "Handwriting recognition is not available here."),
-      h("hr"),
+      h("h3", {}, "Your notes"),
       h("div", { class: "row" }, button("Back Up Everything...", () => { closeTop(); this.backup(); }),
         button("Restore a Backup...", async () => { closeTop(); const [file] = await pickFiles(".zip,application/zip", false); if (file) await this.restore(file); })),
       h("p", { class: "info" }, "Your notes are stored only on this tablet. Removing the app deletes them, so make a backup now and then."),

@@ -83,6 +83,9 @@ export async function shareText(title, text) {
   else copyText(text);
 }
 
+/** The bars of the system get the same color as the app. */
+export const shellTheme = (light) => native?.setLight?.(light);
+
 export function openWeb(address) {
   if (native) native.openWeb(address);
   else window.open(address, "_blank", "noopener");

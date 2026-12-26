@@ -1,12 +1,18 @@
 // Preferences, kept in localStorage.
 
+const VERSION = 2;
 const DEFAULTS = {
+  theme: "dark", // dark, light or system
+  calm: "normal", // how much a line is smoothed: off, light, normal, strong
+  touch: "normal", // how firmly one presses: soft, normal, firm, or off for even lines
+  side: "left", // where the favorite pens are
+  snapMarker: true, // the marker follows lines of text in PDFs
   finger: "auto", // draw with a finger: auto (until a pen is used), on, off
   penSeen: false,
   scratch: true, // zigzag over something deletes it
   holdShapes: true, // holding the pen still turns a drawing into a shape
   endless: true, // a new page appears when the last one is used
-  darkPages: false,
+  darkPages: true,
   motion: true,
   paper: "lined",
   language: (navigator.language || "en-US").replace("_", "-"),
@@ -34,7 +40,10 @@ const DEFAULTS = {
 
 let values = { ...DEFAULTS };
 try {
-  values = { ...values, ...JSON.parse(localStorage.getItem("settings") || "{}") };
+  const stored = JSON.parse(localStorage.getItem("settings") || "{}");
+  // Since version 2 the app is dark unless one chooses otherwise
+  if (Object.keys(stored).length && (stored.version || 1) < 2) { delete stored.darkPages; delete stored.theme; }
+  values = { ...values, ...stored, version: VERSION };
 } catch { /* damaged settings: start with the defaults */ }
 
 const listeners = new Set();
