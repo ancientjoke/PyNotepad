@@ -7,6 +7,8 @@ import { setUpExam } from "./exampicker.js";
 import { importImage, readBackup, writeBackup } from "./export.js";
 import { contentOf, openNebo } from "./nebo.js";
 import { readSvg } from "./svg.js";
+import { layoutPicture } from "./designer.js";
+import { PRESETS, readyLayout } from "./layout.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
 import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
@@ -332,6 +334,10 @@ class App {
   back() {
     if (closeTop()) return true;
     const { workspace, library } = this;
+    if (workspace.designing) {
+      workspace.designing.end(false);
+      return true;
+    }
     if (workspace.root.hidden) {
       if (library.chosen) library.choose(null);
       else if (library.place !== "all" || library.query) {
@@ -677,6 +683,24 @@ class App {
     });
   }
 
+  /** Ready layouts for all notes, and the way to an own one. */
+  layoutChoice() {
+    const area = innerWidth > innerHeight ? { w: 1280, h: 800 } : { w: 800, h: 1280 }, row = h("div", { class: "design-presets" });
+    const show = () => row.replaceChildren(...PRESETS.map(([id, name, preset]) => {
+      const ready = preset && readyLayout(preset, settings), on = JSON.stringify(settings.layout) === JSON.stringify(ready);
+      return button([layoutPicture(preset, area, 62), h("span", {}, name)], () => { settings.layout = ready; show(); }, { class: on ? "on" : "", "data-preset": id, "aria-pressed": String(on) });
+    }));
+    show();
+    return h("div", { class: "layout-choice" }, row, button("Design Layout...", async () => {
+      closeTop();
+      if (this.workspace.root.hidden) {
+        const [recent] = (await store.docs()).filter((d) => !d.deleted).sort((a, b) => b.modified - a.modified);
+        if (recent) await this.open(recent.id); else await this.create("board");
+      }
+      this.workspace.design();
+    }));
+  }
+
   showSettings() {
     const check = (key, label) => h("label", {}, h("input", { type: "checkbox", checked: settings[key], onchange: (e) => { settings[key] = e.target.checked; } }), label);
     const select = (key, label, options) => h("label", {}, `${label} `, h("select", { onchange: (e) => { settings[key] = e.target.value; } },
@@ -686,11 +710,14 @@ class App {
       h("h3", {}, "Look"),
       select("theme", "Colors:", [["dark", "Dark"], ["light", "Light"], ["system", "Like the tablet"]]), check("darkPages", "Dark pages (saved and shared files stay white)"), check("darkPdf", "Dark PDFs as well (turns their colors around)"), check("motion", "Smooth transitions"),
       select("ground", "Background of whiteboards:", Object.entries(GROUNDS)),
+      h("h3", {}, "Layout"),
+      this.layoutChoice(),
       h("h3", {}, "Adjustments to what I draw"),
       h("p", { class: "info" }, "With everything off, a line stays exactly where the pen was."),
       select("calm", "Smoothing of lines:", [["off", "Off"], ["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]]),
       check("holdShapes", "Hold the pen still to get a clean shape"), check("snapMarker", "Marker follows the text of PDFs"),
       h("h3", {}, "Writing"),
+      check("penCursor", "Show where the pen is while it hovers above the screen"),
       select("touch", "Pressure of my hand:", [["soft", "I write lightly"], ["normal", "Normal"], ["firm", "I press firmly"], ["off", "Ignore, even lines"]]),
       nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"), check("ahead", "Draw slightly ahead of the pen (less delay)"),
       select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),

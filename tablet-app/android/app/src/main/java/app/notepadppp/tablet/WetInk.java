@@ -8,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.MotionEvent;
+import android.view.PointerIcon;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -31,6 +32,8 @@ class WetInk extends View {
     @SuppressLint("ViewConstructor")
     static class Frame extends FrameLayout {
         final WetInk ink;
+        /** Whether a mark is shown where a pen is that does not touch the screen. */
+        boolean pointer;
 
         Frame(Context context, View page) {
             super(context);
@@ -46,6 +49,13 @@ class WetInk extends View {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN && (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)) requestUnbufferedDispatch(event);
             ink.watch(event);
             return super.dispatchTouchEvent(event);
+        }
+
+        @Override
+        public PointerIcon onResolvePointerIcon(MotionEvent event, int index) {
+            int tool = event.getToolType(index);
+            if (!pointer && (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)) return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
+            return super.onResolvePointerIcon(event, index);
         }
     }
 

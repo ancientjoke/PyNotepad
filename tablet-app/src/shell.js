@@ -90,6 +90,8 @@ export const nativePen = {
   done: () => native.penDone(),
   stop: () => native.penStop(),
 };
+/** Whether Android shows its pointer below a pen that hovers. */
+export const penPointer = (shown) => native?.penPointer?.(Boolean(shown));
 
 /** The bars of the system get the same color as the app. */
 export const shellTheme = (light) => native?.setLight?.(light);

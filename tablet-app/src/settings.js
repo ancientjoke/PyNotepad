@@ -20,6 +20,7 @@ const DEFAULTS = {
   language: (navigator.language || "en-US").replace("_", "-"),
   tool: "pen",
   darkPdf: false, // PDFs keep their own colors on a dark table
+  penCursor: false, // a mark on the screen where the pen is while it does not touch
   directInk: true, // Android draws the line under the pen
   rail: true, // bookmarks at the side
   map: true, // small overview of a whiteboard
@@ -34,6 +35,8 @@ const DEFAULTS = {
     { tool: "pen", k: "ball", c: "#2e9e44", w: 3.5 }, { tool: "marker", c: "#ffe600", w: 16 },
   ],
   hiddenTools: [],
+  toolOrder: [],
+  layout: null, // where the bars are, see layout.js; whiteboards can have their own
   lockZoom: false,
   options: true, // show the second row of the toolbar
   preview: true, // show what was recognised above the writing

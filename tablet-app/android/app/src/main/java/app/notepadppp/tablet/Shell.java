@@ -67,6 +67,11 @@ class Shell {
         activity.runOnUiThread(() -> ink.setStyle(json));
     }
 
+    @JavascriptInterface
+    public void penPointer(boolean shown) {
+        activity.runOnUiThread(() -> { if (ink.getParent() instanceof WetInk.Frame) ((WetInk.Frame) ink.getParent()).pointer = shown; });
+    }
+
     /** The page has drawn a finished line: take away the one of Android with the picture that shows it. */
     @JavascriptInterface
     public void penDone() {

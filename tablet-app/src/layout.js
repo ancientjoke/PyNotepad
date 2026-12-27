@@ -1,0 +1,104 @@
+// Where the bars of a note are. A layout says for each bar at which edge or corner it is, how far
+// from there, whether it stands or lies, and its size. Bars never cover each other: what was moved
+// last keeps its place, the others go aside.
+
+/** a: where it is held, l c r and t m b; v: standing; turns: it can stand as well as lie */
+export const BARS = {
+  title: { n: "Name", a: "lt", turns: true, always: true },
+  actions: { n: "Menu", a: "rt", turns: true, always: true },
+  tools: { n: "Tools", a: "ct", turns: true, always: true },
+  options: { n: "Options", a: "ct", turns: true, always: true },
+  position: { n: "Page and Zoom", a: "lb", turns: true },
+  gadgets: { n: "Windows", a: "rb", turns: true },
+  dock: { n: "Favorite Pens", a: "lm", v: 1, turns: true },
+  rail: { n: "Bookmarks", a: "rm", v: 1, turns: true },
+  parts: { n: "Parts", a: "lm", v: 1, turns: true },
+  map: { n: "Overview", a: "lb" },
+};
+const ORDER = Object.keys(BARS), EDGE = 10, GAP = 6;
+export const SIZES = [[0.85, "S"], [1, "M"], [1.2, "L"]];
+
+/** How one bar is set up in a layout for one way of holding the tablet. */
+export const barOf = (layout, id) => ({ a: BARS[id].a, v: BARS[id].v || 0, x: 0, y: 0, s: 1, ...layout?.[id] });
+
+const base = (side, offset, size, room) => (side === "l" || side === "t" ? EDGE + offset : side === "r" || side === "b" ? room - EDGE - size - offset : (room - size) / 2 + offset);
+const meet = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+
+/** `items`: [{ id, bar, w, h }] with the sizes on the screen. Returns { id: { x, y, w, h } }. */
+export function place(items, area, blocked = []) {
+  const placed = {}, taken = [...blocked];
+  const sorted = [...items].sort((a, b) => (b.bar.n || 0) - (a.bar.n || 0) || ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  for (const { id, bar, w, h } of sorted) {
+    const inside = (v, size, room) => Math.max(EDGE, Math.min(v, room - EDGE - size));
+    const x = inside(base(bar.a[0], bar.x, w, area.w), w, area.w), y = inside(base(bar.a[1], bar.y, h, area.h), h, area.h);
+    const free = (px, py) => !taken.some((t) => meet({ x: px, y: py, w, h }, t, GAP - 0.5));
+    let at = [x, y];
+    if (!free(x, y)) {
+      const near = (list, size, room) => list.filter((v) => v >= EDGE - 0.5 && v + size <= room - EDGE + 0.5);
+      const xs = near([x, ...taken.flatMap((t) => [t.x - w - GAP, t.x + t.w + GAP])], w, area.w), ys = near([y, ...taken.flatMap((t) => [t.y - h - GAP, t.y + t.h + GAP])], h, area.h);
+      const ways = xs.flatMap((px) => ys.map((py) => [px, py, Math.hypot(px - x, py - y)])).sort((a, b) => a[2] - b[2]);
+      at = ways.find(([px, py]) => free(px, py)) || at;
+    }
+    placed[id] = { x: at[0], y: at[1], w, h };
+    taken.push(placed[id]);
+  }
+  return placed;
+}
+
+/** What a bar holds on to when it is let go somewhere: the nearest edges or the middle. */
+export function anchorOf(rect, area, snap = 20) {
+  const along = (from, size, room, [low, middle, high]) => {
+    const ways = [[low, from - EDGE], [middle, from + size / 2 - room / 2], [high, room - EDGE - from - size]].sort((a, b) => Math.abs(a[1]) - Math.abs(b[1]));
+    return [ways[0][0], Math.abs(ways[0][1]) < snap ? 0 : Math.round(ways[0][1])];
+  };
+  const [h, x] = along(rect.x, rect.w, area.w, "lcr"), [v, y] = along(rect.y, rect.h, area.h, "tmb");
+  return { a: h + v, x, y };
+}
+
+/** Bars turn by themselves where that fits: standing at the sides, lying above and below. */
+export function turnAt(px, py, area, reach = 76) {
+  const side = Math.min(px, area.w - px), end = Math.min(py, area.h - py);
+  return side < reach && side < end ? 1 : end < reach ? 0 : null;
+}
+
+/** The part of the screen that bars at the edges take: [left, right, above, below] */
+export function insets(rects, area) {
+  let [left, right, above, below] = [0, 0, 0, 0];
+  for (const { x, y, w, h } of rects) {
+    const stands = h > w * 1.3;
+    if (stands && x < 80) left = Math.max(left, x + w + 6);
+    else if (stands && x + w > area.w - 80) right = Math.max(right, area.w - x + 6);
+    else if (!stands && y < 90) above = Math.max(above, y + h);
+    else if (!stands && y + h > area.h - 90 && w > area.w * 0.35) below = Math.max(below, area.h - y);
+  }
+  return [left, right, above, below];
+}
+
+const FLIP = { l: "r", r: "l", c: "c" };
+const flipped = (layout) => Object.fromEntries(ORDER.map((id) => { const b = barOf(layout, id); return [id, { ...layout?.[id], a: FLIP[b.a[0]] + b.a[1], ...(b.x && b.a[0] === "c" ? { x: -b.x } : {}) }]; }));
+const LEFT = { tools: { a: "lm", v: 1, n: 2 }, rail: { a: "rm" } };
+export const PRESETS = [
+  ["classic", "Classic", null],
+  ["mirrored", "Mirrored", flipped({})],
+  ["left", "Tools Left", LEFT],
+  ["right", "Tools Right", flipped(LEFT)],
+  ["below", "Tools Below", { tools: { a: "cb", n: 2 }, options: { own: 1, a: "ct", n: 1 } }],
+  ["around", "All Around", { tools: { a: "lm", v: 1, n: 3 }, options: { own: 1, a: "cb", n: 2 }, gadgets: { a: "rm", v: 1, n: 1 }, rail: { a: "ct", v: 0 }, map: { a: "rb" }, parts: { a: "rm" } }],
+  ["small", "Small", { tools: { a: "lm", v: 1, s: 0.85, n: 2 }, options: { own: 1, a: "ct", s: 0.85 }, title: { s: 0.85 }, actions: { s: 0.85 }, position: { off: 1 }, gadgets: { off: 1 }, rail: { off: 1 }, map: { off: 1 }, dock: { off: 1 } }],
+];
+
+/** Sizes of the bars for small pictures of a layout, in pixels of a real screen. */
+const TYPICAL = { title: [180, 44], actions: [120, 44], tools: [640, 44], options: [420, 40], position: [190, 44], gadgets: [196, 44], dock: [50, 330], rail: [48, 48], map: [160, 110] };
+export function sketch(layout, area) {
+  const items = Object.entries(TYPICAL).filter(([id]) => !barOf(layout, id).off && !["dock", "rail"].includes(id)).map(([id, [w, h]]) => {
+    const bar = barOf(layout, id), joined = id === "options" && !bar.own, stands = bar.v && w > h;
+    return joined ? null : { id, bar, w: (stands ? h : w) * bar.s, h: (stands ? Math.min(w, area.h - 130) : h) * bar.s };
+  }).filter(Boolean);
+  return place(items, area);
+}
+
+/** A ready layout for both ways of holding the tablet. Bars that are switched off stay off. */
+export function readyLayout(preset, on = {}) {
+  const one = () => { const layout = structuredClone(preset) || {}; for (const id of ["dock", "rail", "map"]) if (on[id] === false && layout[id]?.off === undefined) layout[id] = { ...layout[id], off: 1 }; return layout; };
+  return { land: one(), port: one() };
+}

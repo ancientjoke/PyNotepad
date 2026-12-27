@@ -185,7 +185,7 @@ export class Editor {
     const { doc } = this;
     if (!doc || doc.isBoard || !this.width) return view;
     const { x: left, w, middle } = this.span, all = doc.extent(), half = (all.w * view.scale) / 2, spare = Math.max(0, half + 12 - w / 2);
-    const x = clamp(view.x, middle - spare, middle + spare), low = Math.min(this.top, this.height - (all.y + all.h) * view.scale - 40);
+    const x = clamp(view.x, middle - spare, middle + spare), low = Math.min(this.top, this.height - (all.y + all.h) * view.scale - Math.max(40, (this.events.margins?.()[2] || 0) + 10));
     return { ...view, x, y: clamp(view.y, low, this.top) };
   }
 
@@ -640,6 +640,11 @@ export class Editor {
   move(event) {
     if (event.pointerType === "pen") this.lastPen = performance.now();
     const pointer = this.pointers.get(event.pointerId);
+    // While the pen is only above the screen, nothing moves there unless one wants it
+    if (!pointer && event.pointerType === "pen") {
+      this.host.classList.toggle("no-pointer", !settings.penCursor);
+      if (!settings.penCursor) return this.hideCursor();
+    } else if (!pointer) this.host.classList.remove("no-pointer");
     if (!pointer && this.doc && this.tool === "stamp" && event.pointerType !== "touch" && !this.action) return this.ghost(event);
     if (!pointer && this.doc && event.pointerType === "pen") return this.showCursor(...this.position(event), this.toolFor(event));
     if (!pointer || !this.doc) return;
