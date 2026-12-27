@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setTextZoom(100);
         shell = new Shell(this, web, frame.ink);
-        web.setBackgroundColor(0xFF141518);
+        web.setBackgroundColor(0xFF000000);
         web.addJavascriptInterface(shell, "NppShell");
         web.setWebViewClient(new Pages());
         web.setWebChromeClient(new Files());
@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
 
     /** Bars of the system in the colors of the app. */
     void setLight(boolean light) {
-        int color = light ? 0xFFFFFFFF : 0xFF222428;
+        int color = light ? 0xFFFFFFFF : 0xFF000000;
         getWindow().setStatusBarColor(color);
         getWindow().setNavigationBarColor(color);
         int bars = light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0;

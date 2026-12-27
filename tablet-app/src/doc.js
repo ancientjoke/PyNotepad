@@ -145,6 +145,16 @@ export class Doc {
     this.changed({});
   }
 
+  /** Pages and pieces of PDFs in white on black, or as they are. Not a step to undo. */
+  setNight(night, which = () => true) {
+    const page = (p) => (p.pdf && which(p.pdf) ? { ...p, pdf: { ...p.pdf, night } } : p), item = (i) => (i.t === "clip" && which(i) ? { ...i, night } : i);
+    const done = new Map(), once = (list, change) => { if (!done.has(list)) done.set(list, list.some((x) => change(x) !== x) ? list.map(change) : list); return done.get(list); };
+    this.pages = once(this.pages, page);
+    this.items = once(this.items, item);
+    for (const entry of [...this.undoStack, ...this.redoStack]) for (const side of ["before", "after"]) entry[side] = { items: once(entry[side].items, item), pages: once(entry[side].pages, page) };
+    this.listeners.forEach((listener) => listener({ night: true }));
+  }
+
   add(items, info) {
     this.apply({ items: [...this.items, ...items] }, info);
   }

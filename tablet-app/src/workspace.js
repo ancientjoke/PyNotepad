@@ -73,7 +73,8 @@ export class Workspace {
     this.calm = iconButton("fit", "Show Tools", () => this.setCalm(false), { class: "calm-button" });
     this.top = h("div", { class: "float toolbar" }, this.tools, this.options);
     this.apart = h("div", { class: "float options-bar", hidden: true }); // for the options if they are away from the tools
-    this.stage = h("div", { class: "stage" }, this.area, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
+    this.roof = h("div", { class: "roof", hidden: true });
+    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
     this.root = h("section", { class: "workspace", hidden: true }, this.stage, this.selectionBar, this.calm);
     this.mapDragging();
     penPointer(settings.penCursor);
@@ -120,7 +121,7 @@ export class Workspace {
     pane.editor = new Editor(host, (id, ready) => this.app.linked(id, ready), {
       change: () => { if (pane === this.active) this.changed(); },
       follow: (link) => this.follow(link),
-      overlays: () => [...this.root.querySelectorAll(".float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
+      overlays: () => [...this.root.querySelectorAll(".roof, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
       view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
       selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
@@ -819,9 +820,10 @@ export class Workspace {
       if (!was) return;
       root.classList.remove("arranged");
       this.insets = this.rects = null;
+      this.roof.hidden = true;
       this.top.append(this.options);
       this.apart.hidden = true;
-      for (const bar of Object.values(bars)) { bar.classList.remove("vertical", "at-right", "put-away"); bar.removeAttribute("style"); }
+      for (const bar of Object.values(bars)) { bar.classList.remove("vertical", "at-right", "put-away", "roofed"); bar.removeAttribute("style"); }
       this.area.removeAttribute("style");
       this.showParts();
       root.style.setProperty("--below", `${this.top.offsetTop + this.top.offsetHeight + 8}px`);
@@ -850,14 +852,19 @@ export class Workspace {
     }
     const root_ = this.stage.getBoundingClientRect(), blocked = [this.panel, this.examBar].filter((e) => !e.hidden && e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left - root_.left, y: r.top - root_.top, w: r.width, h: r.height }; });
     this.rects = place(items, area, blocked);
-    for (const { id, bar, element } of items) { const r = this.rects[id]; element.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)${bar.s === 1 ? "" : ` scale(${bar.s})`}`; }
+    const { roof } = this.rects;
+    this.roof.hidden = !roof;
+    this.roof.style.height = `${roof}px`;
+    for (const { id, bar, element } of items) { const r = this.rects[id]; element.classList.toggle("roofed", r.y + r.h <= roof); element.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)${bar.s === 1 ? "" : ` scale(${bar.s})`}`; }
     // Windows and pages side by side get what the bars leave free
     const slim = (id, bar) => (id === "tools" && bar.v ? { ...this.rects.tools, w: this.tools.offsetWidth * bar.s, x: this.rects.tools.x + (bar.a[0] === "r" ? this.rects.tools.w - this.tools.offsetWidth * bar.s : 0) } : this.rects[id]), counted = items.filter(({ id, bar }) => !bar.off && id !== "map").map(({ id, bar }) => slim(id, bar)), before = String(this.insets);
     this.insets = insets([...counted, ...(this.panel.hidden ? [] : blocked.slice(0, 1))], area);
     const [left, right, above, below] = this.insets;
-    root.style.setProperty("--below", `${above + 8}px`);
+    root.style.setProperty("--below", `${Math.max(above, roof) + 8}px`);
     Object.assign(this.area.style, this.panes.length > 1 ? { paddingLeft: `${left}px`, paddingRight: `${right}px`, paddingBottom: `${below}px` } : { padding: "" });
-    if (before !== String(this.insets) || !was) { this.editor?.soon(); if (this.panes.length > 1) this.panes.forEach((p) => p.editor.resize()); }
+    if (before !== String(this.insets) || !was) {
+      if (this.editor?.doc) this.editor.view = this.editor.limited(this.editor.view); // no gap above the page
+      this.editor?.soon(); if (this.panes.length > 1) this.panes.forEach((p) => p.editor.resize()); }
     this.editor?.tellPen();
   }
 
@@ -1438,7 +1445,12 @@ export class Workspace {
       { icon: "fit", label: "Hide Tools", action: () => this.setCalm(true) },
       { label: "Dark Mode", checked: settings.theme === "dark", action: () => { const dark = settings.theme !== "dark"; settings.theme = dark ? "dark" : "light"; settings.darkPages = dark; } },
       { label: "Dark Pages", checked: settings.darkPages, action: () => { settings.darkPages = !settings.darkPages; } },
-      settings.darkPages && { label: "Dark PDFs, too", checked: settings.darkPdf, action: () => { settings.darkPdf = !settings.darkPdf; } },
+      settings.darkPages && !settings.darkPdf && (doc.pages.some((p) => p.pdf) || doc.atlas.of("clip").size > 0) && { label: doc.isBoard ? "PDFs Here on Black" : "This PDF on Black", checked: [...doc.pages.map((p) => p.pdf), ...doc.atlas.of("clip")].some((r) => r?.night), action: () => {
+        const now = [...doc.pages.map((p) => p.pdf), ...doc.atlas.of("clip")].some((r) => r?.night);
+        doc.setNight(!now);
+        this.app.changed(doc);
+      } },
+      settings.darkPages && { label: "All PDFs on Black", checked: settings.darkPdf, action: () => { settings.darkPdf = !settings.darkPdf; } },
       { label: "Bookmarks at the Side", checked: this.barOn("rail"), action: () => this.toggleBar("rail") },
       doc.isBoard && { icon: "dots", label: "Background...", action: () => menu(anchor, [...Object.entries(GROUNDS).map(([key, label]) => ({ label, checked: (doc.meta.ground ?? settings.ground) === key, action: async () => { await this.app.updateMeta(doc.meta.id, { ground: key }); editor.redraw(); } })), "-", { label: "Use for All Whiteboards", action: async () => { settings.ground = doc.meta.ground ?? settings.ground; for (const d of await store.docs()) if (d.ground) await this.app.updateMeta(d.id, { ground: undefined }); editor.redraw(); toast(`All whiteboards: ${GROUNDS[settings.ground]}.`); } }]) },
       doc.isBoard && { label: "Overview Map", checked: this.barOn("map"), action: () => this.toggleBar("map") },

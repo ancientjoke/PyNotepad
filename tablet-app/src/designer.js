@@ -8,7 +8,8 @@ import { button, h, iconButton, segments } from "./ui.js";
 /** A small picture of a layout. */
 export function layoutPicture(layout, area, width = 76) {
   const k = width / area.w;
-  return h("span", { class: "layout-picture", style: { width: `${width}px`, height: `${Math.round(area.h * k)}px` } }, Object.values(sketch(layout, area)).map((r) => h("i", { style: { left: `${r.x * k}px`, top: `${r.y * k}px`, width: `${Math.max(3, r.w * k)}px`, height: `${Math.max(3, r.h * k)}px` } })));
+  const bars = sketch(layout, area);
+  return h("span", { class: "layout-picture", style: { width: `${width}px`, height: `${Math.round(area.h * k)}px` } }, bars.roof > 0 && h("i", { class: "roofing", style: { left: "0", top: "0", width: "100%", height: `${bars.roof * k}px` } }), Object.values(bars).map((r) => h("i", { style: { left: `${r.x * k}px`, top: `${r.y * k}px`, width: `${Math.max(3, r.w * k)}px`, height: `${Math.max(3, r.h * k)}px` } })));
 }
 const copy = (v) => (v ? structuredClone(v) : v);
 

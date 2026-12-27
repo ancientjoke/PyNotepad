@@ -60,9 +60,10 @@ export async function inspectPdf(bytes, askPassword) {
   try {
     // Later the file is opened again without anyone there to type the password
     if (locked) throw new Error("Password protected PDFs cannot be imported. Save a copy without a password first.");
+    const night = await isHandwritten(pdf).catch(() => false);
     return await Promise.all(Array.from({ length: pdf.numPages }, async (_, i) => {
       const { width, height } = (await pdf.getPage(i + 1)).getViewport({ scale: 1 });
-      return { w: width, h: height };
+      return { w: width, h: height, night };
     }));
   } finally {
     await pdf.destroy();
@@ -241,4 +242,38 @@ export async function pdfText({ file, page, crop }) {
     return x + item.width > crop.x && x < crop.x + crop.w && y > crop.y && y < crop.y + crop.h;
   };
   return items.filter(inside).map((item) => item.str + (item.hasEOL ? "\n" : "")).join("").trim();
+}
+
+/**
+ * Whether a PDF is somebody's handwriting on white paper, as Nebo exports it: then it is shown in
+ * white on black like other notes. Nebo names itself in the file; other apps are recognized by
+ * pages that have neither text nor pictures. What is dark already stays as it is.
+ */
+export async function isHandwritten(pdf) {
+  const { info, metadata } = await pdf.getMetadata().catch(() => ({})), told = [info?.Creator, info?.Producer, info?.Title, info?.Author, info?.Subject, info?.Keywords, metadata?.getRaw?.()].join(" ");
+  const count = Math.min(3, pdf.numPages);
+  let drawn = 0, own = /\b(nebo|myscript)\b/i.test(told);
+  for (let n = 1; n <= count && !own; n++) {
+    const page = await pdf.getPage(n), { items } = await page.getTextContent();
+    if (items.some((i) => i.str.trim())) return false;
+    const { fnArray } = await page.getOperatorList(), { OPS } = pdfjs;
+    if (fnArray.some((f) => [OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject, OPS.paintImageXObjectRepeat].includes(f))) return false;
+    drawn += fnArray.filter((f) => f === OPS.constructPath).length;
+  }
+  if (!own && drawn < 12) return false;
+  // The paper has to be white: seen at the edges of the first page
+  const page = await pdf.getPage(1), viewport = page.getViewport({ scale: 1 }), scale = 120 / viewport.width, canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [120, Math.max(1, Math.round(viewport.height * scale))];
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale }), background: "white" }).promise;
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  let bright = 0;
+  for (let i = 0; i < data.length; i += 4) if (data[i] + data[i + 1] + data[i + 2] > 660) bright++;
+  return bright > (data.length / 4) * 0.55;
+}
+const handwritten = new Map(); // file -> answer
+/** The same for a stored or borrowed file. */
+export function isNight(file) {
+  if (!handwritten.has(file)) handwritten.set(file, openPdf(file).then(isHandwritten).catch(() => false));
+  return handwritten.get(file);
 }

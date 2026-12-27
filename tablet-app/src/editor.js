@@ -172,7 +172,7 @@ export class Editor {
   darkAt(pageId, x, y) {
     if (!settings.darkPages) return false;
     if (settings.darkPdf) return true;
-    if (pageId) return !this.doc.pages.find((p) => p.id === pageId)?.pdf;
+    if (pageId) { const { pdf } = this.doc.pages.find((p) => p.id === pageId) || {}; return !pdf || Boolean(pdf.night); }
     return !this.doc.atlas.papers.some((i) => contains(i, x, y));
   }
 
@@ -609,7 +609,7 @@ export class Editor {
     const pixels = (r) => [r.left * k, r.top * k, r.right * k, r.bottom * k].map(Math.round);
     const onScreen = ({ x, y, w: width, h }) => { const [px, py] = this.toScreen(x, y); return pixels({ left: host.left + px, top: host.top + py, right: host.left + px + width * this.view.scale, bottom: host.top + py + h * this.view.scale }); };
     const seen = { x: -this.view.x / this.view.scale, y: -this.view.y / this.view.scale, w: this.width / this.view.scale, h: this.height / this.view.scale };
-    const papers = !dark || settings.darkPdf ? [] : this.doc.isBoard ? this.doc.atlas.papers.filter((i) => intersects(i, seen)) : this.doc.pages.filter((p) => p.pdf).map((p) => this.doc.rects.get(p.id)).filter((r) => intersects(r, seen));
+    const papers = !dark || settings.darkPdf ? [] : this.doc.isBoard ? this.doc.atlas.papers.filter((i) => intersects(i, seen)) : this.doc.pages.filter((p) => p.pdf && !p.pdf.night).map((p) => this.doc.rects.get(p.id)).filter((r) => intersects(r, seen));
     return {
       on: true, kind, touch: settings.touch, width: w * s, rest, gain: gain / s, spacing: 0.35 * s, sense, tip, ahead: settings.ahead,
       alpha: marks ? 0.5 : opacityOf(settings.pen), color: marks ? c : shown(c, { dark }), paperColor: c, papers: papers.slice(0, 80).map(onScreen), region: pixels(host), holes: [...this.events.overlays().map(pixels), ...(this.doc.meta.kind === "exam" ? this.doc.items.filter((i) => i.q && intersects(i, seen)).map(onScreen) : [])],

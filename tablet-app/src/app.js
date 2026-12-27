@@ -13,7 +13,7 @@ import { PRESETS, readyLayout } from "./layout.js";
 import { cutOut } from "./clips.js";
 import { icon } from "./icons.js";
 import { Library } from "./library.js";
-import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
+import { borrowPdf, inspectPdf, isNight, pdfText } from "./pdf.js";
 import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecognize, canStayAwake, keepAwake, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
@@ -116,6 +116,7 @@ class App {
           doc.onChange(() => this.changed(doc));
           this.open_.set(id, { doc, busy: 0 });
           this.readTexts(doc);
+          this.lookAtPdfs(doc);
           return doc;
         } finally {
           this.loading.delete(id);
@@ -123,6 +124,16 @@ class App {
       })());
     }
     return this.loading.get(id);
+  }
+
+  /** PDFs that were imported before the app could tell: handwriting becomes white on black as well. */
+  async lookAtPdfs(doc) {
+    const files = new Set([...doc.pages.map((p) => p.pdf), ...doc.atlas.of("clip")].filter((r) => r && r.night === undefined).map((r) => r.file));
+    if (!files.size) return;
+    await new Promise((resolve) => setTimeout(resolve, 300)); // the page itself comes first
+    for (const file of files) doc.setNight(await isNight(file), (r) => r.file === file && r.night === undefined);
+    const entry = this.open_.get(doc.meta.id);
+    if (entry) entry.dirty = true;
   }
 
   /** A document that lies on a whiteboard: the document, null while loading, false if gone. */
@@ -785,7 +796,7 @@ class App {
       if (file.size > 3e6) toast("Opening the PDF...");
       const bytes = await file.arrayBuffer(), id = `borrowed-${uid()}`, blob = new Blob([bytes], { type: "application/pdf" });
       const sizes = await inspectPdf(bytes, this.askPassword);
-      const pages = sizes.map(({ w, h: height }, page) => ({ id: uid(), w, h: height, paper: "blank", pdf: { file: id, page } }));
+      const pages = sizes.map(({ w, h: height, night }, page) => ({ id: uid(), w, h: height, paper: "blank", pdf: { file: id, page, night } }));
       const title = file.name.replace(/\.pdf$/i, "");
       return { title, blob, borrowed: id, release: borrowPdf(id, blob), doc: new Doc({ id, kind: "pdf", title }, { layout: "pages", pages, items: [] }) };
     } catch (error) {
@@ -804,7 +815,7 @@ class App {
       const bytes = await file.arrayBuffer();
       const sizes = await inspectPdf(bytes, this.askPassword);
       const id = await store.addFile(new Blob([bytes], { type: "application/pdf" }), name);
-      return sizes.map(({ w, h: height }, page) => ({ id: uid(), w, h: height, paper: "blank", pdf: { file: id, page } }));
+      return sizes.map(({ w, h: height, night }, page) => ({ id: uid(), w, h: height, paper: "blank", pdf: { file: id, page, night } }));
     } catch (error) {
       this.failed(`"${name}" could not be opened`, error);
       return null;

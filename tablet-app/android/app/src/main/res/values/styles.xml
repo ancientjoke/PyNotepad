@@ -7,7 +7,7 @@
         <item name="android:statusBarColor">@color/bars</item>
         <item name="android:navigationBarColor">@color/bars</item>
     </style>
-    <color name="start">#141518</color>
-    <color name="bars">#222428</color>
+    <color name="start">#000000</color>
+    <color name="bars">#000000</color>
     <color name="icon">#ffffff</color>
 </resources>

@@ -14,7 +14,7 @@ export async function cutOut(doc, page, crop = null, { notes = true, source = nu
   const area = crop || { x: 0, y: 0, w: page.w, h: page.h };
   if (!page.pdf) return [await pictureOf(doc, page, area)];
   const piece = {
-    id: uid(), t: "clip", file: page.pdf.file, page: page.pdf.page, x: 0, y: 0, w: Math.round(area.w), h: Math.round(area.h),
+    id: uid(), t: "clip", file: page.pdf.file, page: page.pdf.page, ...(page.pdf.night === undefined ? {} : { night: page.pdf.night }), x: 0, y: 0, w: Math.round(area.w), h: Math.round(area.h),
     words: (await pdfText({ ...page.pdf, crop }).catch(() => "")).slice(0, 5000),
     ...(crop ? { crop } : {}), ...(source ? { src: { doc: source, page: page.id } } : {}),
   };

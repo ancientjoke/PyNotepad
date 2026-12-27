@@ -21,28 +21,36 @@ export const SIZES = [[0.85, "S"], [1, "M"], [1.2, "L"]];
 /** How one bar is set up in a layout for one way of holding the tablet. */
 export const barOf = (layout, id) => ({ a: BARS[id].a, v: BARS[id].v || 0, x: 0, y: 0, s: 1, ...layout?.[id] });
 
-const base = (side, offset, size, room) => (side === "l" || side === "t" ? EDGE + offset : side === "r" || side === "b" ? room - EDGE - size - offset : (room - size) / 2 + offset);
+/** Bars that lie at the top edge are one piece with it, see "roof" in the styles. */
+const roofed = ({ id, bar, h }) => bar.a[1] === "t" && !bar.v && bar.y < 5 && h < 140 && !["map", "parts"].includes(id);
+
+const base = (side, offset, size, room, edge = EDGE) => (side === "l" || side === "t" ? edge + offset : side === "r" || side === "b" ? room - EDGE - size - offset : (room - size) / 2 + offset);
 const meet = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** `items`: [{ id, bar, w, h }] with the sizes on the screen. Returns { id: { x, y, w, h } }. */
+/** `items`: [{ id, bar, w, h }] with the sizes on the screen. Returns { id: { x, y, w, h } } and the height of the roof. */
 export function place(items, area, blocked = []) {
   const placed = {}, taken = [...blocked];
-  const sorted = [...items].sort((a, b) => (b.bar.n || 0) - (a.bar.n || 0) || ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
-  for (const { id, bar, w, h } of sorted) {
-    const inside = (v, size, room) => Math.max(EDGE, Math.min(v, room - EDGE - size));
-    const x = inside(base(bar.a[0], bar.x, w, area.w), w, area.w), y = inside(base(bar.a[1], bar.y, h, area.h), h, area.h);
-    const free = (px, py) => !taken.some((t) => meet({ x: px, y: py, w, h }, t, GAP - 0.5));
+  const sorted = [...items].sort((a, b) => roofed(b) - roofed(a) || (b.bar.n || 0) - (a.bar.n || 0) || ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+  let roof = 0, closed = false;
+  for (const one of sorted) {
+    const { id, bar, w, h } = one, top = roofed(one) ? 0 : EDGE;
+    // Everything else stays below the whole width of the roof
+    if (top && !closed) { closed = true; if (roof) taken.push({ x: 0, y: 0, w: area.w, h: roof }); }
+    const inside = (v, size, room, edge = EDGE) => Math.max(edge, Math.min(v, room - EDGE - size));
+    const x = inside(base(bar.a[0], bar.x, w, area.w), w, area.w), y = inside(base(bar.a[1], bar.y, h, area.h, top), h, area.h, top);
+    const free = (px, py) => !taken.some((t) => meet({ x: px, y: py, w, h }, t, top ? GAP - 0.5 : -0.5));
     let at = [x, y];
     if (!free(x, y)) {
-      const near = (list, size, room) => list.filter((v) => v >= EDGE - 0.5 && v + size <= room - EDGE + 0.5);
-      const xs = near([x, ...taken.flatMap((t) => [t.x - w - GAP, t.x + t.w + GAP])], w, area.w), ys = near([y, ...taken.flatMap((t) => [t.y - h - GAP, t.y + t.h + GAP])], h, area.h);
+      const near = (list, size, room, edge = EDGE) => list.filter((v) => v >= edge - 0.5 && v + size <= room - EDGE + 0.5);
+      const xs = near([x, ...taken.flatMap((t) => [t.x - w - GAP, t.x + t.w + GAP])], w, area.w), ys = near([y, ...taken.flatMap((t) => [t.y - h - GAP, t.y + t.h + (top ? GAP : 0)])], h, area.h, top);
       const ways = xs.flatMap((px) => ys.map((py) => [px, py, Math.hypot(px - x, py - y)])).sort((a, b) => a[2] - b[2]);
       at = ways.find(([px, py]) => free(px, py)) || at;
     }
     placed[id] = { x: at[0], y: at[1], w, h };
     taken.push(placed[id]);
+    if (!top) roof = Math.max(roof, at[1] + h);
   }
-  return placed;
+  return Object.defineProperty(placed, "roof", { value: roof });
 }
 
 /** What a bar holds on to when it is let go somewhere: the nearest edges or the middle. */

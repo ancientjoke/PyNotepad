@@ -7,7 +7,7 @@ const apart = (rects) => { const l = Object.values(rects); return l.every((a, i)
 const inside = (rects, { w, h }) => Object.values(rects).every((r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);
 
 test("bars are held at corners, edges and the middle", () => {
-  assert.deepEqual(place([bar("title")], area).title, { x: 10, y: 10, w: 200, h: 44 });
+  assert.deepEqual(place([bar("title")], area).title, { x: 10, y: 0, w: 200, h: 44 });
   assert.deepEqual(place([bar("gadgets")], area).gadgets, { x: 1070, y: 746, w: 200, h: 44 });
   assert.equal(place([bar("tools", { x: 50 }, 600)], area).tools.x, 390);
   // On a smaller screen it stays inside
@@ -16,8 +16,8 @@ test("bars are held at corners, edges and the middle", () => {
 
 test("bars never cover each other, the one moved last keeps its place", () => {
   const both = place([bar("title", { a: "ct" }), bar("tools", { n: 3 }, 600)], area);
-  assert.equal(both.tools.y, 10);
-  assert.ok(both.title.y > 54 || both.title.x + 200 <= both.tools.x);
+  assert.equal(both.tools.y, 0);
+  assert.ok(both.title.y >= 44 || both.title.x + 200 <= both.tools.x);
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pick = (s) => s[Math.floor(random() * s.length)];
   for (let i = 0; i < 400; i++) {
@@ -44,4 +44,14 @@ test("bars at the sides take room from pages", () => {
 
 test("the ready layouts fit on the screen", () => {
   for (const [id, , layout] of PRESETS) for (const screen of [area, { w: 1366, h: 912 }, { w: 800, h: 1280 }]) { const s = sketch(layout, screen); assert.ok(apart(s) && inside(s, screen), `${id} ${JSON.stringify(s)}`); }
+});
+
+test("what lies at the top edge is one bar over the whole width", () => {
+  const bars = place([bar("title"), bar("tools", {}, 600), bar("actions", {}, 120), bar("dock", { a: "lt", v: 1 }, 50, 300), bar("map", { a: "rt" }, 160, 110)], area);
+  assert.deepEqual([bars.title.y, bars.tools.y, bars.actions.y, bars.roof], [0, 0, 0, 44]);
+  assert.ok(bars.dock.y >= 50 && bars.map.y >= 50, "standing bars and pictures are below it");
+  // Not enough width: a second row, without a gap
+  const narrow = place([bar("title"), bar("tools", { n: 2 }, 600), bar("actions", {}, 120)], { w: 800, h: 1280 });
+  assert.equal(narrow.roof, 88);
+  assert.equal(place([bar("title", { a: "lb" })], area).roof, 0);
 });

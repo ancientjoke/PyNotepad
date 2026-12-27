@@ -30,7 +30,8 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - In Nebo (now called MyScript Notes), export a board or notebook in the Nebo format (`.nebo`) and share it to Notepad+++. Or use *New > Notes from Nebo* here. The backup of the whole library (`.nebobackup`) works the same way; you choose which notes to take.
 - Your handwriting stays handwriting: every line can be erased, moved and colored. Pictures come along if they can be read.
 - Text that Nebo has already converted to type cannot be read. The app tells you when something is missing. Export that note as SVG or PDF and import it instead; lines in an SVG can be edited as well.
-- The format is not documented by its maker. The reader follows what [others found out](https://github.com/Giuseppe499/nebo-xopp/blob/main/docs/nebo-format.md).
+- PDFs from Nebo are shown in white on black, like your own notes; colors stay as they are. The same goes for other PDFs that contain nothing but handwriting. *More > This PDF on Black* switches it for one PDF. Saved and shared files keep their white paper.
+- The format of `.nebo` files is not documented by its maker. The reader follows what [others found out](https://github.com/Giuseppe499/nebo-xopp/blob/main/docs/nebo-format.md).
 
 **Circuits and computer architecture**
 - *Figures* (bottom right) has 143 symbols and diagrams: gates, flip-flops, multiplexers, resistors to op-amps, ALU, register file, RISC-V and MIPS formats, Karnaugh maps, truth tables, timing and Bode diagrams. Choose one, then tap where you want it.
@@ -44,7 +45,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 **Finding your way**
 - Bookmarks at the right side: *+* keeps the page, or the place on a whiteboard.
 - Whiteboards have a small map. Drag on it to go somewhere. Section titles stay readable when you zoom out.
-- PDFs can be shown with two pages side by side. They keep their white paper in dark mode; *More > Dark PDFs, too* changes that.
+- PDFs can be shown with two pages side by side. Other PDFs keep their white paper in dark mode; *More > This PDF on Black* changes that for one, *All PDFs on Black* for all.
 
 **PDFs on a whiteboard**
 - *Insert > PDF: pages or snippets*. Choose one or several PDFs, then tap the pages you want or type `1-3, 7`.
@@ -85,7 +86,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *Saved Pens*, the first button of the second row: one tap changes color and width. They can also stay at the side.
 - Graphs of functions, tables, links to other notes, pages and web sites, and your own elements to use again.
 - The contents of a PDF, a slider for long documents, and a zoom that can be locked (tap the percentage).
-- Dark by default; *More > Dark Mode* switches to light. Files that you save or share stay white.
+- Black paper and white ink by default; *More > Dark Mode* switches to light. Files that you save or share stay white.
 - Tap the title for the notes that you used last.
 - If Android closed the app in the meantime, it opens the note and the place where you were. Settings can switch this off, and keep the screen on while a note is open.
 - *More > Gestures* lists everything you can do with the pen and your fingers.

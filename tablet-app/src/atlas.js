@@ -109,7 +109,7 @@ export class Atlas {
 
   /** Pictures and pieces of PDFs; the same list until one of them changes. */
   get papers() {
-    return (this.paperList ??= [...this.special.image, ...this.special.clip]);
+    return (this.paperList ??= [...this.special.image, ...this.special.clip].filter((i) => !i.night));
   }
 
   /** What a board covers, or null if it is empty. */

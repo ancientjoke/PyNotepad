@@ -7,12 +7,26 @@ import { goodRange, parseFormula, tick } from "./formula.js";
 import { placeIn, shapeOf } from "./figures.js";
 import { store } from "./store.js";
 
-export const CANVAS = { light: "#e9ebee", dark: "#131416" };
+export const CANVAS = { light: "#e9ebee", dark: "#000000" };
 export const HEADER = 30;
 export const BLACK = "#1e1e1e";
-const BOARD = { light: "#ffffff", dark: "#1c1d20" };
-const TABLE = { light: "#f7f8fa", dark: "#131416" }; // whiteboards, below pages and notes
-const INVERTED = "invert(0.87) hue-rotate(180deg)"; // dark paper, but red stays red
+const BOARD = { light: "#ffffff", dark: "#000000" };
+const TABLE = { light: "#f7f8fa", dark: "#000000" }; // whiteboards, below pages and notes
+const INVERTED = "invert(1) hue-rotate(180deg)"; // black paper, but red stays red
+const nights = new WeakMap(); // picture of a PDF page -> the same in white on black
+/** A page of a PDF with its colors turned around. Made once, so that moving stays smooth. */
+function atNight(picture) {
+  let dark = nights.get(picture);
+  if (!dark) {
+    dark = document.createElement("canvas");
+    [dark.width, dark.height] = [picture.width, picture.height];
+    const ctx = dark.getContext("2d");
+    ctx.filter = INVERTED;
+    ctx.drawImage(picture, 0, 0);
+    nights.set(picture, dark);
+  }
+  return dark;
+}
 export const FONT = "Arial, 'Helvetica Neue', sans-serif";
 const LINE = 1.32;
 const PAD = 10;
@@ -131,11 +145,11 @@ const lightness = (color) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
-const ON_DARK = new Map([[BLACK, "#f0f0f0"]]), PAPER = lightness(BOARD.dark);
+const ON_DARK = new Map([[BLACK, "#ffffff"]]), PAPER = lightness(BOARD.dark);
 
 /**
  * How ink looks on dark pages: black becomes white, and colors that are too dark to
- * read (contrast below 5) get lighter, while red stays red and blue stays blue.
+ * read (contrast below 6) get lighter, while red stays red and blue stays blue.
  */
 export function shown(color, env) {
   if (!env.dark || !color) return color;
@@ -144,7 +158,7 @@ export function shown(color, env) {
     light = color;
     // First as bright as the color can get, and only then paler
     const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)), full = 255 / Math.max(...rgb, 1);
-    for (let k = 0.1; k <= 2 && (lightness(light) + 0.05) / (PAPER + 0.05) < 5; k += 0.1) {
+    for (let k = 0.1; k <= 2 && (lightness(light) + 0.05) / (PAPER + 0.05) < 6.2; k += 0.1) {
       const bright = 1 + (full - 1) * Math.min(1, k), pale = Math.max(0, k - 1);
       light = `#${rgb.map((v) => Math.round(Math.min(255, v * bright) + (255 - Math.min(255, v * bright)) * pale).toString(16).padStart(2, "0")).join("")}`;
     }
@@ -458,13 +472,11 @@ function drawClip(ctx, item, env) {
   const { x, y, w, h } = item;
   ctx.fillStyle = "rgba(0,0,0,.10)";
   ctx.fillRect(x + 1, y + 2, w, h);
-  const dark = env.dark && env.darkPdf;
+  const dark = env.dark && (env.darkPdf || item.night);
   ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(x, y, w, h);
   const picture = pdfPicture(item, w * (env.pixels || 1));
-  if (dark) ctx.filter = INVERTED;
-  if (picture) ctx.drawImage(picture, x, y, w, h);
-  ctx.filter = "none";
+  if (picture) ctx.drawImage(dark ? atNight(picture) : picture, x, y, w, h);
   ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
   ctx.lineWidth = Math.min(1, 1.2 / (env.pixels || 1));
   ctx.strokeRect(x, y, w, h);
@@ -574,9 +586,8 @@ export function drawPaper(ctx, page, env = {}) {
   ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(0, 0, page.w, page.h);
   if (page.pdf) {
-    if (dark) ctx.filter = INVERTED;
     const picture = pdfPicture(page.pdf, page.w * pixels);
-    if (picture) ctx.drawImage(picture, 0, 0, page.w, page.h);
+    if (picture) ctx.drawImage(dark ? atNight(picture) : picture, 0, 0, page.w, page.h);
     // Very close up, the visible part is rendered on its own to stay sharp
     if (region && page.w * pixels > SHARPEST * 1.15) {
       const size = page.w / 4;
@@ -585,11 +596,10 @@ export function drawPaper(ctx, page, env = {}) {
           const crop = { x, y, w: Math.min(size, page.w - x), h: Math.min(size, page.h - y) };
           if (crop.w < 1 || crop.h < 1) continue;
           const tile = pdfPicture({ ...page.pdf, crop }, crop.w * pixels);
-          if (tile) ctx.drawImage(tile, crop.x, crop.y, crop.w, crop.h);
+          if (tile) ctx.drawImage(dark ? atNight(tile) : tile, crop.x, crop.y, crop.w, crop.h);
         }
       }
     }
-    ctx.filter = "none";
     return;
   }
   if (pixels < 0.16 || page.paper === "blank") return;
@@ -605,7 +615,7 @@ export function drawPaper(ctx, page, env = {}) {
 
 /** One page with everything on it, at the origin of the context. PDFs keep their colors, unless asked otherwise. */
 export function drawPage(ctx, doc, page, env = {}) {
-  if (page.pdf && env.dark && !env.darkPdf) env = { ...env, dark: false };
+  if (page.pdf && env.dark && !env.darkPdf && !page.pdf.night) env = { ...env, dark: false };
   drawPaper(ctx, page, env);
   ctx.save();
   ctx.beginPath();
@@ -669,8 +679,9 @@ function paintScene(ctx, doc, view, area, env) {
   for (const page of doc.pages) {
     const rect = doc.rects.get(page.id);
     if (!intersects(grow(rect, 4), region)) continue;
-    ctx.fillStyle = "rgba(0,0,0,.09)";
-    ctx.fillRect(rect.x - 1, rect.y, rect.w + 2, rect.h + 3);
+    // On black, the edge of the paper is a thin line instead of a shadow
+    ctx.fillStyle = env.dark ? "#303338" : "rgba(0,0,0,.09)";
+    ctx.fillRect(rect.x - 1, rect.y - (env.dark ? 1 : 0), rect.w + 2, rect.h + (env.dark ? 2 : 3));
     ctx.save();
     ctx.translate(rect.x, rect.y);
     drawPage(ctx, doc, page, { ...details, region: grow({ x: region.x - rect.x, y: region.y - rect.y, w: region.w, h: region.h }, 4) });

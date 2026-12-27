@@ -530,9 +530,9 @@ export async function dark_by_default_with_readable_ink() {
   const contrast = await t.page.evaluate(async () => {
     const dots = [...document.querySelectorAll(".options .dot:not(.any)")].map((d) => d.style.background.match(/\d+/g).map(Number));
     const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-    return dots.map((c) => (light(c) + 0.05) / (light([28, 29, 32]) + 0.05));
+    return dots.map((c) => (light(c) + 0.05) / (light([0, 0, 0]) + 0.05));
   });
-  assert.ok(contrast.length > 5 && contrast.every((c) => c >= 4.8), `contrast of the pens: ${contrast.map((c) => c.toFixed(1))}`);
+  assert.ok(contrast.length > 5 && contrast.every((c) => c >= 6), `contrast of the pens: ${contrast.map((c) => c.toFixed(1))}`);
   await t.click("More");
   await t.click("Dark Mode", { role: "menuitemcheckbox" });
   await t.wait(200);
