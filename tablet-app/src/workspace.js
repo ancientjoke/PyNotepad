@@ -7,6 +7,7 @@ import { Exam } from "./exam.js";
 import { importImage, toPdf, toPicture } from "./export.js";
 import { contentOf, openNebo } from "./nebo.js";
 import { grow, uid, union } from "./geometry.js";
+import { cardsOf, STATES } from "./paper.js";
 import { boundsOf, moved, PENS } from "./ink.js";
 import { openPdf, pdfContents, pdfText, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
@@ -24,7 +25,7 @@ import { canRecognize, copyText, languageReady, openWeb, penPointer, shareText }
 import { onSetting, settings } from "./settings.js";
 import { canRecord, playing, Recorder } from "./sound.js";
 import { store } from "./store.js";
-import { askText, button, closeTop, colorDots, dialog, h, iconButton, menu, palette, pickFiles, popover, segments, slider, time, toast } from "./ui.js";
+import { askText, button, closeTop, colorDots, dialog, h, iconButton, menu, palette, pickFiles, popover, reveal, segments, slider, time, toast } from "./ui.js";
 import { addVersion, allVersions, keepVersion, letter, removeVersion, showVersion, startVersions } from "./versions.js";
 import { addElement, loadElements, saveElements } from "./elements.js";
 import { parseFormula } from "./formula.js";
@@ -119,7 +120,7 @@ export class Workspace {
       follow: (link) => this.follow(link),
       overlays: () => [...this.root.querySelectorAll(".float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
-      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
+      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
       selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
       label: (item) => this.labelOf(pane.editor, item),
       tool: () => this.panes.forEach((p) => { p.editor.tool = pane.editor.tool; }),
@@ -365,10 +366,44 @@ export class Workspace {
     this.map.addEventListener("pointermove", (e) => { if (this.map.hasPointerCapture(e.pointerId)) go(e); });
   }
 
+  // Questions of an exam at the side ----------------------------------------------------------------
+
+  /** What the snippet tool offers on an exam paper. */
+  paperOptions() {
+    const { doc } = this, count = cardsOf(doc).length;
+    return [
+      h("span", { class: "hint" }, "Drag over a question"), count > 0 && segments([[false, "Next Question"], [true, "Same Question"]], Boolean(this.samePart), (same) => { this.samePart = same; this.showOptions(); }),
+      button("Find Questions", () => this.app.findQuestions(), { class: "chip" }), count > 0 && h("hr"),
+      count > 0 && segments([["column", "In a Column"], ["beside", "Beside the Question"]], doc.meta.cards || "column", (side) => this.app.arrangeCards(side).then(() => this.showOptions())),
+    ];
+  }
+
+  showQuestions(paper) {
+    const { doc } = this, cards = cardsOf(paper), metas = cards.map((c) => this.app.linked(c.doc, () => this.showRailSoon())?.meta);
+    const key = JSON.stringify(["exam", paper.meta.id, doc.meta.id, cards.map((c, i) => [c.id, c.q.name, metas[i]?.state])]);
+    if (key === this.railKey) return;
+    this.railKey = key;
+    const list = h("div", { class: "spots q-list" }, cards.map((card, i) => {
+      const state = metas[i]?.state || "", element = button([h("b", {}, card.q.name), state && h("i", { style: { background: STATES[state][1] } })], () => this.app.openQuestion(card.doc), {
+        class: card.doc === doc.meta.id ? "on" : "", "aria-label": `Question ${card.q.name}`, title: metas[i]?.title || `Question ${card.q.name}`, "aria-current": card.doc === doc.meta.id ? "page" : undefined,
+        oncontextmenu: (e) => { e.preventDefault(); menu(element, [
+          { icon: "board", label: "Open", action: () => this.app.openQuestion(card.doc) }, paper === doc && { icon: "search", label: "Show on the Paper", action: () => this.app.lookAtPaper(card.q.box) }, "-",
+          ...Object.entries(STATES).map(([key, [label]]) => ({ label, checked: state === key, action: () => this.app.setState(card.doc, key) })), "-",
+          { icon: "pen", label: "Rename...", action: () => this.app.renameQuestion(card) }, { icon: "trash", label: "Remove Question", danger: true, action: () => this.app.removeQuestion(card) },
+        ]); },
+      });
+      return element;
+    }));
+    const scrolled = this.rail.querySelector(".spots")?.scrollTop;
+    this.rail.replaceChildren(iconButton("exam", "Exam Paper", () => this.app.openPaper(), { class: paper === doc ? "on" : "" }), list, iconButton("plus", "Cut Out a Question", async () => { await this.app.openPaper(); this.editor.setTool("snip"); settings.options = true; this.showTools(); }));
+    list.scrollTop = scrolled || 0;
+    requestAnimationFrame(() => reveal(list.querySelector(".on"), list));
+  }
+
   // Bookmarks at the side ----------------------------------------------------------------------------
 
   get railShown() {
-    return (settings.rail || this.designing) && this.panes.length < 2 && this.stage.clientWidth > 600 && !this.root.classList.contains("calm");
+    return (settings.rail || this.designing || Boolean(this.app.paperOf(this.doc))) && this.panes.length < 2 && this.stage.clientWidth > 600 && !this.root.classList.contains("calm");
   }
 
   /** Bookmarked pages, or places of a whiteboard, as small pictures. */
@@ -376,6 +411,9 @@ export class Workspace {
     const { doc, editor } = this;
     this.rail.hidden = !this.railShown;
     if (this.rail.hidden) return;
+    const paper = this.app.paperOf(doc);
+    this.rail.classList.toggle("exam-rail", Boolean(paper));
+    if (paper) return this.showQuestions(paper);
     const spots = doc.isBoard ? doc.spots : doc.pages.map((p, i) => ({ id: p.id, index: i, ...doc.rects.get(p.id) })).filter((s) => doc.marks.includes(s.id));
     const key = JSON.stringify([doc.meta.id, spots.map((s) => [s.id, s.name]), settings.darkPages, settings.darkPdf]);
     if (key === this.railKey && this.railItems === doc.items) return;
@@ -969,7 +1007,8 @@ export class Workspace {
   showTools() {
     if (!this.doc) return;
     const { doc } = this, parent = this.app.parentTitle();
-    if (doc.isBoard && this.editor.tool === "snip") this.editor.setTool("pen"); // snippets are cut out of pages
+    const paper = this.app.paperOf(doc), isPaper = paper === doc;
+    if (doc.isBoard && !isPaper && this.editor.tool === "snip") this.editor.setTool("pen"); // snippets are cut out of pages
     const { tool } = this.editor;
     this.undoButton = iconButton("undo", "Undo", () => this.doc?.undo(), { disabled: !doc.undoStack.length });
     this.redoButton = iconButton("redo", "Redo", () => this.doc?.redo(), { disabled: !doc.redoStack.length });
@@ -978,10 +1017,11 @@ export class Workspace {
       button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" }), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
     ].filter(Boolean));
     this.right.replaceChildren(...[
+      paper && !isPaper && iconButton("check", doc.meta.state === "done" ? "Question Is Done" : "Mark as Done", () => this.app.setState(doc.meta.id, doc.meta.state === "done" ? "" : "done"), { class: doc.meta.state === "done" ? "on" : "", "aria-pressed": String(doc.meta.state === "done") }),
       !doc.isBoard && doc.pages.length > 1 && iconButton(doc.columns > 1 ? "single1" : "columns", doc.columns > 1 ? "One Page Wide" : "Pages Side by Side", () => this.setColumns(doc.columns > 1 ? 1 : 2)),
       iconButton("share", "Share", (e) => this.shareMenu(e.currentTarget)), iconButton("eye", "Hide Tools", () => this.setCalm(true)), iconButton("more", "More", (e) => this.moreMenu(e.currentTarget)),
     ].filter(Boolean));
-    this.tools.replaceChildren(this.undoButton, this.redoButton, h("i", { class: "bar-line" }), ...orderedTools().filter(([name]) => (!settings.hiddenTools.includes(name) || name === tool) && !(doc.isBoard && name === "snip")).map(([name, label]) => iconButton(name, label, () => this.choose(name), {
+    this.tools.replaceChildren(this.undoButton, this.redoButton, h("i", { class: "bar-line" }), ...orderedTools().filter(([name]) => (!settings.hiddenTools.includes(name) || name === tool) && !(doc.isBoard && !isPaper && name === "snip")).map(([name, label]) => iconButton(name, label, () => this.choose(name), {
       class: tool === name ? "on" : "", "aria-pressed": String(tool === name),
       ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.theme !== "light" }) } } : {}),
     })), iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)), h("i", { class: "bar-line" }), iconButton(settings.options ? "up" : "down", settings.options ? "Hide Options" : "Show Options", () => { settings.options = !settings.options; }));
@@ -1039,7 +1079,7 @@ export class Workspace {
     }
     if (this.editor.tool === tool) settings.options = !settings.options;
     else {
-      if (tool === "snip" && this.doc.isBoard) return this.insertPdf();
+      if (tool === "snip" && this.doc.isBoard && this.doc.meta.kind !== "exam") return this.insertPdf();
       this.editor.setTool(tool);
       settings.options = true;
       this.showTools();
@@ -1048,7 +1088,7 @@ export class Workspace {
 
   /** Rename, or jump to what was used lately. */
   async titleMenu(anchor) {
-    const own = new Set(this.panes.map((p) => p.editor.doc.meta.id)), recent = (await store.docs()).filter((d) => !d.deleted && !own.has(d.id)).sort((a, b) => b.modified - a.modified).slice(0, 6);
+    const own = new Set(this.panes.map((p) => p.editor.doc.meta.id)), recent = (await store.docs()).filter((d) => !d.deleted && !d.exam && !own.has(d.id)).sort((a, b) => b.modified - a.modified).slice(0, 6);
     menu(anchor, [
       { icon: "pen", label: "Rename...", action: () => this.rename() }, { icon: "star", label: this.doc.meta.fav ? "Remove from Favorites" : "Add to Favorites", action: () => this.app.updateMeta(this.doc.meta.id, { fav: !this.doc.meta.fav }) },
       recent.length > 0 && "-", ...recent.map((d) => ({ icon: d.kind, label: d.title, action: () => this.app.switchTo(d.id) })),
@@ -1092,7 +1132,7 @@ export class Workspace {
       note: () => [colorDots(NOTES, settings.note, (c) => { settings.note = c; }, (c) => c)],
       tape: () => [segments([[false, "Pen"], [true, "Box"]], settings.tape.box, (box) => set("tape", { box })), line(), !settings.tape.box && widths("tape", [16, 26, 40]), !settings.tape.box && line(), colors("tape", COVERS), line(),
         ...this.coverButtons()],
-      snip: () => [h("span", { class: "hint" }, "Drag over the part that you want to use somewhere else.")],
+      snip: () => this.doc.meta.kind === "exam" ? this.paperOptions() : [h("span", { class: "hint" }, "Drag over the part that you want to use somewhere else.")],
       room: () => [h("span", { class: "hint" }, "Drag down to make room, or up to close a gap.")],
       laser: () => [h("span", { class: "hint" }, "Point at things. The line fades away.")],
       hand: () => [button(this.doc.isBoard ? "Show Everything" : "Fit Width", () => this.editor.glide(this.editor.zoomedOut()), { class: "chip" }), button("100%", () => { const e = this.editor; e.zoomAt(1, e.width / 2, e.height / 2); e.redraw(); }, { class: "chip" })],
@@ -1289,6 +1329,10 @@ export class Workspace {
 
   /** A part of a page was cut out: what should happen with it? */
   snipped(editor, pageId, box) {
+    if (editor.doc.meta.kind === "exam") {
+      const cards = cardsOf(editor.doc), same = this.samePart && cards.find((c) => c.doc === this.lastPart);
+      return this.app.addQuestion(editor.doc, [box], { same: same || null }).then((id) => { this.lastPart = id || this.lastPart; this.showTools(); }).catch((error) => this.app.failed("The question could not be cut out", error));
+    }
     const { doc } = editor, page = doc.pages.find((p) => p.id === pageId), o = doc.origin(pageId), area = this.active.host.getBoundingClientRect();
     const [x, y] = editor.toScreen(o.x + box.x, o.y + box.y), s = editor.view.scale;
     const rect = new DOMRect(area.left + x, area.top + y, box.w * s, box.h * s);
@@ -1349,6 +1393,7 @@ export class Workspace {
       canRecognize() && { icon: "text", label: doc.isBoard ? "Handwriting to Text" : "Handwriting on This Page to Text", action: () => this.convert(pens()) },
       canRecognize() && { label: "Text Preview while Writing", checked: settings.preview, action: () => { settings.preview = !settings.preview; if (!settings.preview) editor.showGuide(null); } },
       { icon: this.panes.length > 1 ? "single" : "split", label: this.panes.length > 1 ? "Close Other Side" : "Side by Side...", action: () => this.split() },
+      !doc.isBoard && { icon: "exam", label: "Make an Exam with Whiteboards", action: () => this.app.newExam({ title: doc.meta.title, doc }, doc.meta.folder) },
       !doc.isBoard && { icon: "exam", label: "Practice as Exam...", action: () => this.app.practiceExam({ title: doc.meta.title, doc }, doc.meta.folder) },
       doc.audio.length > 0 && { icon: "mic", label: "Recordings...", action: () => this.recordings(anchor) },
       "-",
@@ -1459,7 +1504,7 @@ export class Workspace {
       remember(side.editor.doc.meta.id, false);
       return this.closePane(side);
     }
-    let id = settings.sides[own]?.id ?? settings.lastSide;
+    let id = settings.sides[own]?.id ?? this.main.editor.doc.meta.exam ?? settings.lastSide; // beside a question: its exam
     const meta = id && id !== own ? await store.doc(id) : null;
     if (!meta || meta.deleted) id = await this.chooseSide(own);
     if (!id) return;
@@ -1497,7 +1542,9 @@ export class Workspace {
     this.active = main;
     this.show();
     pane.editor.resize();
-    pane.editor.fillWidth();
+    const question = doc.meta.kind === "exam" && cardsOf(doc).find((c) => c.doc === main.editor.doc.meta.id);
+    if (question) pane.editor.glide(pane.editor.viewFor(question.q.box, 24, 2), 1);
+    else pane.editor.fillWidth();
   }
 
   /** Between the PDF and the note; dragging it changes the widths. */

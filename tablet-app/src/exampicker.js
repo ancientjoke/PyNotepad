@@ -9,6 +9,17 @@ import { inkedPart, pdfLines } from "./pdf.js";
 import { findQuestions, findSolutions } from "./questions.js";
 import { button, h, iconButton, layer, segments, toast } from "./ui.js";
 
+/** Questions on pages { w, h, pdf }: [{ name, areas: [{ page, box }] }] */
+export async function findIn(pages) {
+  const parts = findQuestions(await Promise.all(pages.map(async ({ w, h, pdf }) => ({ w, h, lines: await pdfLines(pdf) })))), found = [];
+  for (const { name, areas } of parts) {
+    const list = [];
+    for (const area of areas) { const page = pages[area.page], box = await inkedPart(page.pdf, page, area); if (box && box.h > 20) list.push({ page: area.page, box }); }
+    if (list.length) found.push({ name, areas: list });
+  }
+  return found;
+}
+
 const COLORS = { q: "#1f6feb", s: "#2e9e44" };
 
 /** `choosePdf` lets the user pick another PDF. Resolves to { title, exam } or null. */

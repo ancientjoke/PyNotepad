@@ -101,6 +101,9 @@ export function pdfPicture(ref, width) {
   return null;
 }
 
+/** Whether pdfPicture() would give the sharp one right now. */
+export const hasPdfPicture = (ref, width) => pictures.has(keyOf(ref, step(width)));
+
 export async function renderPdfPage({ file, page, crop }, width) {
   const source = await (await openPdf(file)).getPage(page + 1), whole = source.getViewport({ scale: 1 });
   const area = crop || { x: 0, y: 0, w: whole.width, h: whole.height };

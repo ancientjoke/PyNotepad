@@ -541,7 +541,7 @@ export class Editor {
     const papers = !dark || settings.darkPdf ? [] : this.doc.isBoard ? this.doc.atlas.papers.filter((i) => intersects(i, seen)) : this.doc.pages.filter((p) => p.pdf).map((p) => this.doc.rects.get(p.id)).filter((r) => intersects(r, seen));
     return {
       on: true, kind, touch: settings.touch, width: w * s, rest, gain: gain / s, spacing: 0.35 * s, sense, tip, ahead: settings.ahead,
-      alpha: marks ? 0.5 : opacityOf(settings.pen), color: marks ? c : shown(c, { dark }), paperColor: c, papers: papers.slice(0, 80).map(onScreen), region: pixels(host), holes: this.events.overlays().map(pixels),
+      alpha: marks ? 0.5 : opacityOf(settings.pen), color: marks ? c : shown(c, { dark }), paperColor: c, papers: papers.slice(0, 80).map(onScreen), region: pixels(host), holes: [...this.events.overlays().map(pixels), ...(this.doc.meta.kind === "exam" ? this.doc.items.filter((i) => i.q && intersects(i, seen)).map(onScreen) : [])],
     };
   }
 
@@ -833,6 +833,9 @@ export class Editor {
       this.action = { type: "pan", id, x, y, track: [], moved: false };
       return;
     }
+    // Cards of questions are doors: nobody writes on them
+    const card = tool !== "snip" && this.cardAt(x, y);
+    if (card) { this.action = { type: "press", id, x, y, card }; return; }
     if (tool === "lasso") return this.startLasso(id, x, y);
     if (tool === "eraser") {
       this.action = { type: "erase", id, before: this.doc.items, x, y };
@@ -996,6 +999,7 @@ export class Editor {
     else if (action.type === "room") this.finishRoom(action);
     else if (action.type === "tape") this.finishTape(action, x, y);
     else if (action.type === "snip") this.finishSnip(action);
+    else if (action.type === "press") { this.cancelGesture(); if (distance(x, y, action.x, action.y) < 14) this.events.openCard?.(action.card); }
     else if (action.type === "shape") this.finishShape(action);
     else if (action.type === "erase") this.finishErasing(action);
     else if (action.type === "lasso") this.finishLasso(action, x, y);
@@ -1528,7 +1532,7 @@ export class Editor {
 
   finishSnip({ page, box }) {
     this.clearLive();
-    if (box && this.doc.pages.some((p) => p.id === page) && Math.min(box.w, box.h) * this.view.scale > 12) this.events.snip?.(page, box);
+    if (box && (this.doc.isBoard || this.doc.pages.some((p) => p.id === page)) && Math.min(box.w, box.h) * this.view.scale > 12) this.events.snip?.(page, box);
   }
 
   // Pointing at something: the line fades away and is never saved
@@ -1772,6 +1776,13 @@ export class Editor {
     return [...this.doc.items].reverse().find((i) => { if (!isPart(i) || !isBlock(i)) return false; const o = this.doc.origin(i.p); return wx - o.x > i.x && wy - o.y > i.y && wx - o.x < i.x + i.w && wy - o.y < i.y + i.h; }) || found;
   }
 
+  /** The card of a question at a place, if there is one. */
+  cardAt(x, y) {
+    if (this.doc?.meta.kind !== "exam") return null;
+    const [wx, wy] = this.toWorld(x, y);
+    return this.doc.items.find((i) => i.q && contains(i, wx, wy)) || null;
+  }
+
   /** A short touch: select, open or edit what is there. */
   tap(x, y) {
     const item = this.itemAt(x, y), now = performance.now();
@@ -1787,6 +1798,7 @@ export class Editor {
       if (ticked) return this.doc.replace(new Map([[item.id, ticked]]));
     }
     if (item?.link && this.tool !== "lasso") return this.events.follow?.(item.link);
+    if (item?.q || item?.of) return this.events.openCard?.(item.of ? this.doc.items.find((i) => i.q && i.doc === item.of) || item : item);
     if (item?.t === "pdf") {
       const [wx, wy] = this.toWorld(x, y);
       if (wy < item.y + HEADER && wx > item.x + item.w - 115) {

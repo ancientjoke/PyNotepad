@@ -2,7 +2,7 @@
 
 import { grow, intersects } from "./geometry.js";
 import { boundsOf, opacityOf, pathOf } from "./ink.js";
-import { pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
+import { hasPdfPicture, pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
 import { goodRange, parseFormula, tick } from "./formula.js";
 import { placeIn, shapeOf } from "./figures.js";
 import { store } from "./store.js";
@@ -470,14 +470,31 @@ function drawClip(ctx, item, env) {
   ctx.strokeRect(x, y, w, h);
 }
 
+const boards = new WeakMap(); // whiteboard -> its small picture
+/** A whiteboard as a small picture. It is drawn again only if something changed on it. */
+function boardPicture(doc, w, h, env) {
+  const all = doc.extent(), pixels = Math.min(3, env.pixels || 1), size = [240, 480, 960, 1440].find((s) => s >= w * pixels * 0.9) || 1440, key = `${size} ${env.dark} ${env.darkPdf} ${Math.round(h)}`, known = boards.get(doc);
+  if (!all) return null;
+  if (known && known.items === doc.items && known.key === key && known.sharp) return known.canvas;
+  const canvas = known?.key === key ? known.canvas : document.createElement("canvas"), k = size / w, box = grow(all, 14), scale = Math.min(w / box.w, h / box.h, 1.1) * k;
+  [canvas.width, canvas.height] = [size, Math.round(h * k)]; // also makes it empty
+  const ctx = canvas.getContext("2d");
+  ctx.translate(-box.x * scale + Math.max(0, (canvas.width - box.w * scale) / 2), -box.y * scale);
+  ctx.scale(scale, scale);
+  for (const item of doc.items) if (item.t !== "pdf") drawItem(ctx, item, { ...env, frames: false, onPaper: false, pixels: scale, linked: null });
+  boards.set(doc, { items: doc.items, key, canvas, sharp: doc.items.every((i) => i.t !== "clip" || hasPdfPicture(i, i.w * scale)) });
+  return canvas;
+}
+
 function drawCard(ctx, item, env) {
   const { x, y, w, h } = item;
   ctx.fillStyle = "rgba(0,0,0,.14)";
   ctx.fillRect(x + 1, y + 3, w, h);
   ctx.fillStyle = env.dark ? BOARD.dark : "#fff";
   ctx.fillRect(x, y + HEADER, w, h - HEADER);
-  const doc = env.linked?.(item.doc);
-  const page = doc?.pages[Math.min(item.page, doc.pages.length - 1)];
+  const doc = env.linked?.(item.doc), picture = doc?.isBoard && boardPicture(doc, w, h - HEADER, env);
+  if (picture) ctx.drawImage(picture, x, y + HEADER, w, h - HEADER);
+  const page = doc?.pages[Math.min(item.page || 0, doc.pages.length - 1)];
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y + HEADER, w, h - HEADER);
@@ -500,6 +517,8 @@ function drawCard(ctx, item, env) {
   let title = doc?.meta.title ?? (doc === false ? "This document was deleted" : "Loading...");
   while (title.length > 4 && ctx.measureText(title).width > w - 130) title = `${title.replace(/\.\.\.$/, "").slice(0, -1)}...`;
   ctx.fillText(title, x + 10, y + HEADER / 2);
+  const state = { done: "#2e9e44", again: "#f77f00" }[doc?.meta?.state];
+  if (state) { ctx.fillStyle = state; ctx.beginPath(); ctx.arc(x + w - 17, y + HEADER / 2, 6.5, 0, 7); ctx.fill(); }
   if (doc && doc.pages.length > 1) {
     ctx.textAlign = "center";
     ctx.fillText("\u25C0", x + w - 96, y + HEADER / 2);

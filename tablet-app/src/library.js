@@ -6,7 +6,7 @@ import { store } from "./store.js";
 import { icon } from "./icons.js";
 import { askText, button, colorDots, dialog, h, iconButton, menu, pickFiles, popover, toast } from "./ui.js";
 
-const KINDS = { notebook: "Notebook", board: "Whiteboard", pdf: "PDF" };
+const KINDS = { notebook: "Notebook", board: "Whiteboard", pdf: "PDF", exam: "Exam" };
 const DAY = 864e5;
 const COVERS = ["#2f5da8", "#c4553b", "#3b8a5a", "#7a4fa3", "#d09a2c", "#2b8c99", "#b8477a", "#4a5568"];
 
@@ -51,6 +51,10 @@ export class Library {
     const inFolder = (doc) => doc.folder === this.folder || doc.folder.startsWith(`${this.folder}/`);
     const docs = this.docs.filter((doc) => {
       if (Boolean(doc.deleted) !== (this.place === "trash")) return false;
+      // Whiteboards of questions belong to their exam; the search finds them everywhere
+      if (this.examShown) return doc.id !== this.examShown && doc.exam === this.examShown && (!words.length || words.every((w) => `${doc.title}\n${doc.text}`.toLowerCase().includes(w)));
+      if (this.place === "trash" ? doc.exam && this.parent(doc)?.deleted === doc.deleted : doc.exam && this.parent(doc) && !words.length && !(this.place === "favorites" && doc.fav)) return false;
+      if (this.place === "exams" && doc.kind !== "exam" && !doc.exam) return false;
       if (this.place === "favorites" && !doc.fav) return false;
       if (this.folder && !inFolder(doc)) return false;
       const text = `${doc.title}\n${doc.folder}\n${doc.text}`.toLowerCase();
@@ -95,6 +99,7 @@ export class Library {
     menu(anchor, [
       { icon: "notebook", label: "Notebook", action: () => this.app.create("notebook", this.folder) },
       { icon: "board", label: "Whiteboard", action: () => this.app.create("board", this.folder) },
+      { icon: "exam", label: "Exam...", action: () => this.app.newExam(null, this.folder) },
       { icon: "pdf", label: "PDF to write on...", action: () => this.app.importFiles(this.folder) },
       { icon: "exam", label: "Practice an exam paper...", action: () => this.app.practiceExam(null, this.folder) },
       { icon: "snip", label: "Whiteboard from parts of PDFs...", action: async () => { const files = await pickFiles("application/pdf"); if (files.length) await this.app.piecesToBoard(files); } },
@@ -124,7 +129,7 @@ export class Library {
       element.append(h("span", { class: "count" }, String(count)));
       return element;
     };
-    const live = this.docs.filter((d) => !d.deleted);
+    const live = this.docs.filter((d) => !d.deleted && !(d.exam && this.parent(d)));
     const folders = this.folders.map((name) => {
       const parts = name.split("/");
       const element = entry(`folder:${name}`, parts[parts.length - 1], live.filter((d) => d.folder === name || d.folder.startsWith(`${name}/`)).length, parts.length - 1);
@@ -136,6 +141,7 @@ export class Library {
     this.side.replaceChildren(
       h("strong", { class: "brand" }, "Notepad+++"),
       entry("all", "All", live.length, 0, "all"), entry("favorites", "Favorites", live.filter((d) => d.fav).length, 0, "star"),
+      live.some((d) => d.kind === "exam") && entry("exams", "Exams", live.filter((d) => d.kind === "exam").length, 0, "exam"),
       h("h3", {}, "Collections", button("+", () => this.newFolder(), { "aria-label": "New collection" })), ...folders,
       h("span", { class: "space" }), entry("trash", "Trash", this.docs.length - live.length, 0, "trash"),
     );
@@ -148,7 +154,7 @@ export class Library {
     this.urls = [];
     const docs = this.visible();
     const cards = docs.map((doc) => this.card(doc));
-    const title = this.folder.replaceAll("/", " / ") || { all: "All notes", favorites: "Favorites", trash: "Trash" }[this.place];
+    const title = this.folder.replaceAll("/", " / ") || { all: "All notes", favorites: "Favorites", exams: "Exams", trash: "Trash" }[this.place] || this.docs.find((d) => d.id === this.examShown)?.title || "All notes";
     this.grid.replaceChildren(h("div", { class: "heading" }, h("h1", {}, title), this.folder && iconButton("more", "Collection options", (e) => this.folderMenu(e.currentTarget, this.folder)) || ""), ...cards);
     if (!docs.length) {
       const text = this.query ? "Nothing found." : this.place === "trash" ? "The trash is empty." : "Nothing here yet.";
@@ -165,7 +171,7 @@ export class Library {
       picture.style.background = doc.color || COVERS[parseInt(doc.id.slice(0, 6), 16) % COVERS.length];
       picture.append(h("span", { class: "plate" }, doc.title));
     } else this.showThumb(doc.id, picture);
-    const when = daysAgo(doc.modified), what = doc.kind === "board" ? KINDS.board : `${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
+    const when = daysAgo(doc.modified), part = doc.exam && this.parent(doc), parts = doc.kind === "exam" ? this.docs.filter((d) => d.exam === doc.id && !d.deleted) : [], what = part ? `${part.title}${doc.state === "done" ? ", done" : doc.state === "again" ? ", practice again" : ""}` : doc.kind === "exam" ? `${parts.length} question${parts.length === 1 ? "" : "s"}${parts.some((d) => d.state === "done") ? `, ${parts.filter((d) => d.state === "done").length} done` : ""}` : doc.kind === "board" ? KINDS.board : `${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
     const element = h("button", {
       type: "button", class: `card${chosen ? " on" : ""}`, "aria-pressed": this.chosen ? String(Boolean(chosen)) : undefined,
       onclick: () => {
@@ -200,6 +206,7 @@ export class Library {
   docMenu(anchor, doc) {
     const only = [doc.id];
     menu(anchor, [
+      doc.kind === "exam" && { icon: "board", label: "Whiteboards of the Questions", action: () => { this.place = `exam:${doc.id}`; this.show(); } },
       { label: "Rename...", action: () => this.rename(doc) },
       { label: doc.fav ? "Remove from Favorites" : "Add to Favorites", action: () => this.change({ fav: !doc.fav }, "", only) },
       doc.kind === "notebook" && { icon: "notebook", label: "Cover...", action: () => popover(anchor, (close) => colorDots(COVERS, doc.color, (color) => { close(); this.change({ color }, "", only); }, (c) => c)) },
@@ -262,9 +269,33 @@ export class Library {
     if (title) await this.change({ title, unnamed: false }, "", [doc.id]);
   }
 
-  async change(values, message = "", ids = [...this.chosen]) {
+  /** The exam a whiteboard belongs to. */
+  parent(doc) {
+    return this.docs.find((d) => d.id === doc.exam) || null;
+  }
+
+  get examShown() {
+    return this.place.startsWith("exam:") ? this.place.slice(5) : null;
+  }
+
+  /** With an exam, everything that belongs to it is moved, deleted and brought back. */
+  withParts(ids, values) {
+    const all = new Set(ids);
+    for (const doc of this.docs) {
+      if (!ids.includes(doc.exam)) continue;
+      const exam = this.parent(doc);
+      if ("folder" in values || (values.deleted ? !doc.deleted : values.deleted === 0 && doc.deleted === exam.deleted)) all.add(doc.id);
+    }
+    return [...all];
+  }
+
+  async change(values, message = "", chosen = [...this.chosen]) {
+    const ids = this.withParts(chosen, values);
     const before = this.docs.filter((d) => ids.includes(d.id)).map((d) => ({ ...d }));
-    for (const id of ids) await this.app.updateMeta(id, values);
+    for (const id of ids) {
+      const doc = this.docs.find((d) => d.id === id), alone = values.deleted === 0 && doc.exam && !ids.includes(doc.exam); // a question without its exam is a whiteboard like others
+      await this.app.updateMeta(id, alone ? { ...values, exam: undefined } : values);
+    }
     this.chosen = null;
     await this.refresh();
     if (message) {
@@ -276,18 +307,26 @@ export class Library {
   }
 
   async duplicate(ids) {
-    for (const id of ids) {
-      const { id: _, title, kind, folder, text, fav: __, ...rest } = this.docs.find((d) => d.id === id);
-      const copy = await store.create(kind, `${title} (copy)`, await store.content(id), { folder, text, pages: rest.pages });
+    const again = async (id, name, extra = {}, change = (c) => c) => {
+      const { title, kind, folder, text, pages, cards, state, ground, layout } = this.docs.find((d) => d.id === id);
+      const copy = await store.create(kind, name(title), change(await store.content(id)), { folder, text, pages, ...(cards ? { cards } : {}), ...(state ? { state } : {}), ...(ground ? { ground } : {}), ...(layout ? { layout } : {}), ...extra });
       const thumb = await store.thumb(id);
       if (thumb) await store.setThumb(copy.id, thumb);
+      return copy;
+    };
+    for (const id of ids) {
+      const doc = this.docs.find((d) => d.id === id), parts = new Map();
+      if (doc.kind === "exam") for (const part of this.docs.filter((d) => d.exam === id && !d.deleted)) parts.set(part.id, (await again(part.id, (t) => t, { exam: undefined })).id);
+      const copy = await again(id, (t) => `${t} (copy)`, {}, (content) => (parts.size ? { ...content, items: content.items.map((i) => (parts.has(i.doc) ? { ...i, doc: parts.get(i.doc) } : parts.has(i.of) ? { ...i, of: parts.get(i.of) } : i)) } : content));
+      for (const part of parts.values()) await this.app.updateMeta(part, { exam: copy.id });
     }
     this.chosen = null;
     await this.refresh();
   }
 
-  async purge(ids = [...this.chosen]) {
-    const what = ids.length === 1 ? `"${this.docs.find((d) => d.id === ids[0]).title}"` : `${ids.length} documents`;
+  async purge(chosen = [...this.chosen]) {
+    const ids = [...new Set([...chosen, ...this.docs.filter((d) => chosen.includes(d.exam) && d.deleted).map((d) => d.id)])];
+    const what = chosen.length === 1 ? `"${this.docs.find((d) => d.id === chosen[0]).title}"` : `${ids.length} documents`;
     if (!(await dialog(`Delete ${what} forever?`, "This cannot be undone.", [["Cancel", null], ["Delete Forever", true]]))) return;
     await store.purge(ids);
     this.chosen = null;

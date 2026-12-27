@@ -3,12 +3,14 @@
 import { Doc, newContent } from "./doc.js";
 import { uid, union } from "./geometry.js";
 import { boundsOf, moved } from "./ink.js";
-import { setUpExam } from "./exampicker.js";
+import { findIn, setUpExam } from "./exampicker.js";
+import { cardsOf, cutBoard, frameOf, nextName, paperBox, placedCards, sheets, STATES } from "./paper.js";
 import { importImage, readBackup, writeBackup } from "./export.js";
 import { contentOf, openNebo } from "./nebo.js";
 import { readSvg } from "./svg.js";
 import { layoutPicture } from "./designer.js";
 import { PRESETS, readyLayout } from "./layout.js";
+import { cutOut } from "./clips.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
 import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
@@ -137,6 +139,7 @@ class App {
     try {
       await store.save({ ...doc.meta }, doc.content);
       entry.cost = performance.now() - start;
+      if (doc.meta.kind === "exam") await this.followCards(doc);
     } catch (error) {
       entry.dirty = true;
       this.failed("Your changes could not be saved. Is the tablet full?", error);
@@ -233,7 +236,10 @@ class App {
     const picture = from?.querySelector("img"), start = picture?.getBoundingClientRect();
     this.library.root.hidden = true;
     if (this.workspace.active) this.workspace.active.stack = [];
+    // Behind the whiteboard of a question is its exam paper
+    const paper = doc.meta.exam && (await this.load(doc.meta.exam)), card = paper && !paper.meta.deleted && cardsOf(paper).find((c) => c.doc === id);
     this.workspace.open(doc);
+    if (card) { this.workspace.active.stack.push({ id: paper.meta.id, view: paper.view || null, item: card.id }); this.workspace.showTools(); }
     if (start && settings.motion) this.grow(picture.src, start);
   }
 
@@ -267,6 +273,7 @@ class App {
   async openCard(editor, item) {
     const doc = await this.load(item.doc), pane = this.workspace.active;
     if (!doc) return toast("This document was deleted.");
+    if (item.q) return this.openQuestion(item.doc);
     const board = editor.doc, before = { ...editor.view }, views = this.cardViews(editor, item, doc);
     editor.select([]);
     editor.glide(views.board, 340, () => {
@@ -364,9 +371,10 @@ class App {
   async backToBoard({ id, view, item }) {
     const { workspace } = this, doc = workspace.doc, board = await this.load(id), card = board.items.find((i) => i.id === item);
     workspace.editor.finishText();
-    board.view = card ? this.cardViews(workspace.editor, card, doc).board : view;
+    if (!board) return this.showLibrary();
+    board.view = card?.q ? this.cardView(workspace.editor, card) : card ? this.cardViews(workspace.editor, card, doc).board : view;
     workspace.open(board);
-    workspace.editor.glide(view, 340);
+    workspace.editor.glide(view || workspace.editor.zoomedOut(), 340);
     this.makeThumb(doc).catch(() => {});
   }
 
@@ -557,11 +565,161 @@ class App {
 
   /** One PDF, from the tablet or from the library, to take questions from. */
   async choosePaper(title) {
-    const meta = await this.chooseDocument(title, (d) => d.kind !== "board" && !d.deleted, "From This Tablet...");
+    const meta = await this.chooseDocument(title, (d) => !["board", "exam"].includes(d.kind) && !d.deleted, "From This Tablet...");
     if (!meta) return null;
     if (meta !== "new") return { title: meta.title, doc: await this.load(meta.id) };
     const [file] = await pickFiles("application/pdf", false);
     return file ? this.borrow(file) : null;
+  }
+
+  // Exams: the paper on its own whiteboard, and one more for each question --------------------------------
+
+  async newExam(source = null, folder = "") {
+    const from = source || (await this.choosePaper("Which exam paper?"));
+    if (!from?.doc) return;
+    toast("Preparing the paper...");
+    try {
+      const { doc } = from, groups = [];
+      let file = null;
+      if (from.borrowed) file = await store.addFile(from.blob, from.title);
+      for (const page of doc.pages) {
+        const [piece, ...notes] = await cutOut(doc, page);
+        groups.push([file ? { ...piece, file } : piece, ...notes]);
+      }
+      const title = await this.freeTitle(from.title), content = { ...newContent("board"), items: sheets(groups) };
+      const meta = await store.create("exam", title, content, { folder, pages: doc.pages.length });
+      if (!this.workspace.root.hidden) await this.showLibrary();
+      await this.open(meta.id);
+      const { workspace } = this;
+      workspace.editor.setTool("snip");
+      this.lookAtPaper();
+      workspace.showTools();
+      if (groups.every(([piece]) => piece.t === "clip") && (await dialog("Questions of this exam", "Each question gets its own whiteboard. Drag over the questions with the snippet tool, or let the app find them.", [["I Cut Them Out", false], ["Find Questions", true]])) && workspace.doc.meta.id === meta.id) await this.findQuestions();
+    } catch (error) {
+      this.failed("The exam could not be made", error);
+    } finally {
+      from.release?.();
+    }
+  }
+
+  /** The first page at the top, as wide as it is easy to read, with room for the cards. */
+  lookAtPaper(box = null) {
+    const { editor } = this.workspace, paper = paperBox(editor.doc), at = box || { x: paper.x, y: paper.y, w: paper.w, h: 1 }, scale = Math.min(1.5, (editor.width - 120) / (paper.w + (box ? 60 : 460)));
+    const view = { scale, x: (box ? (editor.width - paper.w * scale) / 2 : Math.max(30, (editor.width - (paper.w + 420) * scale) / 2)) - paper.x * scale, y: editor.top + 10 - at.y * scale };
+    editor.glide(view, 320);
+  }
+
+  /** The exam paper that a whiteboard belongs to, or that it is. */
+  paperOf(doc) {
+    return doc?.meta.kind === "exam" ? doc : doc?.meta.exam ? this.linked(doc.meta.exam, () => this.workspace.doc === doc && this.workspace.showTools()) || null : null;
+  }
+
+  /** A question with its own whiteboard. With `same`, the piece is added to a question there is already. */
+  async addQuestion(paper, boxes, { name = null, same = null, quiet = false } = {}) {
+    const cards = cardsOf(paper), pieces = cutBoard(paper, boxes);
+    if (!pieces.length) return toast("There is nothing of the paper in it.");
+    if (same) {
+      const doc = await this.load(same.doc), all = doc.items.filter((i) => i.lock && i.question).reduce((b, i) => union(b, boundsOf(i)), null);
+      const down = all ? all.y + all.h + 4 : 0;
+      doc.add(pieces.map((i) => ({ ...moved(i, all?.x || 0, down), lock: true, question: true })));
+      await this.save(this.open_.get(same.doc));
+      paper.add(boxes.map((box) => frameOf(box, same.q.name, same.doc)));
+      return same.doc;
+    }
+    const label = name || nextName(cards), content = { ...newContent("board"), items: pieces.map((i) => ({ ...i, lock: true, question: true })) };
+    const meta = await store.create("board", `Question ${label}`, content, { folder: paper.meta.folder, exam: paper.meta.id, state: "" });
+    await this.load(meta.id);
+    const card = { id: uid(), t: "pdf", doc: meta.id, page: 0, x: 0, y: 0, w: 1, h: 1, lock: true, q: { name: label, box: boxes[0] } };
+    const placed = placedCards([...cards, card], paperBox(paper), paper.meta.cards);
+    paper.apply({ items: [...paper.items.map((i) => placed.get(i.id) || i), ...boxes.map((box) => frameOf(box, label, meta.id)), placed.get(card.id)] });
+    if (!quiet) toast(`Question ${label} has its own whiteboard.`, { label: "Open", action: () => this.openQuestion(meta.id) });
+    return meta.id;
+  }
+
+  /** Looks for the numbers of the questions on all pages of the paper. */
+  async findQuestions() {
+    const paper = this.workspace.doc, pages = paper.items.filter((i) => i.sheet && i.t === "clip").sort((a, b) => a.y - b.y), have = new Set(cardsOf(paper).map((c) => c.q.name));
+    toast("Looking for questions...");
+    try {
+      const found = (await findIn(pages.map((i) => ({ w: i.w, h: i.h, pdf: { file: i.file, page: i.page } })))).filter(({ name }) => !have.has(name));
+      for (const { name, areas } of found) await this.addQuestion(paper, areas.map(({ page, box }) => ({ x: pages[page].x + box.x, y: pages[page].y + box.y, w: box.w, h: box.h })), { name, quiet: true });
+      toast(found.length ? `${found.length} questions found. Each has its own whiteboard.` : "No questions were found by themselves. Drag over them instead.");
+      if (this.workspace.doc === paper) { this.lookAtPaper(); this.workspace.showTools(); }
+    } catch (error) {
+      this.failed("The questions could not be read", error);
+    }
+  }
+
+  cardView(editor, card) {
+    const scale = Math.min((editor.width - 80) / card.w, (editor.height - 80) / card.h);
+    return { scale, x: editor.width / 2 - (card.x + card.w / 2) * scale, y: editor.height / 2 - (card.y + card.h / 2) * scale };
+  }
+
+  /** From the paper, or from another question, to the whiteboard of a question. */
+  async openQuestion(id) {
+    const { workspace } = this, pane = workspace.active, before = workspace.doc, paper = this.paperOf(before), doc = await this.load(id);
+    if (!doc || doc === before) return;
+    const card = paper && cardsOf(paper).find((c) => c.doc === id), { editor } = workspace, show = () => {
+      workspace.editor.finishText();
+      doc.view ||= this.questionView(editor, doc);
+      workspace.open(doc);
+      if (doc.view.fresh) workspace.editor.glide(this.questionView(editor, doc), 1);
+      this.makeThumb(before).catch(() => {});
+    };
+    if (editor.tool === "snip") editor.setTool("pen");
+    if (before !== paper || !card) { if (paper && !pane.stack.length) pane.stack.push({ id: paper.meta.id, view: paper.view, item: card?.id }); if (pane.stack.length) pane.stack[pane.stack.length - 1].item = card?.id; return show(); }
+    pane.stack.push({ id: paper.meta.id, view: { ...editor.view }, item: card.id });
+    editor.select([]);
+    editor.glide(this.cardView(editor, card), 260, () => { if (editor.doc === paper) show(); });
+  }
+
+  /** The question at the top, with all the room below it for the answer. */
+  questionView(editor, doc) {
+    const box = doc.items.filter((i) => i.question).reduce((b, i) => union(b, boundsOf(i)), null) || { x: 0, y: 0, w: 595, h: 300 }, scale = Math.min(1.5, (editor.width - 160) / box.w, (editor.height * 0.6) / box.h);
+    return { scale, x: editor.width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 14 - box.y * scale, fresh: true };
+  }
+
+  /** To the paper, at the place of the question that is open. */
+  async openPaper() {
+    const { workspace } = this, paper = this.paperOf(workspace.doc);
+    if (!paper || paper === workspace.doc) return;
+    const step = workspace.active.stack.pop();
+    if (step) await this.backToBoard(step); else await this.switchTo(paper.meta.id);
+  }
+
+  async arrangeCards(side) {
+    const paper = this.workspace.doc;
+    await this.updateMeta(paper.meta.id, { cards: side });
+    paper.replace(placedCards(cardsOf(paper), paperBox(paper), side));
+  }
+
+  async setState(id, state) {
+    await this.updateMeta(id, { state });
+    this.workspace.showTools();
+    this.workspace.editor.redraw();
+  }
+
+  async renameQuestion(card) {
+    const paper = this.paperOf(this.workspace.doc), name = (await askText("Question", card.q.name, { placeholder: "3a, or Integrals" }))?.trim();
+    if (!name) return;
+    paper.replace(new Map(paper.items.filter((i) => i.id === card.id || i.of === card.doc).map((i) => [i.id, i.of ? { ...i, label: name } : { ...i, q: { ...i.q, name } }])));
+    await this.load(card.doc);
+    await this.updateMeta(card.doc, { title: /^\d+\w?$/.test(name) ? `Question ${name}` : name });
+    this.workspace.showTools();
+  }
+
+  async removeQuestion(card) {
+    const paper = this.paperOf(this.workspace.doc), away = new Set([card.id, ...paper.items.filter((i) => i.of === card.doc).map((i) => i.id)]);
+    if (this.workspace.doc !== paper) await this.openPaper();
+    const placed = placedCards(cardsOf(paper).filter((c) => c.id !== card.id), paperBox(paper), paper.meta.cards);
+    paper.apply({ items: paper.items.filter((i) => !away.has(i.id)).map((i) => placed.get(i.id) || i) });
+    toast(`"${this.open_.get(card.doc)?.doc.meta.title || "Question"}" was removed.`, { label: "Undo", action: () => paper.undo() });
+  }
+
+  /** Whiteboards whose card was removed go to the trash, and come back if that is undone. */
+  async followCards(paper) {
+    const cards = new Set(cardsOf(paper).map((c) => c.doc));
+    for (const meta of await store.docs()) if (meta.exam === paper.meta.id && !paper.meta.deleted && Boolean(meta.deleted) === cards.has(meta.id)) await this.updateMeta(meta.id, { deleted: cards.has(meta.id) ? 0 : Date.now() });
   }
 
   /** Practice with an exam paper: a new whiteboard shows one question after the other. */
