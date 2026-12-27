@@ -131,9 +131,17 @@ function joined(list) {
 /** What Clang says: [{ file, line, column, severity, message, rest }] */
 export function readProblems(lines) {
   const out = [];
+  let far = false; // what is said about places in the headers of C
   for (const line of lines) {
-    const m = line.match(/^(.+?):(\d+):(\d+): (?:fatal )?(error|warning|note): (.*)$/);
-    if (m) { if (m[4] !== "note" || !out.length) out.push({ file: m[1], line: Number(m[2]), column: Number(m[3]), severity: m[4], message: m[5].replace(/ \[-W[^\]]*\]$/, ""), rest: [] }); else out[out.length - 1].rest.push(line); } else if (/undefined symbol: (\w+)/.test(line)) { const name = line.match(/undefined symbol: (\w+)/)[1]; out.push({ file: null, severity: "error", message: name === "main" || name === "__main_argc_argv" ? "There is no function main." : `The function ${name} is used but not defined anywhere.`, rest: [] }); } else if (out.length) out[out.length - 1].rest.push(line); else if (line.trim()) out.push({ file: null, severity: /warning/.test(line) ? "warning" : "error", message: line, rest: [] });
+    const m = line.match(/^(.+?):(\d+):(\d+): (?:fatal )?(error|warning|note): (.*)$/), last = out[out.length - 1], symbol = line.match(/(undefined|duplicate) symbol: (\w+)/);
+    if (m) {
+      far = m[1].startsWith("/");
+      if (m[4] === "note") { if (last && !far) { if (/^did you mean/.test(m[5])) last.message += ` (${m[5]})`; else last.rest.push(`Line ${m[2]}: ${m[5]}`); } far = true; } else out.push({ file: m[1], line: Number(m[2]), column: Number(m[3]), severity: m[4], message: m[5].replace(/ \[-W[^\]]*\]$/, "").replace("; ISO C99 and later do not support implicit function declarations", ""), rest: [] });
+    } else if (symbol) {
+      far = true;
+      const [, kind, name] = symbol, main = name === "main" || name === "__main_argc_argv";
+      out.push({ file: null, severity: "error", message: main && kind === "undefined" ? "There is no function main." : kind === "duplicate" ? `${name} is defined in more than one file.` : `The function ${name} is used but not defined anywhere.`, rest: [] });
+    } else if (last) { if (!far) last.rest.push(line); } else if (line.trim()) out.push({ file: null, severity: /warning/.test(line) ? "warning" : "error", message: line, rest: [] });
   }
   return out.filter((p, i) => out.findIndex((o) => o.message === p.message && o.line === p.line && o.file === p.file) === i);
 }
