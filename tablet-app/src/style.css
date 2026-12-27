@@ -664,3 +664,11 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .tool-row label { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 40px; }
 .layout-choice { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .layout-choice .design-presets { max-width: 100%; }
+
+/* Pieces of whiteboards: cut off while taking them over, or removed */
+.picker .away { width: 184px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; flex: none; }
+.away[hidden] { display: none !important; }
+.away h3 { margin: 2px 4px; font-size: 13px; color: var(--soft); }
+.piece { flex-direction: column; padding: 6px 4px 4px; gap: 4px; border-radius: 12px; background: var(--hover); min-height: 0; flex: none; font-size: 12.5px; color: var(--accent); }
+.piece canvas { border-radius: 8px; background: var(--back); max-width: 100%; }
+.away-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 0; }

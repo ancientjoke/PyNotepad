@@ -998,7 +998,7 @@ export class Editor {
     else if (action.type === "wire" || action.type === "stamp" || action.type === "shift") this.finishPart(action, x, y);
     else if (action.type === "room") this.finishRoom(action);
     else if (action.type === "tape") this.finishTape(action, x, y);
-    else if (action.type === "snip") this.finishSnip(action);
+    else if (action.type === "snip") this.finishSnip(action, x, y);
     else if (action.type === "press") { this.cancelGesture(); if (distance(x, y, action.x, action.y) < 14) this.events.openCard?.(action.card); }
     else if (action.type === "shape") this.finishShape(action);
     else if (action.type === "erase") this.finishErasing(action);
@@ -1530,8 +1530,9 @@ export class Editor {
     ctx.setLineDash([]);
   }
 
-  finishSnip({ page, box }) {
+  finishSnip({ page, box }, x, y) {
     this.clearLive();
+    if (this.temporary && (!box || Math.max(box.w, box.h) * this.view.scale < 9)) return this.tap(x, y); // where things are chosen, the pen can tap as well
     if (box && (this.doc.isBoard || this.doc.pages.some((p) => p.id === page)) && Math.min(box.w, box.h) * this.view.scale > 12) this.events.snip?.(page, box);
   }
 

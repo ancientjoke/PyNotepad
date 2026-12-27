@@ -33,7 +33,7 @@ export async function pdf_on_whiteboard_opens_and_keeps_changes() {
   await t.click("Whiteboard");
   await t.wait(300);
   await t.click("Insert");
-  await t.click("From my library...");
+  await t.click("Whiteboard or notes from my library...");
   await t.click("lecture");
   await t.click("Whole PDF");
   await t.wait(500);

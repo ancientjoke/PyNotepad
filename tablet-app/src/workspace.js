@@ -8,6 +8,8 @@ import { importImage, toPdf, toPicture } from "./export.js";
 import { contentOf, openNebo } from "./nebo.js";
 import { grow, uid, union } from "./geometry.js";
 import { cardsOf, STATES } from "./paper.js";
+import { pickFromBoard, removedList } from "./boardpicker.js";
+import { boxOf, removedPieces } from "./chunks.js";
 import { boundsOf, moved, PENS } from "./ink.js";
 import { openPdf, pdfContents, pdfText, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
@@ -1217,7 +1219,7 @@ export class Workspace {
     const board = this.doc.isBoard;
     menu(anchor, [
       { icon: "pdf", label: "PDF: pages or snippets...", action: () => this.insertPdf() },
-      { icon: "notebook", label: "From my library...", action: () => this.insertFromLibrary() },
+      { icon: "board", label: "Whiteboard or notes from my library...", action: () => this.insertFromLibrary() },
       "-",
       { icon: "image", label: "Picture...", action: async () => this.insertFiles(await pickFiles("image/*")) },
       { icon: "camera", label: "Take a photo...", action: async () => this.insertFiles(await pickFiles("image/*", false, true)) },
@@ -1278,10 +1280,36 @@ export class Workspace {
     release.forEach((r) => r());
   }
 
+  /** Another whiteboard, or the part of it that was chosen. */
+  async takeBoard(doc) {
+    const { editor } = this, into = editor.doc;
+    if (!doc.items.length) return toast("This whiteboard is empty.");
+    await this.app.loadLinks(doc);
+    const result = await pickFromBoard(doc, into.meta.title, (id, ready) => this.app.linked(id, ready));
+    if (!result || editor.doc !== into) return;
+    if (result.card) { editor.insert([{ id: uid(), t: "pdf", doc: doc.meta.id, page: 0, x: 0, y: 0, w: 420, h: 280 + HEADER }]); return this.showTools(); }
+    const items = result.items.map(({ lock, ...i }) => i), all = into.isBoard && result.where === "beside" ? into.extent() : null;
+    if (all) {
+      // To the right of everything, in one step that can be undone
+      const box = boxOf(items), added = items.map((i) => { const { g, ...rest } = moved(i, all.x + all.w + 60 - box.x, all.y - box.y); return { ...rest, id: uid() }; });
+      into.add(added);
+      editor.setTool("lasso");
+      editor.select(added.map((i) => i.id));
+      editor.glide(editor.viewFor(editor.selectionBox(), 60, 1.2));
+    } else editor.insert(items);
+    this.showTools();
+  }
+
+  /** What was deleted on this whiteboard, piece by piece. */
+  openRemoved() {
+    toggleWindow("removed", "Removed Pieces", { w: 236, h: 470, least: [190, 180], right: true }, removedList(() => this.doc, () => this.editor?.env, removedPieces), this.stage);
+  }
+
   async insertFromLibrary() {
-    const own = this.doc.meta.id, meta = await this.app.chooseDocument("Take from my library", (d) => d.kind !== "board" && d.id !== own);
+    const own = this.doc.meta.id, meta = await this.app.chooseDocument("Take from my library", (d) => d.id !== own);
     if (!meta) return;
     const doc = await this.app.load(meta.id);
+    if (doc.isBoard) return this.takeBoard(doc);
     await this.take([{ title: meta.title, doc }]);
   }
 
@@ -1397,6 +1425,7 @@ export class Workspace {
       !doc.isBoard && { icon: "exam", label: "Practice as Exam...", action: () => this.app.practiceExam({ title: doc.meta.title, doc }, doc.meta.folder) },
       doc.audio.length > 0 && { icon: "mic", label: "Recordings...", action: () => this.recordings(anchor) },
       "-",
+      { icon: "undo", label: "Removed Pieces...", action: () => this.openRemoved() },
       { icon: "layout", label: "Design Layout...", action: () => this.design() },
       { icon: "tools", label: "Choose Tools...", action: () => this.chooseTools() },
       { icon: "hint", label: "Gestures...", action: () => this.gestures() },

@@ -11,6 +11,7 @@ import { readSvg } from "./svg.js";
 import { layoutPicture } from "./designer.js";
 import { PRESETS, readyLayout } from "./layout.js";
 import { cutOut } from "./clips.js";
+import { icon } from "./icons.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
 import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
@@ -274,6 +275,17 @@ class App {
     const doc = await this.load(item.doc), pane = this.workspace.active;
     if (!doc) return toast("This document was deleted.");
     if (item.q) return this.openQuestion(item.doc);
+    if (doc.isBoard) {
+      const from = editor.doc, view = { ...editor.view };
+      if (doc === from) return;
+      editor.select([]);
+      return editor.glide(this.cardView(editor, item), 260, () => {
+        if (editor.doc !== from) return;
+        pane.stack.push({ id: from.meta.id, view, item: item.id });
+        this.workspace.open(doc);
+        if (!doc.view) this.workspace.editor.glide(this.workspace.editor.zoomedOut(), 1);
+      });
+    }
     const board = editor.doc, before = { ...editor.view }, views = this.cardViews(editor, item, doc);
     editor.select([]);
     editor.glide(views.board, 340, () => {
@@ -372,7 +384,7 @@ class App {
     const { workspace } = this, doc = workspace.doc, board = await this.load(id), card = board.items.find((i) => i.id === item);
     workspace.editor.finishText();
     if (!board) return this.showLibrary();
-    board.view = card?.q ? this.cardView(workspace.editor, card) : card ? this.cardViews(workspace.editor, card, doc).board : view;
+    board.view = card?.q || (card && doc.isBoard) ? this.cardView(workspace.editor, card) : card ? this.cardViews(workspace.editor, card, doc).board : view;
     workspace.open(board);
     workspace.editor.glide(view || workspace.editor.zoomedOut(), 340);
     this.makeThumb(doc).catch(() => {});
@@ -833,7 +845,7 @@ class App {
       const list = h("div", { class: "results" }), search = h("input", { type: "search", placeholder: "Search" });
       let chosen = null;
       const show = () => list.replaceChildren(...docs.filter((d) => `${d.title}\n${d.folder}`.toLowerCase().includes(search.value.toLowerCase())).slice(0, 200)
-        .map((d) => button(d.folder ? `${d.title}  (${d.folder})` : d.title, () => { chosen = d; closeTop(); }, { class: "entry" })));
+        .map((d) => button([icon(d.kind), h("span", { class: "text" }, d.exam || d.folder ? `${d.title}  (${docs.find((e) => e.id === d.exam)?.title || d.folder || "exam"})` : d.title)], () => { chosen = d; closeTop(); }, { class: "entry" })));
       search.addEventListener("input", show);
       show();
       if (!docs.length) list.append(h("p", {}, "There are no other documents yet."));
