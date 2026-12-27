@@ -103,7 +103,7 @@ export class Editor {
 
   get env() {
     return {
-      linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages, darkPdf: settings.darkPdf, frames: true, revealed: this.doc?.revealed,
+      linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages, darkPdf: settings.darkPdf, frames: true, revealed: this.doc?.revealed, grid: this.doc?.isBoard ? this.doc.meta.ground ?? settings.ground : null,
     };
   }
 

@@ -98,8 +98,8 @@ export async function favorites_and_recent_figures_stay() {
 export async function calculator_works_and_writes_on_the_page() {
   const t = await board(), field = t.page.getByRole("textbox", { name: "Calculation" });
   await t.click("Calculator");
-  await t.click("Calculator Home");
-  await t.click("Engineering");
+  const other = async (name) => { await t.click("More Functions"); await t.page.locator(".popover button", { hasText: name }).click(); };
+  await other("Engineering");
   for (const key of ["2", ".", "2", "k", "||", "1", ".", "2", "k"]) await t.page.locator(".keys").getByRole("button", { name: key, exact: true }).click();
   assert.equal(await t.page.locator(".calc-hint").textContent(), "= 776.47", "the result shows up while typing");
   await t.page.locator(".keys").getByRole("button", { name: "=", exact: true }).click();
@@ -114,7 +114,7 @@ export async function calculator_works_and_writes_on_the_page() {
   assert.match(await t.page.locator(".calc-hint.wrong").textContent(), /zero/);
   // Bits
   await t.click("Calculator Home");
-  await t.click("Bits");
+  await other("Bits");
   await field.fill("F0 + 0b1111");
   const view = () => t.page.locator(".calc-view").allTextContents();
   assert.deepEqual((await view()).slice(0, 3), ["HEX0000 00FF", "DEC255", "BIN0000 0000 0000 0000 0000 0000 1111 1111"]);

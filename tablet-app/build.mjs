@@ -10,6 +10,7 @@ await build({
 });
 await cp(`${here}src/index.html`, `${out}index.html`);
 await cp(`${here}src/style.css`, `${out}style.css`);
+await cp(`${here}src/fonts`, `${out}fonts`, { recursive: true });
 await cp(`${here}../notepadplusplusplus.png`, `${out}icon.png`);
 const pdfjs = `${here}node_modules/pdfjs-dist/`;
 await cp(`${pdfjs}legacy/build/pdf.worker.min.mjs`, `${out}pdf.worker.mjs`);

@@ -596,16 +596,27 @@ export function drawPage(ctx, doc, page, env = {}) {
   ctx.restore();
 }
 
-function drawGrid(ctx, region, scale, dark) {
+/** What can lie behind a whiteboard. */
+export const GROUNDS = { none: "Plain", dots: "Dots", grid: "Grid", lines: "Lines" };
+
+function drawGrid(ctx, region, scale, dark, kind) {
+  if (!GROUNDS[kind] || kind === "none") return;
   let step = 24;
-  while (step * scale < 16) step *= 4;
-  const size = 1.6 / scale;
-  ctx.fillStyle = dark ? "rgba(255,255,255,.22)" : "rgba(0,0,0,.22)";
+  while (step * scale < 14) step *= 4; // from far away only some of them
+  const x0 = Math.floor(region.x / step) * step, y0 = Math.floor(region.y / step) * step, right = region.x + region.w, bottom = region.y + region.h;
   ctx.beginPath();
-  for (let y = Math.floor(region.y / step) * step; y < region.y + region.h; y += step) {
-    for (let x = Math.floor(region.x / step) * step; x < region.x + region.w; x += step) ctx.rect(x, y, size, size);
+  if (kind === "dots") {
+    const size = 1.5 / scale;
+    for (let y = y0; y < bottom; y += step) for (let x = x0; x < right; x += step) ctx.rect(x - size / 2, y - size / 2, size, size);
+    ctx.fillStyle = dark ? "#ffffff3a" : "#0000002e";
+    ctx.fill();
+    return;
   }
-  ctx.fill();
+  for (let y = y0; y < bottom; y += step) { ctx.moveTo(region.x, y); ctx.lineTo(right, y); }
+  if (kind === "grid") for (let x = x0; x < right; x += step) { ctx.moveTo(x, region.y); ctx.lineTo(x, bottom); }
+  ctx.strokeStyle = dark ? "#ffffff17" : "#00000014";
+  ctx.lineWidth = 1 / scale;
+  ctx.stroke();
 }
 
 export const background = (doc, env) => (doc?.isBoard ? TABLE : CANVAS)[env.dark ? "dark" : "light"];
@@ -632,7 +643,7 @@ function paintScene(ctx, doc, view, area, env) {
   const region = { x: (area.x - view.x) / view.scale, y: (area.y - view.y) / view.scale, w: area.w / view.scale, h: area.h / view.scale };
   const details = { ...env, pixels: view.scale };
   if (doc.isBoard) {
-    if (env.grid !== false) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark);
+    if (env.grid) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark, env.grid);
     drawItems(ctx, doc.atlas.near(null, grow(region, 8)), { ...details, revealed: doc.revealed, papers: doc.atlas.papers });
     return;
   }

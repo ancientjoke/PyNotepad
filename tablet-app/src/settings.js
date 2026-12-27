@@ -16,6 +16,7 @@ const DEFAULTS = {
   darkPages: true,
   motion: true,
   paper: "lined",
+  ground: "none", // behind whiteboards: none, dots, grid, lines
   language: (navigator.language || "en-US").replace("_", "-"),
   tool: "pen",
   darkPdf: false, // PDFs keep their own colors on a dark table

@@ -36,7 +36,9 @@ export function toggleWindow(id, title, { w, h: height, least = [240, 180], righ
   parent.append(root);
   put();
   addEventListener("resize", put);
-  const left = build(body);
+  // What is inside can ask for a window that lies or stands
+  body.addEventListener("turnwindow", (e) => { [place.w, place.h] = e.detail.wide ? [Math.max(place.w, 780), 440] : [Math.min(place.w, 400), 800]; put(); settings.windows = { ...settings.windows, [id]: { ...place } }; tell(); });
+  const left = build(body, () => entry.close());
   tell();
   return entry;
 }

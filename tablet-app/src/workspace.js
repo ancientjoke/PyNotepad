@@ -16,7 +16,7 @@ import { calculator, drawFigureInto, figureLibrary } from "./gadgets.js";
 import { figure, FIGURES, newFigure, turned } from "./figures.js";
 import { icon } from "./icons.js";
 import { closeWindow, isOpen, toggleWindow } from "./windows.js";
-import { BLACK, drawItem, drawPage, drawScene, HEADER, OPEN, shown, textHeight } from "./render.js";
+import { BLACK, GROUNDS, drawItem, drawPage, drawScene, HEADER, OPEN, shown, textHeight } from "./render.js";
 import { canRecognize, copyText, languageReady, openWeb, shareText } from "./shell.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecord, playing, Recorder } from "./sound.js";
@@ -76,7 +76,7 @@ export class Workspace {
       if (this.root.hidden) return;
       if (["pen", "marker", "shape", "tool", "darkPages", "eraser", "text", "note", "lasso", "tape", "options", "dock", "favorites", "hiddenTools", "rail", "map"].includes(key)) this.showTools();
       if (["pen", "marker", "ahead", "directInk", "calm", "touch", "darkPages", "darkPdf"].includes(key)) this.panes.forEach((p) => p.editor.tellPen());
-      if (key === "darkPages" || key === "darkPdf") this.panes.forEach((p) => p.editor.redraw());
+      if (key === "darkPages" || key === "darkPdf" || key === "ground") this.panes.forEach((p) => p.editor.redraw());
     });
     document.addEventListener("keydown", (e) => this.key(e));
   }
@@ -831,7 +831,7 @@ export class Workspace {
 
   openCalculator() {
     const insert = (text) => { this.editor.insert([this.plainText(text)]); this.showTools(); };
-    toggleWindow("calculator", "Calculator", { w: 392, h: 660, least: [320, 480], right: true }, pocket(insert, { circuit: calculator(insert, "normal"), bits: calculator(insert, "bits") }), this.stage);
+    toggleWindow("calculator", "Calculator", { w: 392, h: 790, least: [230, 250], right: true }, pocket(insert, { circuit: calculator(insert, "normal"), bits: calculator(insert, "bits") }), this.stage);
   }
 
   plainText(text) {
@@ -1179,6 +1179,7 @@ export class Workspace {
       { label: "Dark Pages", checked: settings.darkPages, action: () => { settings.darkPages = !settings.darkPages; } },
       settings.darkPages && { label: "Dark PDFs, too", checked: settings.darkPdf, action: () => { settings.darkPdf = !settings.darkPdf; } },
       { label: "Bookmarks at the Side", checked: settings.rail, action: () => { settings.rail = !settings.rail; } },
+      doc.isBoard && { icon: "dots", label: "Background...", action: () => menu(anchor, [...Object.entries(GROUNDS).map(([key, label]) => ({ label, checked: (doc.meta.ground ?? settings.ground) === key, action: async () => { await this.app.updateMeta(doc.meta.id, { ground: key }); editor.redraw(); } })), "-", { label: "Use for All Whiteboards", action: async () => { settings.ground = doc.meta.ground ?? settings.ground; for (const d of await store.docs()) if (d.ground) await this.app.updateMeta(d.id, { ground: undefined }); editor.redraw(); toast(`All whiteboards: ${GROUNDS[settings.ground]}.`); } }]) },
       doc.isBoard && { label: "Overview Map", checked: settings.map, action: () => { settings.map = !settings.map; } },
       "-", { icon: "settings", label: "Settings...", action: () => this.app.showSettings() },
     ]);

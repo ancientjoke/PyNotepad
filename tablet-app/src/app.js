@@ -9,7 +9,7 @@ import { contentOf, openNebo } from "./nebo.js";
 import { readSvg } from "./svg.js";
 import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
-import { BLACK, HEADER, thumbnail } from "./render.js";
+import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecognize, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
@@ -685,6 +685,7 @@ class App {
     dialog("Settings", h("div", { class: "settings" },
       h("h3", {}, "Look"),
       select("theme", "Colors:", [["dark", "Dark"], ["light", "Light"], ["system", "Like the tablet"]]), check("darkPages", "Dark pages (saved and shared files stay white)"), check("darkPdf", "Dark PDFs as well (turns their colors around)"), check("motion", "Smooth transitions"),
+      select("ground", "Background of whiteboards:", Object.entries(GROUNDS)),
       h("h3", {}, "Adjustments to what I draw"),
       h("p", { class: "info" }, "With everything off, a line stays exactly where the pen was."),
       select("calm", "Smoothing of lines:", [["off", "Off"], ["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]]),
