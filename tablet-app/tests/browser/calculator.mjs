@@ -10,7 +10,8 @@ const start = async (app) => {
   await t.click("Calculator");
   t.window = t.page.locator(".window");
   t.keys = async (...names) => { for (const name of names) await t.window.getByRole("button", { name, exact: true }).first().click(); };
-  t.format = async (name) => { await t.keys("FORMAT"); await t.page.locator(".popover button", { hasText: name }).first().click(); };
+  t.pick = async (group, name) => { await t.keys("CATALOG"); await t.page.locator(".popover").getByRole("button", { name: group, exact: true }).click(); await t.page.locator(".popover").getByRole("button", { name, exact: true }).click(); };
+  t.format = async (name) => { await t.keys("SHIFT", "Format Menu"); await t.page.locator(".popover button", { hasText: name }).first().click(); };
   t.result = async () => (await t.window.locator(".pocket-answer").last().textContent()).replace(/\s+/g, "");
   t.html = () => t.window.locator(".pocket-answer").last().innerHTML();
   if (app) { await t.keys("Calculator Home", app); }
@@ -29,12 +30,18 @@ export async function calculator_writes_as_on_paper() {
   // The result goes on, and changes how it looks
   await t.keys("\u00d7", "3", "EXE");
   assert.equal(await t.result(), "62");
+  await t.keys("FORMAT");
+  assert.equal(await t.result(), "8.485281374");
+  await t.keys("FORMAT");
+  assert.equal(await t.result(), "62", "FORMAT goes back and forth");
   await t.keys("SHIFT", "Decimal");
   assert.equal(await t.result(), "8.485281374");
   await t.keys("sin(", "3", "0", ")", "EXE");
   assert.equal(await t.result(), "12");
   // Powers, factorial, nCr; SHIFT works once
-  await t.keys("2", "Power", "1", "0", "Right", "+", "5", "SHIFT", "!", "EXE");
+  await t.keys("2", "Power", "1", "0", "Right", "+", "5");
+  await t.pick("Probability", "Factorial (!)");
+  await t.keys("EXE");
   assert.equal(await t.result(), "1144");
   await t.format("Prime Factor");
   assert.equal(await t.result(), "23\u00d711\u00d713");
@@ -44,7 +51,7 @@ export async function calculator_writes_as_on_paper() {
   assert.match(await t.window.locator(".calc-hint").textContent(), /Math ERROR: division by zero/);
   // The line can be changed: the caret goes back, the mistake is gone
   await t.keys("Delete", "8", "EXE");
-  await t.format("Mixed Fraction");
+  await t.format("Mixed Number");
   assert.equal(await t.result(), "78");
   await t.format("ENG Notation");
   assert.equal(await t.result(), "875\u00d710\u22123");
@@ -65,7 +72,7 @@ export async function calculator_settings_variables_and_functions() {
   await t.keys("Calculator Settings");
   await t.page.locator(".popover").getByRole("button", { name: "Radian", exact: true }).click();
   await t.page.locator(".popover").getByRole("button", { name: "Fix", exact: true }).click();
-  await t.page.locator(".popover select").selectOption("3");
+  await t.page.getByLabel("Digits").selectOption("3");
   await t.page.mouse.click(20, 400);
   await t.keys("cos(", "SHIFT", "\u03c0", "\u00f7", "3", "EXE");
   assert.equal(await t.result(), "12", "cosine of pi over 3 is one half");
@@ -85,9 +92,7 @@ export async function calculator_settings_variables_and_functions() {
   await t.page.getByRole("button", { name: "f(x)", exact: true }).last().click();
   await t.keys("5", "EXE");
   assert.equal(await t.result(), "26");
-  await t.keys("CATALOG");
-  await t.page.getByRole("button", { name: "Function Analysis" }).click();
-  await t.page.getByRole("button", { name: "Summation (\u03a3)" }).click();
+  await t.pick("Func Analysis", "Summation (\u03a3)");
   await t.keys("x", "Right", "1", "Right", "1", "0", "0", "EXE");
   assert.equal(await t.result(), "5050");
   await t.keys("Calculator Home", "Table");
@@ -102,7 +107,9 @@ export async function calculator_complex_and_vectors() {
   const t = await start("Complex");
   await t.keys("(", "2", "+", "3", "SHIFT", "i", ")", "(", "1", "Minus", "SHIFT", "i", ")", "EXE");
   assert.equal(await t.result(), "5+i");
-  await t.keys("2", "SHIFT", "\u2220", "6", "0", "EXE");
+  await t.keys("2");
+  await t.pick("Complex", "\u2220");
+  await t.keys("6", "0", "EXE");
   assert.equal(await t.result(), "1+3i", "1 and the root of 3");
   await t.format("Polar Coord");
   assert.equal(await t.result(), "2\u222060");
@@ -112,14 +119,14 @@ export async function calculator_complex_and_vectors() {
     for (const [i, n] of v.entries()) await t.page.getByLabel(`Component ${i + 1}`).fill(String(n));
     await t.page.getByRole("button", { name: "Keep" }).click();
   }
-  const pick = async (name) => { await t.keys("CATALOG"); await t.page.locator(".popover").getByRole("button", { name: "Vector", exact: true }).click(); await t.page.locator(".popover").getByRole("button", { name, exact: true }).click(); };
+  const pick = (name) => t.pick("Vector", name);
   await pick("VctA");
   await t.keys("\u00d7");
   await pick("VctB");
   await t.keys("EXE");
   assert.equal((await t.window.locator(".pocket-answer").last().textContent()).replace(/\s+/g, " "), "[\u22123 6 \u22123]");
   await pick("VctA");
-  await pick("Dot product (\u00b7)");
+  await pick("Dot Product");
   await pick("VctB");
   await t.keys("EXE");
   assert.equal(await t.result(), "32");
@@ -148,5 +155,45 @@ export async function calculator_statistics_and_distributions() {
   await t.window.getByLabel("Lower").fill("-1");
   await t.window.getByLabel("Upper").fill("1");
   assert.equal((await t.window.locator(".pocket-result .pocket-out").textContent()).trim(), "0.6826894921");
+  await done(t);
+}
+
+export async function calculator_verify_recurring_and_line_input() {
+  const t = await start();
+  const choose = async (name) => t.page.locator(".popover").getByRole("button", { name, exact: true }).click(), menu = async (name) => { await t.keys("TOOLS"); await t.page.locator(".popover").getByRole("menuitemcheckbox", { name, exact: true }).click(); };
+  // 3.0(21) + 0.(312) from the manual
+  await t.keys("3", ".");
+  await t.pick("Numeric Calc", "Recurring Decimal");
+  await t.keys("0", "2", "1", "Right", "+", "0", ".");
+  await t.pick("Numeric Calc", "Recurring Decimal");
+  await t.keys("3", "1", "2", "EXE");
+  assert.equal(await t.result(), "103");
+  await t.format("Recurring Decimal");
+  assert.equal(await t.result(), "3.3");
+  // Degrees, minutes and seconds with one key; the result has the same form
+  await t.keys("2", "SHIFT", "Degrees Minutes Seconds", "2", "0", "SHIFT", "Degrees Minutes Seconds", "3", "0", "SHIFT", "Degrees Minutes Seconds", "+", "0", "SHIFT", "Degrees Minutes Seconds", "9", "SHIFT", "Degrees Minutes Seconds", "3", "0", "SHIFT", "Degrees Minutes Seconds", "EXE");
+  assert.equal(await t.result(), "2\u00b030\u20320\u2033");
+  // Undo takes back one key
+  await t.keys("4", "5", "6", "SHIFT", "Undo");
+  assert.equal((await t.window.locator(".pocket-input").textContent()).trim(), "45");
+  await t.keys("AC");
+  // Verify
+  await menu("Verify");
+  await t.keys("4", "Square Root", "9", "Right", "SHIFT", "=", "1", "2", "EXE");
+  assert.equal(await t.result(), "True");
+  await t.keys("SHIFT", "\u03c0");
+  await t.pick("Verify", "<");
+  await t.keys("3", "EXE");
+  assert.equal(await t.result(), "False");
+  await menu("Verify");
+  // Everything in one line, decimal numbers instead of roots
+  await t.keys("Calculator Settings");
+  await t.page.getByLabel("Input/Output").selectOption("line exact");
+  await t.page.mouse.click(20, 400);
+  await t.keys("2", "Fraction", "3", "+", "1", "Fraction", "6", "EXE");
+  assert.equal(await t.result(), "56");
+  await t.keys("Square Root", "2", ")", "EXE");
+  assert.equal(await t.result(), "1.414213562");
+  assert.equal(await t.window.locator(".pocket-asked").last().locator(".nroot").count(), 0);
   await done(t);
 }

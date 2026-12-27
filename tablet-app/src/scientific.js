@@ -79,9 +79,10 @@ export function factors(v) {
 /** Functions with a bracket and how many values they take. */
 export const FUNCTIONS = {
   "sin(": 1, "cos(": 1, "tan(": 1, "asin(": 1, "acos(": 1, "atan(": 1, "sinh(": 1, "cosh(": 1, "tanh(": 1, "asinh(": 1, "acosh(": 1, "atanh(": 1, "ln(": 1, "log(": [1, 2], "Abs(": 1, "Rnd(": 1, "Int(": 1, "Intg(": 1, "GCD(": 2, "LCM(": 2,
-  "RanInt(": 2, "Pol(": 2, "Rec(": 2, "f(": 1, "g(": 1, "Arg(": 1, "Conjg(": 1, "ReP(": 1, "ImP(": 1, "Angle(": 2, "UnitV(": 1, "P(": 1, "Q(": 1, "R(": 1,
+  "\u221a(": 1, "\u03a3(": 3, "\u03a0(": 3, "RanInt(": 2, "Pol(": 2, "Rec(": 2, "f(": 1, "g(": 1, "Arg(": 1, "Conjg(": 1, "ReP(": 1, "ImP(": 1, "Angle(": 2, "UnitV(": 1, "P(": 1, "Q(": 1, "R(": 1,
 };
-const POST = new Set(["\u00b2", "\u00b3", "\u207b\u00b9", "!", "%", "\u00ba", "\u02b3", "\u1d4d", "\u25b8t", "x\u0302", "y\u0302", "x\u03021", "x\u03022"]);
+const POST = new Set(["\u00b2", "\u00b3", "\u207b\u00b9", "!", "%", "\u00ba", "\u02b3", "\u1d4d"]), ESTIMATE = new Set(["\u25b8t", "x\u0302", "y\u0302", "x\u03021", "x\u03022"]);
+export const RELATIONS = ["=", "\u2260", "<", ">", "\u2264", "\u2265"];
 export const ENGINEERING = { E: 1e18, P: 1e15, T: 1e12, G: 1e9, M: 1e6, k: 1e3, m: 1e-3, "\u03bc": 1e-6, n: 1e-9, p: 1e-12, f: 1e-15 };
 export const VARIABLES = ["A", "B", "C", "D", "E", "F", "x", "y", "z"];
 const isDigit = (k) => typeof k === "string" && /^[\d.]$/.test(k);
@@ -89,20 +90,25 @@ const isDigit = (k) => typeof k === "string" && /^[\d.]$/.test(k);
 export function parse(row) {
   let at = 0;
   const peek = () => row[at], fail = (detail) => wrong("Syntax", detail);
-  const startsValue = (k) => k !== undefined && (typeof k === "object" ? !["pow", "e10"].includes(k.t) : isDigit(k) || k === "(" || k in FUNCTIONS || VARIABLES.includes(k) || ["\u03c0", "e", "i", "Ans", "PreAns", "Ran#"].includes(k) || k.startsWith("Vct") || k.startsWith("stat:"));
+  const startsValue = (k) => k !== undefined && (typeof k === "object" ? !["pow", "e10", "rec"].includes(k.t) : isDigit(k) || k === "(" || k in FUNCTIONS || VARIABLES.includes(k) || ["\u03c0", "e", "i", "Ans", "PreAns", "Ran#"].includes(k) || k.startsWith("Vct") || k.startsWith("stat:"));
   const sum = () => { let left = product(); while (peek() === "+" || peek() === "-") left = { o: row[at++], a: left, b: product() }; return left; };
   const product = () => { let left = dot(); while (["\u00d7", "\u00f7", "\u00f7R"].includes(peek())) left = { o: row[at++], a: left, b: dot() }; return left; };
   const dot = () => { let left = counting(); while (peek() === "\u2022") { at++; left = { o: "\u2022", a: left, b: counting() }; } return left; };
   const counting = () => { let left = joined(); while (["nPr", "nCr", "\u2220"].includes(peek())) left = { o: row[at++], a: left, b: joined() }; return left; };
   // Without a sign between them things belong together more closely than with one: 1 / 2pi is 1 / (2pi)
-  const joined = () => { let left = signed(); while (startsValue(peek())) left = { o: "join", a: left, b: post() }; return left; };
-  const signed = () => { if (peek() === "-") { at++; return { o: "neg", a: signed() }; } if (peek() === "+") { at++; return signed(); } return post(); };
+  const joined = () => { let left = estimated(); while (startsValue(peek())) left = { o: "join", a: left, b: post() }; return left; };
+  const estimated = () => { let left = signed(); while (ESTIMATE.has(peek())) left = { o: "post", k: row[at++], a: left }; return left; };
+  const signed = () => { if (peek() === "-") { at++; return { o: "neg", a: signed() }; } if (peek() === "+") { at++; return signed(); } return fraction(); };
+  /** In a line, 1\u231f3 is a third and 2\u231f1\u231f3 is two and a third. */
+  const fraction = () => { const parts = [post()]; while (peek() === "\u231f") { at++; parts.push(post()); } if (parts.length > 3) fail(); return parts.length === 1 ? parts[0] : { t: parts.length === 2 ? "frac" : "mixed", a: parts }; };
   const post = () => {
     let left = single();
     for (;;) {
       const k = peek();
       if (POST.has(k)) { at++; left = { o: "post", k, a: left }; }
       else if (typeof k === "string" && k.startsWith("eng:")) { at++; left = { o: "eng", k: k.slice(4), a: left }; }
+      else if (k === "^(") { at++; const b = sum(); if (peek() === ")") at++; else if (at < row.length) fail("a bracket is missing"); left = { o: "^", a: left, b }; }
+      else if (k === "\u02e3\u221a(") { at++; const b = sum(); if (peek() === ")") at++; else if (at < row.length) fail("a bracket is missing"); left = { t: "root", a: [left, b] }; }
       else if (typeof k === "object" && k.t === "pow") { at++; left = { o: "^", a: left, b: parse(k.a[0]) }; }
       else if (typeof k === "object" && k.t === "e10") { at++; left = { o: "\u00d7", a: left, b: { o: "^", a: { n: "10" }, b: parse(k.a[0]) } }; }
       else if (k === "\u00b0") left = sexagesimal(left);
@@ -113,16 +119,16 @@ export function parse(row) {
   const sexagesimal = (degrees) => {
     const parts = [degrees];
     at++;
-    while (isDigit(peek()) && parts.length < 3) { parts.push({ n: digits() }); if (!["\u00b0", "\u2032", "\u2033"].includes(peek())) fail("a sign for minutes or seconds is missing"); at++; }
+    while (isDigit(peek()) && parts.length < 3) { parts.push(digits()); if (!["\u00b0", "\u2032", "\u2033"].includes(peek())) fail("a sign for minutes or seconds is missing"); at++; }
     return { o: "dms", parts };
   };
-  const digits = () => { let text = ""; while (isDigit(peek())) text += row[at++]; if (!/^(\d+\.?\d*|\.\d+)$/.test(text)) fail(); return text; };
+  const digits = () => { let text = ""; while (isDigit(peek())) text += row[at++]; const more = typeof peek() === "object" && peek().t === "rec" ? row[at++].a[0].join("") : null; if (!/^(\d+\.?\d*|\.\d+)$/.test(text) || (more !== null && (!text.includes(".") || !/^\d+$/.test(more)))) fail(more === null ? "" : "the period of a recurring decimal comes after the decimal point"); return more === null ? { n: text } : { n: text, period: more }; };
   const single = () => {
     const k = peek();
     if (k === undefined) fail("something is missing at the end");
-    if (isDigit(k)) return { n: digits() };
+    if (isDigit(k)) return digits();
     at++;
-    if (typeof k === "object") { if (k.a.some((r) => !r.length)) fail("a box is still empty"); return { t: k.t, a: k.a.map(parse) }; }
+    if (typeof k === "object") { if (k.t === "rec") fail("a recurring decimal starts with a number and a point"); if (k.a.some((r) => !r.length)) fail("a box is still empty"); return { t: k.t, a: k.a.map(parse) }; }
     if (k === "(") { const inside = sum(); if (peek() === ")") at++; else if (at < row.length) fail("a bracket is missing"); return inside; }
     if (k in FUNCTIONS) {
       const args = [sum()], many = [FUNCTIONS[k]].flat();
@@ -139,6 +145,27 @@ export function parse(row) {
   return tree;
 }
 
+/** "Verify": whether 4 = root 16, or 3 < pi < 4. Returns true or false. */
+export function verify(row, env) {
+  const signs = [], parts = [[]];
+  let depth = 0;
+  for (const k of row) {
+    if (typeof k === "string" && k.endsWith("(")) depth++; else if (k === ")") depth--;
+    if (depth <= 0 && RELATIONS.includes(k)) { signs.push(k); parts.push([]); } else parts[parts.length - 1].push(k);
+  }
+  if (!signs.length) wrong("Syntax", "a sign such as = or < is needed");
+  const has = (list) => signs.some((k) => list.includes(k)), less = ["<", "\u2264"], more = [">", "\u2265"];
+  if ((has(less) && has(more)) || (has(["\u2260"]) && (has(less) || has(more)))) wrong("Syntax", "these signs cannot stand in one line");
+  const values = parts.map((part) => evaluate(parse(part), env));
+  return signs.every((sign, i) => {
+    const [a, b] = [values[i], values[i + 1]], exactly = a.x && b.x ? X.sub(a.x, b.x) : null, same = exactly ? X.isZero(exactly) : Math.hypot(a.re - b.re, (a.im || 0) - (b.im || 0)) <= 1e-12 * Math.max(1, Math.hypot(a.re, a.im));
+    if (sign === "=") return same;
+    if (sign === "\u2260") return !same;
+    if (a.im || b.im) wrong("Math", "complex numbers have no order");
+    return sign === "\u2264" ? same || a.re < b.re : sign === "\u2265" ? same || a.re > b.re : !same && (sign === "<" ? a.re < b.re : a.re > b.re);
+  });
+}
+
 // Calculating ---------------------------------------------------------------------------------
 
 /**
@@ -149,6 +176,7 @@ export function evaluate(tree, env) {
   const k = toRadians(env.unit || "D"), go = (n) => fits(value(n));
   const at = (body, x) => evaluate(body, { ...env, vars: { ...env.vars, x } });
   function value(n) {
+    if (n.period) { const places = n.n.split(".")[1].length, below = 10n ** BigInt(places) * (10n ** BigInt(n.period.length) - 1n); return exact(X.add(X.decimal(n.n), X.ratio(BigInt(n.period), below))); }
     if (n.n !== undefined) return num(Number(n.n), 0, X.decimal(n.n));
     if (n.name) return named(n.name);
     if (n.t) return template(n);
@@ -178,7 +206,7 @@ export function evaluate(tree, env) {
     if (name === "i") { if (!env.complex) wrong("Syntax", "i belongs to complex numbers"); return num(0, 1); }
     if (name === "Ans") return env.ans || num(0, 0, X.whole(0));
     if (name === "PreAns") return env.preAns || num(0, 0, X.whole(0));
-    if (name === "Ran#") return num(Math.floor(Math.random() * 1000) / 1000);
+    if (name === "Ran#") return exact(X.ratio(Math.floor(Math.random() * 1000), 1000));
     if (name.startsWith("Vct")) return env.vectors?.[name] || wrong("Variable", `${name} has no values yet`);
     if (name.startsWith("stat:")) { const v = env.stat?.(name.slice(5)); if (v === undefined || Number.isNaN(v)) wrong("Statistics", "this value does not exist"); return num(v); }
     return env.vars?.[name] || num(0, 0, X.whole(0));
@@ -221,6 +249,8 @@ export function evaluate(tree, env) {
     return wrong("Syntax");
   }
   function call(name, list) {
+    if (name === "\u03a3(" || name === "\u03a0(") return template({ t: name === "\u03a3(" ? "sum" : "prod", a: list });
+    if (name === "\u221a(") return root(go(list[0]), 2, env);
     const args = list.map(go), [a, b] = args, unit = env.unit || "D", v = () => real(a);
     const plain = name.slice(0, -1);
     switch (plain) {
@@ -360,9 +390,9 @@ const checked = (ok, detail) => ok || wrong("Argument", detail);
 export const DISTRIBUTIONS = {
   "Binomial PD": { ask: ["x", "N", "p"], find: ({ x, N, p }) => { checked(Number.isInteger(N) && N >= 0 && N < 1e5 && p >= 0 && p <= 1, "0 \u2264 p \u2264 1 and a whole number N are needed"); if (!Number.isInteger(x) || x < 0 || x > N) return 0; return p === 0 ? Number(x === 0) : p === 1 ? Number(x === N) : Math.exp(logGamma(N) - logGamma(x) - logGamma(N - x) + x * Math.log(p) + (N - x) * Math.log1p(-p)); }, list: true },
   "Binomial CD": { ask: ["x", "N", "p"], find: (v) => { let s = 0; for (let x = 0; x <= Math.min(v.x, v.N); x++) s += DISTRIBUTIONS["Binomial PD"].find({ ...v, x }); return Math.min(1, s); }, list: true },
-  "Normal PD": { ask: ["x", "\u03c3", "\u03bc"], find: ({ x, "\u03c3": s, "\u03bc": m }) => { checked(s > 0, "\u03c3 > 0 is needed"); return Math.exp(-0.5 * ((x - m) / s) ** 2) / (s * Math.sqrt(2 * Math.PI)); } },
-  "Normal CD": { ask: ["Lower", "Upper", "\u03c3", "\u03bc"], find: ({ Lower: a, Upper: b, "\u03c3": s, "\u03bc": m }) => { checked(s > 0, "\u03c3 > 0 is needed"); const [p, q] = [(a - m) / s, (b - m) / s]; return p > 0 ? normalBelow(-p) - normalBelow(-q) : normalBelow(q) - normalBelow(p); } },
-  "Inverse Normal": { ask: ["Area", "\u03c3", "\u03bc"], find: ({ Area: a, "\u03c3": s, "\u03bc": m }) => { checked(s > 0, "\u03c3 > 0 is needed"); return m + s * normalInverse(a); } },
+  "Normal PD": { ask: ["x", "\u03bc", "\u03c3"], find: ({ x, "\u03c3": s, "\u03bc": m }) => { checked(s > 0, "\u03c3 > 0 is needed"); return Math.exp(-0.5 * ((x - m) / s) ** 2) / (s * Math.sqrt(2 * Math.PI)); } },
+  "Normal CD": { ask: ["Lower", "Upper", "\u03bc", "\u03c3"], find: ({ Lower: a, Upper: b, "\u03c3": s, "\u03bc": m }) => { checked(s > 0, "\u03c3 > 0 is needed"); const [p, q] = [(a - m) / s, (b - m) / s]; return p > 0 ? normalBelow(-p) - normalBelow(-q) : normalBelow(q) - normalBelow(p); } },
+  "Inverse Normal": { ask: ["Area", "\u03bc", "\u03c3"], find: ({ Area: a, "\u03c3": s, "\u03bc": m }) => { checked(s > 0, "\u03c3 > 0 is needed"); return m + s * normalInverse(a); } },
   "Poisson PD": { ask: ["x", "\u03bb"], find: ({ x, "\u03bb": l }) => { checked(l > 0, "\u03bb > 0 is needed"); return Number.isInteger(x) && x >= 0 ? Math.exp(x * Math.log(l) - l - logGamma(x)) : 0; }, list: true },
   "Poisson CD": { ask: ["x", "\u03bb"], find: (v) => { let s = 0; for (let x = 0; x <= v.x; x++) s += DISTRIBUTIONS["Poisson PD"].find({ ...v, x }); return Math.min(1, s); }, list: true },
 };
@@ -370,7 +400,7 @@ export const DISTRIBUTIONS = {
 // How numbers are shown -----------------------------------------------------------------------
 
 /** `how`: { kind: "Norm1" | "Norm2" | "Fix" | "Sci", n }. Returns [digits, power of ten or null]. */
-export function digitsOf(v, how = { kind: "Norm1" }) {
+export function digitsOf(v, how = { kind: "Norm2" }) {
   if (how.kind === "Fix" && Math.abs(v) < 1e10) return [v.toFixed(how.n), null];
   if (how.kind === "Sci") { const [m, e] = v.toExponential((how.n || 10) - 1).split("e"); return [m, Number(e)]; }
   const r = Number(v.toPrecision(10)), a = Math.abs(r);
@@ -407,11 +437,11 @@ export function engineering(v, shift = 0) {
 
 /** Text to keys, for the keyboard and for tests: "1/2+sqrt(2)" */
 export function typed(text) {
-  const words = Object.keys(FUNCTIONS).concat(["PreAns", "Ans", "Ran#", "nPr", "nCr", "VctA", "VctB", "VctC", "VctD", "VctAns", "\u00f7R", "\u207b\u00b9"]).sort((a, b) => b.length - a.length), row = [];
+  const words = Object.keys(FUNCTIONS).concat(["^(", "\u02e3\u221a(", "PreAns", "Ans", "Ran#", "nPr", "nCr", "VctA", "VctB", "VctC", "VctD", "VctAns", "\u00f7R", "\u207b\u00b9"]).sort((a, b) => b.length - a.length), row = [];
   for (let i = 0; i < text.length;) {
     const rest = text.slice(i), word = words.find((w) => rest.startsWith(w));
     if (word) { row.push(word); i += word.length; continue; }
-    const template = rest.match(/^(sqrt|frac|mixed|root|pow|e10|abs|logb|sum|prod|int|diff)\[/);
+    const template = rest.match(/^(sqrt|frac|mixed|root|pow|e10|abs|logb|sum|prod|int|diff|rec)\[/);
     if (template) {
       let depth = 1, j = i + template[0].length, from = j;
       const parts = [];

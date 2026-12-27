@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as X from "../../src/exact.js";
-import { digitsOf, DISTRIBUTIONS, engineering, evaluate, factors, integral, normalBelow, normalInverse, oneVariable, parse, recurring, regression, rounded, sexagesimal, slope, twoVariable, typed } from "../../src/scientific.js";
+import { digitsOf, DISTRIBUTIONS, engineering, evaluate, factors, integral, normalBelow, normalInverse, oneVariable, parse, recurring, regression, rounded, sexagesimal, slope, twoVariable, typed, verify } from "../../src/scientific.js";
 
 const run = (text, env = {}) => evaluate(parse(typed(text)), { unit: "D", vars: {}, ...env });
 /** The exact result as text: (3r2+1)/4p */
@@ -115,7 +115,7 @@ test("distributions", () => {
 
 test("how results are shown", () => {
   assert.deepEqual(digitsOf(1 / 3), ["0.3333333333", null]);
-  assert.deepEqual(digitsOf(0.005), ["5", -3]);
+  assert.deepEqual(digitsOf(0.005, { kind: "Norm1" }), ["5", -3]);
   assert.deepEqual(digitsOf(0.005, { kind: "Norm2" }), ["0.005", null]);
   assert.deepEqual(digitsOf(12345678901), ["1.23456789", 10]);
   assert.deepEqual(digitsOf(2 / 3, { kind: "Fix", n: 3 }), ["0.667", null]);
@@ -130,4 +130,43 @@ test("how results are shown", () => {
   assert.deepEqual(recurring(X.ratio(-5, 6)), { head: "-0.8", period: "3" });
   assert.equal(recurring(X.ratio(1, 8)), null);
   assert.deepEqual([engineering(1234), engineering(1234, 1), engineering(0.00005)], [["1.234", 3], ["1234", 0], ["50", -6]]);
+});
+
+test("examples from the manual of the fx-8200AU II", () => {
+  for (const [text, result] of [
+    ["sum[x+1;1;5]", "20"], ["prod[x+1;1;5]", "720"], ["log(1000)", "3"], ["log(2,16)", "4"], ["logb[2;16]", "4"], ["150*20%", "30"], ["660/880%", "75"], ["3500-3500*25%", "2625"], ["(5+3)!", "40320"], ["10nPr4", "5040"], ["10nCr4", "210"],
+    ["GCD(28,35)", "7"], ["LCM(9,15)", "45"], ["abs[2-7]", "5"], ["3.rec[021]+0.rec[312]", "10/3"], ["2sqrt[2]", "2r2"], ["3/2", "3/2"], ["frac[2;3]+1+frac[1;2]", "13/6"],
+  ]) assert.equal(show(text), result, text);
+  near(run("log(ln(90))").re, Math.log10(4.49980967), 1e-8);
+  near(run("sinh(1)").re, 1.175201194, 1e-9);
+  near(run("frac[pi;2]\u02b3").re, 90);
+  assert.deepEqual(sexagesimal(run("2\u00b020\u203230\u2033+0\u00b09\u203230\u2033").re), { minus: false, d: 2, m: 30, s: 0 });
+  near(run("100/2e10[2]").re, 0.5); // the power of ten belongs to the 2
+  near(run("Rnd(10/3)*3", { round: (v) => rounded(v, { kind: "Fix", n: 3 }) }).re, 9.999);
+  assert.equal(show("g(3)", { f: typed("x\u00b2+1"), g: typed("f(x)*2-x") }), "17");
+  near(DISTRIBUTIONS["Normal PD"].find({ x: 36, "\u03bc": 35, "\u03c3": 2 }), 0.1760326634);
+  assert.deepEqual([2, 3, 4, 5].map((x) => Number(DISTRIBUTIONS["Binomial CD"].find({ x, N: 5, p: 0.5 }).toFixed(6))), [0.5, 0.8125, 0.96875, 1]);
+  const xs = [1, 1.2, 1.5, 1.6, 1.9, 2.1, 2.4, 2.5, 2.7, 3], ys = [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 2], line = regression("line", xs, ys);
+  near(line.a, 0.5043587805, 1e-8); near(line.b, 0.4802217183, 1e-8); near(line.r, 0.9952824846, 1e-8); near(line.y(5.5), 3.145578231, 1e-8);
+  const freq = oneVariable([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 1, 2, 2, 2, 3, 4, 2, 1]);
+  assert.deepEqual([freq.sum, freq.n, freq.mean], [119, 20, 5.95]);
+  const complex = { complex: true };
+  let z = run("(1+i)pow[4]+(1-i)\u00b2", complex); near(z.re, -4); near(z.im, -2);
+  z = run("2\u222045", complex); near(z.re, Math.SQRT2); near(z.im, Math.SQRT2);
+});
+
+test("a line without templates", () => {
+  assert.equal(show("2\u231f3+1\u231f1\u231f2"), "13/6");
+  assert.equal(show("\u221a(9)*2^(3)"), "24");
+  assert.equal(show("3\u02e3\u221a(27)"), "3");
+  assert.equal(show("\u03a3(x+1,1,5)"), "20");
+  assert.equal(show("-2\u231f3"), "-2/3");
+});
+
+test("verify", () => {
+  const is = (text, env = {}) => verify(typed(text), { unit: "D", vars: { x: run("7") }, ...env });
+  assert.deepEqual(["4sqrt[9]=12", "0<(frac[8;9])\u00b2-frac[8;9]", "4=sqrt[16]", "4\u22603", "pi>3", "1+2\u22645", "(3*6)<(2+6)*2", "1\u22641<1+1", "3<pi<4", "2\u00b2=2+2=4", "2+3=5\u22602+5=8", "(x+1)(x+5)=x\u00b2+x+5x+5", "0.1+0.2=0.3", "sqrt[2]=1.414213562"].map((t) => is(t)), [true, false, true, true, true, true, false, true, true, true, false, true, true, false]);
+  assert.equal(is("i\u00b2=-1", { complex: true }), true);
+  for (const [text, kind] of [["5\u22646\u22654", "Syntax"], ["4<6\u22608", "Syntax"], ["1+1", "Syntax"], ["2=", "Syntax"]]) assert.throws(() => is(text), (e) => e.kind === kind, text);
+  assert.throws(() => is("i<2", { complex: true }), (e) => e.kind === "Math");
 });

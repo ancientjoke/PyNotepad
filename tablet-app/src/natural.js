@@ -3,9 +3,9 @@
 import { h } from "./ui.js";
 
 /** How many boxes a template has and into which one the pen goes first. */
-const TEMPLATES = { frac: [2, 0], mixed: [3, 0], sqrt: [1, 0], root: [2, 0], pow: [1, 0], e10: [1, 0], abs: [1, 0], logb: [2, 0], sum: [3, 0], prod: [3, 0], int: [3, 0], diff: [2, 0] };
+const TEMPLATES = { frac: [2, 0], mixed: [3, 0], sqrt: [1, 0], root: [2, 0], pow: [1, 0], e10: [1, 0], abs: [1, 0], rec: [1, 0], logb: [2, 0], sum: [3, 0], prod: [3, 0], int: [3, 0], diff: [2, 0] };
 const LOOK = {
-  "asin(": ["sin", "-1"], "acos(": ["cos", "-1"], "atan(": ["tan", "-1"], "asinh(": ["sinh", "-1"], "acosh(": ["cosh", "-1"], "atanh(": ["tanh", "-1"], "RanInt(": ["RanInt#", ""], "\u25b8t": " \u25b8t", nPr: "\ud835\udc0f", nCr: "\ud835\udc02", "-": "\u2212", "\u2022": "\u00b7", "\u00ba": "\u00b0", "\u02b3": "\u02b3", "\u1d4d": "\u1d4d",
+  "asin(": ["sin", "-1"], "acos(": ["cos", "-1"], "atan(": ["tan", "-1"], "asinh(": ["sinh", "-1"], "acosh(": ["cosh", "-1"], "atanh(": ["tanh", "-1"], "RanInt(": ["RanInt#", ""], "\u02e3\u221a(": "\u02e3\u221a(", "x\u03021": "x\u0302\u2081", "x\u03022": "x\u0302\u2082", "\u25b8t": " \u25b8t", nPr: "\ud835\udc0f", nCr: "\ud835\udc02", "-": "\u2212", "\u2022": "\u00b7", "\u00ba": "\u00b0", "\u02b3": "\u02b3", "\u1d4d": "\u1d4d",
   "stat:mean": "x\u0304", "stat:sum": "\u03a3x", "stat:sum2": "\u03a3x\u00b2", "stat:sd": "\u03c3x", "stat:ssd": "sx", "stat:var": "\u03c3\u00b2x", "stat:svar": "s\u00b2x", "stat:n": "n", "stat:min": "min(x)", "stat:q1": "Q\u2081", "stat:med": "Med", "stat:q3": "Q\u2083", "stat:max": "max(x)",
   "stat:ymean": "y\u0304", "stat:ysum": "\u03a3y", "stat:ysum2": "\u03a3y\u00b2", "stat:ysd": "\u03c3y", "stat:yssd": "sy", "stat:yvar": "\u03c3\u00b2y", "stat:ysvar": "s\u00b2y", "stat:ymin": "min(y)", "stat:ymax": "max(y)", "stat:xy": "\u03a3xy", "stat:x3": "\u03a3x\u00b3", "stat:x2y": "\u03a3x\u00b2y", "stat:x4": "\u03a3x\u2074", "stat:a": "a", "stat:b": "b", "stat:c": "c", "stat:r": "r",
 };
@@ -15,6 +15,7 @@ const copyRow = (row) => row.map((k) => (typeof k === "object" ? { t: k.t, a: k.
 export class Line {
   constructor(row = []) { this.set(row); }
   set(row) { this.row = copyRow(row); this.path = []; this.at = this.row.length; }
+  copy() { return copyRow(this.row); }
   get empty() { return !this.row.length; }
   rowAt(path = this.path) { return path.reduce((row, [i, box]) => row[i].a[box], this.row); }
 
@@ -123,7 +124,7 @@ function key(k, before) {
   const look = LOOK[k] ?? k;
   if (Array.isArray(look)) return h("span", { class: "nk nword" }, look[0], look[1] && h("sup", {}, look[1]), "(");
   if (k.startsWith("eng:")) return h("span", { class: "nk nword" }, k.slice(4));
-  const sign = /^(\+|\u00d7|\u00f7|\u00f7R|\u2022|\u2220)$/.test(k) || (k === "-" && before !== undefined && !/^([+\-\u00d7\u00f7(,]|.*\()$/.test(before)), italic = /^[A-Fxyzei]$|^stat:|^Vct/.test(k);
+  const sign = /^(\+|\u00d7|\u00f7|\u00f7R|\u2022|\u2220|=|\u2260|<|>|\u2264|\u2265)$/.test(k) || (k === "-" && before !== undefined && !/^([+\-\u00d7\u00f7(,]|.*\()$/.test(before)), italic = /^[A-Fxyzei]$|^stat:|^Vct/.test(k);
   return h("span", { class: `nk${sign ? " nsign" : italic ? " nvar" : /[a-z]{2}/i.test(look) ? " nword" : ""}` }, look);
 }
 
@@ -138,6 +139,7 @@ function template(t, inside) {
     case "pow": return box("npow", inside(0));
     case "e10": return box("ne10", h("span", { class: "nk" }, "\u00d710"), h("span", { class: "nt npow" }, inside(0)));
     case "abs": return box("nabs", inside(0));
+    case "rec": return box("nover", inside(0));
     case "logb": return box("nlog", h("span", { class: "nk nword" }, "log"), h("span", { class: "nt nsub" }, inside(0)), h("span", { class: "nk" }, "("), inside(1), h("span", { class: "nk" }, ")"));
     case "sum": case "prod": return box("nbig", h("span", { class: "nt nstack" }, inside(2), h("span", { class: "nsymbol" }, t === "sum" ? "\u03a3" : "\u03a0"), h("span", { class: "nfrom" }, "x=", inside(1))), h("span", { class: "nk" }, "("), inside(0), h("span", { class: "nk" }, ")"));
     case "int": return box("nbig", h("span", { class: "nsymbol nint" }, "\u222b"), h("span", { class: "nt nlimits" }, inside(2), inside(1)), inside(0), h("span", { class: "nk nvar" }, "dx"));
@@ -151,6 +153,6 @@ export function textOf(row) {
   return row.map((k) => {
     if (typeof k === "string") { const look = LOOK[k] ?? k; return Array.isArray(look) ? `${look[0]}${look[1] ? "\u207b\u00b9" : ""}(` : k.startsWith("eng:") ? k.slice(4) : { nPr: "P", nCr: "C" }[k] ?? (["+", "-", "\u00d7", "\u00f7"].includes(k) ? ` ${look} ` : look); }
     const [a, b, c] = k.a;
-    return { frac: () => `${wrap(a)}/${wrap(b)}`, mixed: () => `${textOf(a)} ${wrap(b)}/${wrap(c)}`, sqrt: () => `\u221a${wrap(a)}`, root: () => `root(${textOf(a)}, ${textOf(b)})`, pow: () => `^${wrap(a)}`, e10: () => `\u00d710^${wrap(a)}`, abs: () => `|${textOf(a)}|`, logb: () => `log_${wrap(a)}(${textOf(b)})`, sum: () => `\u03a3(${textOf(a)}, x=${textOf(b)}..${textOf(c)})`, prod: () => `\u03a0(${textOf(a)}, x=${textOf(b)}..${textOf(c)})`, int: () => `\u222b(${textOf(a)}, ${textOf(b)}..${textOf(c)})`, diff: () => `d/dx(${textOf(a)})|x=${textOf(b)}` }[k.t]();
+    return { frac: () => `${wrap(a)}/${wrap(b)}`, mixed: () => `${textOf(a)} ${wrap(b)}/${wrap(c)}`, sqrt: () => `\u221a${wrap(a)}`, root: () => `root(${textOf(a)}, ${textOf(b)})`, pow: () => `^${wrap(a)}`, e10: () => `\u00d710^${wrap(a)}`, abs: () => `|${textOf(a)}|`, rec: () => `(${textOf(a)})`, logb: () => `log_${wrap(a)}(${textOf(b)})`, sum: () => `\u03a3(${textOf(a)}, x=${textOf(b)}..${textOf(c)})`, prod: () => `\u03a0(${textOf(a)}, x=${textOf(b)}..${textOf(c)})`, int: () => `\u222b(${textOf(a)}, ${textOf(b)}..${textOf(c)})`, diff: () => `d/dx(${textOf(a)})|x=${textOf(b)}` }[k.t]();
   }).join("").replace(/^ \u2212 /, "\u2212").replace(/\( \u2212 /g, "(\u2212");
 }
