@@ -1841,7 +1841,7 @@ export class Workspace {
   // Keyboard, for tablets with one -----------------------------------------------------------------------
 
   key(event) {
-    if (this.root.hidden || !this.doc || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable || document.querySelector(".cover, .picker")) return;
+    if (this.root.hidden || !this.doc || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || document.querySelector(".cover, .picker")) return;
     const { editor, doc } = this, key = event.key.toLowerCase(), control = event.ctrlKey || event.metaKey;
     const actions = control ? {
       ...Object.fromEntries([["tab", event.shiftKey ? -1 : 1], ["pagedown", 1], ["pageup", -1]].map(([k, step]) => [k, () => { const next = beside(doc.meta.id, step); if (next) this.app.switchTo(next); }])),
