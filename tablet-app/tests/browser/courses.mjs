@@ -166,3 +166,13 @@ export async function material_can_be_moved_renamed_and_taken_apart() {
   assert.equal(await t.page.evaluate(async () => { const d = await new Promise((r) => { const q = indexedDB.open("notepadppp"); q.onsuccess = () => { q.result.transaction("docs").objectStore("docs").getAll().onsuccess = (e) => r(e.target.result); }; }); return d.filter((x) => x.title === "Rectifiers" && !x.deleted && !x.course && !x.folder).length; }), 1, "the file itself stays");
   await done(t);
 }
+
+export async function a_shared_pdf_goes_to_a_course() {
+  const file = (await pdf(["Kirchhoff's laws, node voltages and the Thevenin equivalent"])).toString("base64");
+  const t = await launch({ shell: `window.shared = [{ url: URL.createObjectURL(new Blob([Uint8Array.from(atob("${file}"), (c) => c.charCodeAt(0))])), name: "Circuits.pdf", type: "application/pdf" }]; window.NppShell = { canRecognize: () => false, languages: () => "[]", setPen() {}, penStyle() {}, penDone() {}, takeIncoming: () => { const all = JSON.stringify(window.shared); window.shared = []; return all; } };` });
+  await t.page.waitForSelector(".dialog", { timeout: 6000 }); await t.page.locator(".dialog").getByRole("button", { name: "Add to a Course" }).click();
+  await t.page.locator(".dialog .entry", { hasText: "ELEC2300" }).click(); await t.page.waitForSelector(".toast:has-text('1 file added to ELEC2300')");
+  const [doc] = await t.page.evaluate(() => npp.library.docs.map(({ title, course, folder, topic }) => ({ title, course, folder, topic })));
+  assert.deepEqual(doc, { title: "Circuits", course: "ELEC2300", folder: "ELEC2300", topic: 6 });
+  await t.close();
+}
