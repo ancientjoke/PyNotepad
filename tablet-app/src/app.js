@@ -1,5 +1,6 @@
 // Starts the app and connects library, workspace, storage and tablet.
 
+import { askCode, codeContent, CodeRoom, codeThumb, EXAMPLES, guess, STARTS } from "./codepad.js";
 import { groupOf } from "./tabs.js";
 import { Doc, newContent } from "./doc.js";
 import { uid, union } from "./geometry.js";
@@ -31,13 +32,17 @@ function blobOf(url) {
   return new Blob([Uint8Array.from(text, (c) => c.charCodeAt(0))], { type });
 }
 
+/** For chooseDocument: also code. */
+export const every = () => true;
+
 class App {
   constructor() {
     this.open_ = new Map(); // id -> { doc, busy, saving, reading } of loaded documents
     this.loading = new Map();
     this.library = new Library(this);
     this.workspace = new Workspace(this);
-    document.body.append(this.library.root, this.workspace.root);
+    this.coder = new CodeRoom(this);
+    document.body.append(this.library.root, this.workspace.root, this.coder.root);
   }
 
   async start() {
@@ -59,6 +64,7 @@ class App {
 
   /** The note that is open, and the place in it: Android may close the app while another one is used. */
   rememberPlace() {
+    if (this.coder.doc) { settings.session = { id: this.coder.doc.meta.id, view: null, at: Date.now() }; return; }
     const { root, main } = this.workspace, editor = !root.hidden && main?.editor;
     if (editor?.doc) settings.session = { id: editor.doc.meta.id, view: { ...(editor.goal || editor.view) }, at: Date.now() };
   }
@@ -189,13 +195,14 @@ class App {
     for (const pane of this.workspace.panes) {
       for (const id of [pane.editor.doc?.meta.id, ...pane.stack.map((s) => s.id)]) if (id) used.add(id);
     }
+    if (this.coder.doc) used.add(this.coder.doc.meta.id);
     for (const id of [...used]) groupOf(id).slice(0, 8).forEach((other) => used.add(other)); // to switch without waiting
     for (const id of [...used]) for (const item of this.open_.get(id)?.doc.items || []) if (item.doc) used.add(item.doc);
     for (const [id, entry] of [...this.open_]) {
       if (used.has(id) || entry.busy) continue;
       await this.save(entry);
       clearTimeout(entry.reading);
-      if (!entry.busy && !entry.dirty && !this.workspace.panes.some((p) => p.editor.doc === entry.doc)) { this.open_.delete(id); store.forget(id); }
+      if (!entry.busy && !entry.dirty && entry.doc !== this.coder.doc && !this.workspace.panes.some((p) => p.editor.doc === entry.doc)) { this.open_.delete(id); store.forget(id); }
     }
   }
 
@@ -241,6 +248,7 @@ class App {
   }
 
   async makeThumb(doc) {
+    if (doc.code) return store.setThumb(doc.meta.id, await codeThumb(doc, settings.darkPages));
     await this.loadLinks(doc);
     const blob = await thumbnail(doc, { linked: (id) => this.linked(id), grid: false });
     await store.setThumb(doc.meta.id, blob);
@@ -256,14 +264,79 @@ class App {
   }
 
   async create(kind, folder = "") {
-    await this.open(await this.makeNote(kind, folder));
+    const id = await this.makeNote(kind, folder);
+    if (id) await this.open(id);
     return this.workspace;
   }
 
   /** A new empty note. Resolves to its id. */
   async makeNote(kind, folder = "") {
+    if (kind === "code") return this.newCode(folder);
     const title = await this.freeTitle(kind === "board" ? "Whiteboard" : "Notebook");
     return (await store.create(kind, title, newContent(kind, settings.paper), { folder, unnamed: true })).id;
+  }
+
+  // Code ------------------------------------------------------------------------------------------
+
+  /** A code document, in place of the page or (`beside`) next to it. */
+  async openCode(doc, beside = false) {
+    const { workspace, coder } = this;
+    this.library.root.hidden = true;
+    if (!beside && !workspace.root.hidden) { workspace.editor?.finishText(); if (workspace.doc) { this.save(this.open_.get(workspace.doc.meta.id) || {}); this.makeThumb(workspace.doc).catch(() => {}); } workspace.root.hidden = true; }
+    document.body.classList.toggle("with-code", beside);
+    await coder.open(doc);
+    this.rememberPlace();
+    keepAwake(settings.awake);
+    this.released();
+  }
+
+  /** A note at the left of the code. */
+  async showBeside(id) {
+    const { workspace, coder } = this, doc = await this.load(id);
+    if (!doc) return;
+    document.body.classList.add("with-code");
+    workspace.root.hidden = false;
+    if (workspace.active) workspace.active.stack = [];
+    workspace.open(doc);
+    coder.layout();
+    coder.showBar();
+  }
+
+  /** Only the code stays. */
+  closeBeside() {
+    const { workspace, coder } = this;
+    if (workspace.doc) { this.save(this.open_.get(workspace.doc.meta.id) || {}); this.makeThumb(workspace.doc).catch(() => {}); }
+    workspace.root.hidden = true;
+    document.body.classList.remove("with-code");
+    coder.layout();
+    coder.showBar();
+    this.rememberPlace();
+  }
+
+  /** Only the note stays. */
+  closeCode() {
+    const { doc } = this.coder;
+    this.coder.close();
+    this.workspace.editor.resize();
+    this.workspace.showTools();
+    this.makeThumb(doc).catch(() => {});
+    this.rememberPlace();
+  }
+
+  /** Asks how to begin, and makes the document. Resolves to its id or null. */
+  async newCode(folder = "") {
+    let files = null;
+    const way = (picture, title, text, choose) => button([icon(picture), h("span", {}, h("b", {}, title), h("small", {}, text))], async () => { files = await choose(); if (files) closeTop(); }), one = (name, text) => async () => [{ name, text }];
+    await dialog("New code", h("div", { class: "plan-ways code-ways" }, way("code", "Python", "main.py", one("main.py", STARTS.py)), way("code", "C", "main.c", one("main.c", STARTS.c)),
+      way("copy", "Paste Code", "Python or C, from another app", async () => { const text = await askCode(); return text && [{ name: guess(text) === "c" ? "main.c" : "main.py", text }]; }), way("import", "Import Files", ".py, .c, .h, .txt", async () => { const list = []; for (const file of await pickFiles("*/*")) if (file.size < 2e6) list.push({ name: file.name, text: (await file.text()).replace(/\r\n?/g, "\n") }); return list.length ? list : null; }),
+      ...EXAMPLES.map(([title, name, text]) => way("book", title, name, one(name, text)))), [["Cancel", null]], "wide");
+    if (!files) return null;
+    return this.codeOf(files, folder);
+  }
+
+  async codeOf(files, folder = "") {
+    const main = files.find((f) => /\.(py|c)$/i.test(f.name)) || files[0], title = await this.freeTitle(/^main\./.test(main.name) ? "Code" : main.name);
+    return (await store.create("code", title, codeContent(files), { folder, unnamed: /^main\./.test(main.name) })).id;
   }
 
   allNotes() {
@@ -274,6 +347,8 @@ class App {
     const doc = await this.load(id);
     if (!doc) return toast("This document could not be opened.");
     this.gone?.clear();
+    if (doc.meta.kind === "code") return this.openCode(doc);
+    this.coder.close();
     const picture = from?.querySelector("img"), start = picture?.getBoundingClientRect();
     this.library.root.hidden = true;
     if (this.workspace.active) this.workspace.active.stack = [];
@@ -379,6 +454,9 @@ class App {
   async switchTo(id) {
     const { workspace } = this, before = workspace.doc, doc = await this.load(id);
     if (!doc) return toast("This document could not be opened.");
+    if (doc.meta.kind === "code") return this.openCode(doc, this.coder.shown && !workspace.root.hidden);
+    // From code to a whiteboard; beside code only the whiteboard changes
+    if (this.coder.shown && workspace.root.hidden) { const code = this.coder.doc; this.coder.close(); workspace.root.hidden = false; if (!before) await this.open(id); else { workspace.active.stack = []; workspace.open(doc); this.rememberPlace(); } return this.makeThumb(code).catch(() => {}); }
     if (!workspace.editor || !before) return this.open(id); // went back to the library in the meantime
     workspace.editor.finishText();
     workspace.active.stack = [];
@@ -402,6 +480,8 @@ class App {
       workspace.designing.end(false);
       return true;
     }
+    if (this.coder.shown && !workspace.root.hidden) { this.closeBeside(); return true; }
+    if (this.coder.shown) { this.showLibrary(); return true; }
     if (workspace.root.hidden) {
       if (library.chosen) library.choose(null);
       else if (library.place !== "all" || library.query) {
@@ -447,8 +527,9 @@ class App {
     keepAwake(false);
     workspace.recorder.stop();
     workspace.editor?.finishText();
-    const docs = [...new Set(workspace.panes.map((p) => p.editor.doc))];
+    const docs = [...new Set([...workspace.panes.map((p) => p.editor.doc), this.coder.doc].filter(Boolean))];
     workspace.root.hidden = true;
+    this.coder.close();
     for (const doc of docs) { const entry = this.open_.get(doc.meta.id); if (entry) entry.busy++; }
     workspace.closeAll(); // remembers the position in every document
     try {
@@ -461,7 +542,7 @@ class App {
     }
     library.root.hidden = false;
     await library.refresh();
-    this.offerName(docs.find((doc) => doc.meta.unnamed && doc.items.length));
+    this.offerName(docs.find((doc) => doc.meta.unnamed && (doc.items.length || doc.code)));
     // The previews follow; nobody has to wait for them
     (async () => {
       for (const doc of docs) await this.makeThumb(doc).then(() => library.showThumb(doc.meta.id)).catch((error) => console.warn("No preview", error));
@@ -508,6 +589,7 @@ class App {
 
   async take(files, folder, show = false) {
     let last = null;
+    const code = [];
     for (const file of files) {
       const vague = !file.type || file.type === "application/octet-stream", kind = vague && /\.pdf$/i.test(file.name) ? "application/pdf" : vague && /\.zip$/i.test(file.name) ? "application/zip" : file.type;
       if (kind === "application/pdf") last = (await this.importPdf(file, folder)) || last;
@@ -515,9 +597,11 @@ class App {
       else if (kind.includes("zip")) await this.restore(file);
       else if (/svg/.test(kind) || /\.svg$/i.test(file.name)) last = (await this.importSvg(file, folder)) || last;
       else if (kind.startsWith("image/")) last = (await this.importPicture(file, folder)) || last;
-      else toast(`"${file.name}" is not a PDF, picture, Nebo file or backup.`);
+      else if (/\.(py|c|h|txt|csv|json|md)$/i.test(file.name) && file.size < 2e6) code.push({ name: file.name, text: (await file.text()).replace(/\r\n?/g, "\n") });
+      else toast(`"${file.name}" is not a PDF, picture, Nebo file, code or backup.`);
     }
-    if (last && (show || files.length === 1)) await this.open(last.id);
+    if (code.length) last = { id: await this.codeOf(code, folder) }; // files that were chosen together belong together
+    if (last && (show || files.length === 1 || code.length)) await this.open(last.id);
     else await this.library.refresh();
   }
 
@@ -925,7 +1009,7 @@ class App {
   }
 
   async chooseDocument(title, filter, create = "") {
-    const docs = (await store.docs()).filter((d) => !d.deleted && filter(d)).sort((a, b) => b.modified - a.modified);
+    const docs = (await store.docs()).filter((d) => !d.deleted && (d.kind !== "code" || filter === every) && filter(d)).sort((a, b) => b.modified - a.modified);
     return new Promise((resolve) => {
       const list = h("div", { class: "results" }), search = h("input", { type: "search", placeholder: "Search" });
       let chosen = null;

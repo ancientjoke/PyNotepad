@@ -37,6 +37,7 @@ export class Doc {
     this.spots = content.spots || []; // bookmarked places of a whiteboard: { id, x, y, w, h }
     this.revealed = new Set(content.revealed || []); // covers that are lifted at the moment
     this.exam = content.exam || null; // questions to practice, see exam.js
+    this.code = content.code || null; // files of a code document, see codepad.js
     this.audio = content.audio || []; // recordings: { id, file, name, length, at }
     this.undoStack = [];
     this.redoStack = [];
@@ -45,8 +46,8 @@ export class Doc {
   }
 
   get content() {
-    const { layout, pages, items, view, writing, texts, marks, audio, revealed, exam, columns, spots } = this;
-    return { layout, pages, items, view, writing, texts, marks, audio, revealed: [...revealed], exam, columns, spots };
+    const { layout, pages, items, view, writing, texts, marks, audio, revealed, exam, columns, spots, code } = this;
+    return { layout, pages, items, view, writing, texts, marks, audio, revealed: [...revealed], exam, columns, spots, ...(code ? { code } : {}) };
   }
 
   get isBoard() {
@@ -243,7 +244,7 @@ export class Doc {
     const every = this.items.flatMap((i) => (i.v ? i.v.flat().filter(Boolean) : [i]));
     const typed = every.filter((i) => i.text || i.words).map((i) => i.text || i.words);
     const written = Object.values(this.writing).flat().map((line) => line.text);
-    return [...typed, ...written, ...Object.values(this.texts)].join("\n").slice(0, 400000);
+    return [...typed, ...written, ...Object.values(this.texts), ...(this.code ? this.code.files.map((f) => `${f.name}\n${f.text}`) : [])].join("\n").slice(0, 400000);
   }
 
   /** Where a word occurs: [{ page, box, text }], from the first page to the last. */

@@ -6,7 +6,7 @@ import { store } from "./store.js";
 import { icon } from "./icons.js";
 import { askText, button, colorDots, dialog, h, iconButton, menu, pickFiles, popover, toast } from "./ui.js";
 
-const KINDS = { notebook: "Notebook", board: "Whiteboard", pdf: "PDF", exam: "Exam" };
+const KINDS = { notebook: "Notebook", board: "Whiteboard", pdf: "PDF", exam: "Exam", code: "Code" };
 const DAY = 864e5;
 const COVERS = ["#2f5da8", "#c4553b", "#3b8a5a", "#7a4fa3", "#d09a2c", "#2b8c99", "#b8477a", "#4a5568"];
 
@@ -99,6 +99,7 @@ export class Library {
     menu(anchor, [
       { icon: "notebook", label: "Notebook", action: () => this.app.create("notebook", this.folder) },
       { icon: "board", label: "Whiteboard", action: () => this.app.create("board", this.folder) },
+      { icon: "code", label: "Code...", action: () => this.app.create("code", this.folder) },
       { icon: "exam", label: "Exam...", action: () => this.app.newExam(null, this.folder) },
       { icon: "pdf", label: "PDF to write on...", action: () => this.app.importFiles(this.folder) },
       { icon: "exam", label: "Practice an exam paper...", action: () => this.app.practiceExam(null, this.folder) },
@@ -171,7 +172,7 @@ export class Library {
       picture.style.background = doc.color || COVERS[parseInt(doc.id.slice(0, 6), 16) % COVERS.length];
       picture.append(h("span", { class: "plate" }, doc.title));
     } else this.showThumb(doc.id, picture);
-    const when = daysAgo(doc.modified), part = doc.exam && this.parent(doc), parts = doc.kind === "exam" ? this.docs.filter((d) => d.exam === doc.id && !d.deleted) : [], what = part ? `${part.title}${doc.state === "done" ? ", done" : doc.state === "again" ? ", practice again" : ""}` : doc.kind === "exam" ? `${parts.length} question${parts.length === 1 ? "" : "s"}${parts.some((d) => d.state === "done") ? `, ${parts.filter((d) => d.state === "done").length} done` : ""}` : doc.kind === "board" ? KINDS.board : `${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
+    const when = daysAgo(doc.modified), part = doc.exam && this.parent(doc), parts = doc.kind === "exam" ? this.docs.filter((d) => d.exam === doc.id && !d.deleted) : [], what = part ? `${part.title}${doc.state === "done" ? ", done" : doc.state === "again" ? ", practice again" : ""}` : doc.kind === "exam" ? `${parts.length} question${parts.length === 1 ? "" : "s"}${parts.some((d) => d.state === "done") ? `, ${parts.filter((d) => d.state === "done").length} done` : ""}` : doc.kind === "board" ? KINDS.board : doc.kind === "code" ? KINDS.code : `${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`;
     const element = h("button", {
       type: "button", class: `card${chosen ? " on" : ""}`, "aria-pressed": this.chosen ? String(Boolean(chosen)) : undefined,
       onclick: () => {
@@ -180,7 +181,7 @@ export class Library {
         else this.app.open(doc.id, { from: picture });
       },
       oncontextmenu: (e) => { e.preventDefault(); if (!this.chosen && !doc.deleted) this.docMenu(element, doc); },
-    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), parts.length > 0 && !settings.list && h("span", { class: "progress" }, [...parts].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true })).map((d) => h("i", { class: d.state || "" }))), h("span", { class: "info" }, `${settings.list && doc.kind !== "board" ? `${KINDS[doc.kind]}, ` : ""}${what}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
+    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), parts.length > 0 && !settings.list && h("span", { class: "progress" }, [...parts].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true })).map((d) => h("i", { class: d.state || "" }))), h("span", { class: "info" }, `${settings.list && !["board", "code"].includes(doc.kind) ? `${KINDS[doc.kind]}, ` : ""}${what}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
     return element;
   }
 

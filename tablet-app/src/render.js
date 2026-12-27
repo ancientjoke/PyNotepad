@@ -13,6 +13,7 @@ export const BLACK = "#1e1e1e";
 const BOARD = { light: "#ffffff", dark: "#000000" };
 const TABLE = { light: "#f7f8fa", dark: "#000000" }; // whiteboards, below pages and notes
 export const FONT = "Arial, 'Helvetica Neue', sans-serif";
+const MONO = '"Roboto Mono", Consolas, "DejaVu Sans Mono", monospace';
 const LINE = 1.32;
 const PAD = 10;
 
@@ -226,14 +227,16 @@ function drawFigure(ctx, item, env) {
   if (item.o) ctx.globalAlpha = item.o;
   if (!item.own || item.own.line) ctx.stroke(pathOf(item));
   if (f.f) ctx.fill(pathOf(item));
-  for (const [text, x, y, size, align, bold] of f.t || []) {
-    ctx.font = `${bold ? "bold " : ""}${size * at.scale}px ${FONT}`;
+  for (const [text, x, y, size, align, bold, own, mono] of f.t || []) {
+    ctx.font = `${bold ? "bold " : ""}${size * at.scale}px ${mono ? MONO : FONT}`;
+    if (own) ctx.fillStyle = shown(own, env);
     ctx.textAlign = straight ? align : "center";
     ctx.textBaseline = "middle";
     const [px, py] = at(x, y);
     ctx.fillText(text, px, py + size * at.scale * 0.06);
   }
   if (item.cap) {
+    ctx.fillStyle = color;
     // The value goes above parts that lie, and beside parts that stand
     const lies = item.w >= item.h, size = 13 * Math.min(1.6, Math.max(0.8, at.scale));
     ctx.font = `${size}px ${FONT}`;

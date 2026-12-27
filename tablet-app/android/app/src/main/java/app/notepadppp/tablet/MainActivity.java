@@ -114,7 +114,10 @@ public class MainActivity extends Activity {
         web = null;
     }
 
-    /** Only files from inside of this app are ever loaded; nothing comes from the internet. */
+    /**
+     * Only files from inside of this app are loaded. The one exception: Python packages that the user
+     * asks for by name come from PyPI.
+     */
     private class Pages extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -135,6 +138,7 @@ public class MainActivity extends Activity {
                     return answer(404, "Not Found", "text/plain", new ByteArrayInputStream(new byte[0]));
                 }
             }
+            if ("https".equals(url.getScheme()) && ("pypi.org".equals(url.getHost()) || "files.pythonhosted.org".equals(url.getHost()))) return null;
             return answer(403, "Forbidden", "text/plain", new ByteArrayInputStream(new byte[0]));
         }
 
@@ -172,6 +176,8 @@ public class MainActivity extends Activity {
         if (name.endsWith(".js") || name.endsWith(".mjs")) return "text/javascript";
         if (name.endsWith(".css")) return "text/css";
         if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".wasm")) return "application/wasm";
+        if (name.endsWith(".json")) return "application/json";
         return "application/octet-stream";
     }
 

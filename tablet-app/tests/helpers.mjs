@@ -7,7 +7,7 @@ import { inflateSync } from "node:zlib";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const WWW = new URL("../www", import.meta.url).pathname;
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png", ".wasm": "application/wasm", ".json": "application/json" };
 
 /** The single pixel of a 1x1 PNG. */
 function pngPixel(png) {
