@@ -135,7 +135,7 @@ class Picker {
 
   async paint(source, canvas) {
     const { page } = canvas, scale = canvas.width / page.w, ctx = canvas.getContext("2d");
-    if (page.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected);
+    if (page.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected, settings.darkPages && Boolean(settings.darkPdf || page.pdf.night));
     if (!canvas.isConnected) return;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawPage(ctx, source.doc, page, { pixels: scale, dark: settings.darkPages });

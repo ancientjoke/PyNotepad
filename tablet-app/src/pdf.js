@@ -1,7 +1,8 @@
 // PDF pages as pictures, rendered by pdf.js and kept as long as there is room.
 //
 // A reference is { file, page, crop }: `crop` is a part of the page in points, or
-// missing for the whole page. Parts are rendered on their own, so they are sharp.
+// missing for the whole page. Parts are rendered on their own, so they are sharp. The pages are
+// drawn by a thread of its own, see pdfpaint.js. `night` is a page in white on black.
 
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { store } from "./store.js";
@@ -70,6 +71,39 @@ export async function inspectPdf(bytes, askPassword) {
   }
 }
 
+/** The thread that draws. Without it, or if it does not answer, pages are drawn here. */
+const painter = {
+  worker: undefined, waiting: new Map(), next: 0, answered: false,
+  start() {
+    if (this.worker !== undefined) return this.worker;
+    try {
+      if (typeof OffscreenCanvas !== "function" || !new OffscreenCanvas(1, 1).getContext("2d")) throw new Error("no OffscreenCanvas");
+      this.worker = new Worker("pdfpaint.js", { type: "module" });
+      this.worker.onmessage = ({ data }) => { this.answered = true; this.waiting.get(data.id)?.(data); this.waiting.delete(data.id); };
+      this.worker.onerror = (e) => { e.preventDefault?.(); this.stop(); };
+    } catch { this.worker = null; }
+    return this.worker;
+  },
+  stop() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.waiting.forEach((done) => done({ dom: true }));
+    this.waiting.clear();
+  },
+  /** Resolves to a picture, or null if the page has to be drawn here. */
+  async paint(ref, width, night) {
+    if (!this.start()) return null;
+    const blob = borrowed.get(ref.file) || (await store.file(ref.file))?.blob;
+    if (!blob || !this.worker) return null;
+    const id = ++this.next, { file, page, crop } = ref;
+    // The first answer tells whether it works on this tablet at all
+    const timer = setTimeout(() => { if (!this.answered) this.stop(); }, 25000);
+    const { picture } = await new Promise((resolve) => { this.waiting.set(id, resolve); this.worker.postMessage({ id, file, blob, page, crop, width, night }); });
+    clearTimeout(timer);
+    return picture || null;
+  },
+};
+
 function remember(key, canvas) {
   pictures.delete(key);
   pictures.set(key, canvas);
@@ -79,11 +113,12 @@ function remember(key, canvas) {
     if (pixels <= MAX_PIXELS || old === key) break;
     pixels -= c.width * c.height;
     pictures.delete(old);
+    c.close?.();
   }
 }
 
 const cropKey = (crop) => (crop ? [crop.x, crop.y, crop.w, crop.h].map(Math.round).join("_") : "");
-const keyOf = ({ file, page, crop }, width) => `${file}:${page}:${cropKey(crop)}:${width}`;
+const keyOf = ({ file, page, crop }, width, night) => `${file}:${page}:${cropKey(crop)}:${width}${night ? "n" : ""}`;
 const step = (width) => WIDTHS.find((w) => w >= width * 0.95) || SHARPEST;
 
 let passing = false, skipped = false;
@@ -96,25 +131,27 @@ export function flyBy(on) {
 }
 
 /** The best picture there is right now; a sharper one is ordered if necessary. */
-export function pdfPicture(ref, width) {
-  const wanted = step(width), key = keyOf(ref, wanted), exact = pictures.get(key);
+export function pdfPicture(ref, width, night = false) {
+  const wanted = step(width), key = keyOf(ref, wanted, night), exact = pictures.get(key);
   if (exact) {
     remember(key, exact);
     return exact;
   }
   if (passing) skipped = true;
-  else { queue.set(key, { ref, width: wanted }); work(); }
+  else { queue.set(key, { ref, width: wanted, night }); work(); }
   for (const w of [...WIDTHS].reverse()) {
-    const other = pictures.get(keyOf(ref, w));
+    const other = pictures.get(keyOf(ref, w, night));
     if (other) return other;
   }
   return null;
 }
 
 /** Whether pdfPicture() would give the sharp one right now. */
-export const hasPdfPicture = (ref, width) => pictures.has(keyOf(ref, step(width)));
+export const hasPdfPicture = (ref, width, night) => pictures.has(keyOf(ref, step(width), night));
 
-export async function renderPdfPage({ file, page, crop }, width) {
+export async function renderPdfPage(ref, width, night = false) {
+  const { file, page, crop } = ref, painted = await painter.paint(ref, width, night);
+  if (painted) return painted;
   const source = await (await openPdf(file)).getPage(page + 1), whole = source.getViewport({ scale: 1 });
   const area = crop || { x: 0, y: 0, w: whole.width, h: whole.height };
   const scale = Math.min(width / area.w, Math.sqrt(16e6 / (area.w * area.h)));
@@ -123,23 +160,29 @@ export async function renderPdfPage({ file, page, crop }, width) {
   canvas.height = Math.max(1, Math.round(area.h * scale));
   const viewport = source.getViewport({ scale, offsetX: -area.x * scale, offsetY: -area.y * scale });
   await source.render({ canvasContext: canvas.getContext("2d", { alpha: false }), viewport, background: "white" }).promise;
-  return canvas;
+  if (!night) return canvas;
+  const dark = document.createElement("canvas");
+  [dark.width, dark.height] = [canvas.width, canvas.height];
+  const ctx = dark.getContext("2d");
+  ctx.filter = "invert(1) hue-rotate(180deg)"; // black paper, but red stays red
+  ctx.drawImage(canvas, 0, 0);
+  return dark;
 }
 
 let turn = Promise.resolve();
 /** Previews are made one after the other, with room for taps and typing in between. */
-export function previewPdf(ref, width, wanted = () => true) {
+export function previewPdf(ref, width, wanted = () => true, night = false) {
   const job = async () => {
-    if (wanted()) await preparePdfPicture(ref, width).catch(() => {});
+    if (wanted()) await preparePdfPicture(ref, width, night).catch(() => {});
     await new Promise((resolve) => setTimeout(resolve));
   };
   return (turn = turn.then(job));
 }
 
 /** Wait until there is a picture, for thumbnails and exports. */
-export async function preparePdfPicture(ref, width) {
-  const key = keyOf(ref, step(width));
-  if (!pictures.has(key)) remember(key, await renderPdfPage(ref, step(width)));
+export async function preparePdfPicture(ref, width, night = false) {
+  const key = keyOf(ref, step(width), night);
+  if (!pictures.has(key)) remember(key, await renderPdfPage(ref, step(width), night));
 }
 
 async function work() {
@@ -147,11 +190,11 @@ async function work() {
   busy = true;
   while (queue.size) {
     // The latest order comes first: that is what the user is looking at
-    const [key, { ref, width }] = [...queue].pop();
+    const [key, { ref, width, night }] = [...queue].pop();
     queue.delete(key);
     if (pictures.has(key)) continue;
     try {
-      remember(key, await renderPdfPage(ref, width));
+      remember(key, await renderPdfPage(ref, width, night));
       listeners.forEach((listener) => listener(ref));
     } catch (error) {
       console.warn("PDF page could not be shown", error);
@@ -211,7 +254,8 @@ export function knownLines(ref) {
 
 /** The part of an area in which there is anything at all, or null. */
 export async function inkedPart(ref, page, area) {
-  const width = 420, canvas = await renderPdfPage({ file: ref.file, page: ref.page }, width), scale = canvas.width / page.w;
+  const width = 420, drawn = await renderPdfPage({ file: ref.file, page: ref.page }, width), canvas = drawn.getContext ? drawn : document.createElement("canvas"), scale = drawn.width / page.w;
+  if (canvas !== drawn) { [canvas.width, canvas.height] = [drawn.width, drawn.height]; canvas.getContext("2d", { willReadFrequently: true }).drawImage(drawn, 0, 0); drawn.close(); }
   const [x0, y0] = [Math.max(0, Math.floor(area.x * scale)), Math.max(0, Math.floor(area.y * scale))];
   const w = Math.min(canvas.width - x0, Math.ceil(area.w * scale)), h = Math.min(canvas.height - y0, Math.ceil(area.h * scale));
   if (w < 1 || h < 1) return null;

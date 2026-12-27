@@ -12,21 +12,6 @@ export const HEADER = 30;
 export const BLACK = "#1e1e1e";
 const BOARD = { light: "#ffffff", dark: "#000000" };
 const TABLE = { light: "#f7f8fa", dark: "#000000" }; // whiteboards, below pages and notes
-const INVERTED = "invert(1) hue-rotate(180deg)"; // black paper, but red stays red
-const nights = new WeakMap(); // picture of a PDF page -> the same in white on black
-/** A page of a PDF with its colors turned around. Made once, so that moving stays smooth. */
-function atNight(picture) {
-  let dark = nights.get(picture);
-  if (!dark) {
-    dark = document.createElement("canvas");
-    [dark.width, dark.height] = [picture.width, picture.height];
-    const ctx = dark.getContext("2d");
-    ctx.filter = INVERTED;
-    ctx.drawImage(picture, 0, 0);
-    nights.set(picture, dark);
-  }
-  return dark;
-}
 export const FONT = "Arial, 'Helvetica Neue', sans-serif";
 const LINE = 1.32;
 const PAD = 10;
@@ -202,11 +187,11 @@ export function drawItem(ctx, item, env = {}) {
   } else if (item.t === "note") {
     ctx.fillStyle = "rgba(0,0,0,.12)";
     ctx.beginPath();
-    ctx.roundRect(item.x + 1, item.y + 3, item.w, item.h, 7);
+    ctx.roundRect(item.x + 1, item.y + 3, item.w, item.h, 4);
     ctx.fill();
     ctx.fillStyle = item.f;
     ctx.beginPath();
-    ctx.roundRect(item.x, item.y, item.w, item.h, 6);
+    ctx.roundRect(item.x, item.y, item.w, item.h, 4);
     ctx.fill();
     drawText(ctx, item, item.c);
   } else if (item.t === "text") {
@@ -359,13 +344,14 @@ function drawPlot(ctx, item, env) {
 }
 
 /** The number of a question that is marked in a paper. */
-function drawLabel(ctx, { x, y, label, c }) {
+function drawLabel(ctx, { x, y, label, c, of }) {
   ctx.setLineDash([]);
   ctx.font = `bold 13px ${FONT}`;
   const w = Math.max(22, ctx.measureText(label).width + 12);
+  if (of) x -= w; // beside the question, so that nothing of it is covered
   ctx.fillStyle = c;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, 20, 5);
+  ctx.roundRect(x, y, w, 20, 3);
   ctx.fill();
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "center";
@@ -398,7 +384,7 @@ function drawFrame(ctx, { x, y, w, h }, env) {
   ctx.lineWidth = 1.4 * s;
   ctx.setLineDash([6 * s, 5 * s]);
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 8);
+  ctx.roundRect(x, y, w, h, 5);
   ctx.stroke();
 }
 
@@ -475,30 +461,75 @@ function drawClip(ctx, item, env) {
   const dark = env.dark && (env.darkPdf || item.night);
   ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(x, y, w, h);
-  const picture = pdfPicture(item, w * (env.pixels || 1));
-  if (picture) ctx.drawImage(dark ? atNight(picture) : picture, x, y, w, h);
+  const picture = pdfPicture(item, w * (env.pixels || 1), dark);
+  if (picture) ctx.drawImage(picture, x, y, w, h);
   ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
   ctx.lineWidth = Math.min(1, 1.2 / (env.pixels || 1));
   ctx.strokeRect(x, y, w, h);
 }
 
-const boards = new WeakMap(); // whiteboard -> its small picture
+const boards = new WeakMap(); // whiteboard -> its small pictures by size
 /** A whiteboard as a small picture. It is drawn again only if something changed on it. */
-function boardPicture(doc, w, h, env) {
-  const all = doc.extent(), pixels = Math.min(3, env.pixels || 1), size = [240, 480, 960, 1440].find((s) => s >= w * pixels * 0.9) || 1440, key = `${size} ${env.dark} ${env.darkPdf} ${Math.round(h)}`, known = boards.get(doc);
+export function boardPicture(doc, w, h, env) {
+  const all = doc.extent(), pixels = Math.min(3, env.pixels || 1), size = [150, 240, 480, 960, 1440].find((s) => s >= w * pixels * 0.9) || 1440, key = `${size} ${env.dark} ${env.darkPdf}`;
   if (!all) return null;
-  if (known && known.items === doc.items && known.key === key && known.sharp) return known.canvas;
-  const canvas = known?.key === key ? known.canvas : document.createElement("canvas"), k = size / w, box = grow(all, 14), scale = Math.min(w / box.w, h / box.h, 1.1) * k;
-  [canvas.width, canvas.height] = [size, Math.round(h * k)]; // also makes it empty
+  if (!boards.has(doc)) boards.set(doc, new Map());
+  const known = boards.get(doc).get(key), high = Math.round((h * size) / w);
+  if (known && known.items === doc.items && known.sharp && known.height === high) return known;
+  const canvas = known || document.createElement("canvas"), k = size / w, box = grow(all, 14), scale = Math.min(w / box.w, h / box.h, 1.1) * k;
+  [canvas.width, canvas.height] = [size, high]; // also makes it empty
   const ctx = canvas.getContext("2d");
   ctx.translate(-box.x * scale + Math.max(0, (canvas.width - box.w * scale) / 2), -box.y * scale);
   ctx.scale(scale, scale);
   for (const item of doc.items) if (item.t !== "pdf") drawItem(ctx, item, { ...env, frames: false, onPaper: false, pixels: scale, linked: null });
-  boards.set(doc, { items: doc.items, key, canvas, sharp: doc.items.every((i) => i.t !== "clip" || hasPdfPicture(i, i.w * scale)) });
+  canvas.items = doc.items;
+  canvas.sharp = doc.items.every((i) => i.t !== "clip" || hasPdfPicture(i, i.w * scale, env.dark && Boolean(env.darkPdf || i.night)));
+  boards.get(doc).set(key, canvas);
   return canvas;
 }
 
+const STATE = { "": ["", "#4c8dff"], again: ["Practice again", "#f77f00"], done: ["Done", "#2e9e44"] };
+/** The card of a question: its number, what is on its whiteboard, and how far one is. */
+function drawQuestion(ctx, item, env) {
+  const { x, y, w, h, q } = item, doc = env.linked?.(item.doc), state = doc?.meta?.state || "", [label, color] = STATE[state], spent = doc?.meta?.spent >= 60 ? `${Math.floor(doc.meta.spent / 60)} min` : "";
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.fillStyle = env.dark ? BOARD.dark : "#fff";
+  ctx.fill();
+  ctx.clip();
+  const picture = doc && boardPicture(doc, w, h - HEADER, env);
+  if (picture) ctx.drawImage(picture, x, y + HEADER, w, h - HEADER);
+  ctx.fillStyle = env.dark ? "#1d1f23" : "#eef1f5";
+  ctx.fillRect(x, y, w, HEADER);
+  ctx.textBaseline = "middle";
+  ctx.font = `bold 14px ${FONT}`;
+  const wide = Math.max(HEADER, ctx.measureText(q.name).width + 16), badge = /^\w{1,4}$/.test(q.name) ? wide : 6;
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, badge, HEADER);
+  if (badge > 6) { ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(q.name, x + badge / 2, y + HEADER / 2 + 0.5); ctx.textAlign = "left"; }
+  const side = [label, spent].filter(Boolean).join(", ");
+  ctx.font = `13px ${FONT}`;
+  ctx.textAlign = "right";
+  ctx.fillStyle = label ? (env.dark && state === "done" ? "#5fc474" : color) : env.dark ? "#a3aab3" : "#6b727b";
+  ctx.fillText(side, x + w - 10, y + HEADER / 2);
+  const room = w - badge - 30 - (side ? ctx.measureText(side).width : 0);
+  ctx.textAlign = "left";
+  ctx.font = `14px ${FONT}`;
+  ctx.fillStyle = env.dark ? "#eceef1" : "#22262b";
+  let title = doc?.meta.title ?? `Question ${q.name}`;
+  while (title.length > 4 && ctx.measureText(title).width > room) title = `${title.replace(/\.\.\.$/, "").slice(0, -1)}...`;
+  ctx.fillText(title, x + badge + 10, y + HEADER / 2);
+  ctx.restore();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 4);
+  ctx.strokeStyle = state ? color : env.dark ? "#3a3f46" : "#cfd4da";
+  ctx.lineWidth = state ? 1.6 : 1;
+  ctx.stroke();
+}
+
 function drawCard(ctx, item, env) {
+  if (item.q) return drawQuestion(ctx, item, env);
   const { x, y, w, h } = item;
   ctx.fillStyle = "rgba(0,0,0,.14)";
   ctx.fillRect(x + 1, y + 3, w, h);
@@ -529,8 +560,6 @@ function drawCard(ctx, item, env) {
   let title = doc?.meta.title ?? (doc === false ? "This document was deleted" : "Loading...");
   while (title.length > 4 && ctx.measureText(title).width > w - 130) title = `${title.replace(/\.\.\.$/, "").slice(0, -1)}...`;
   ctx.fillText(title, x + 10, y + HEADER / 2);
-  const state = { done: "#2e9e44", again: "#f77f00" }[doc?.meta?.state];
-  if (state) { ctx.fillStyle = state; ctx.beginPath(); ctx.arc(x + w - 17, y + HEADER / 2, 6.5, 0, 7); ctx.fill(); }
   if (doc && doc.pages.length > 1) {
     ctx.textAlign = "center";
     ctx.fillText("\u25C0", x + w - 96, y + HEADER / 2);
@@ -586,8 +615,8 @@ export function drawPaper(ctx, page, env = {}) {
   ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(0, 0, page.w, page.h);
   if (page.pdf) {
-    const picture = pdfPicture(page.pdf, page.w * pixels);
-    if (picture) ctx.drawImage(dark ? atNight(picture) : picture, 0, 0, page.w, page.h);
+    const picture = pdfPicture(page.pdf, page.w * pixels, dark);
+    if (picture) ctx.drawImage(picture, 0, 0, page.w, page.h);
     // Very close up, the visible part is rendered on its own to stay sharp
     if (region && page.w * pixels > SHARPEST * 1.15) {
       const size = page.w / 4;
@@ -595,8 +624,8 @@ export function drawPaper(ctx, page, env = {}) {
         for (let x = Math.max(0, Math.floor(region.x / size)) * size; x < Math.min(page.w, region.x + region.w); x += size) {
           const crop = { x, y, w: Math.min(size, page.w - x), h: Math.min(size, page.h - y) };
           if (crop.w < 1 || crop.h < 1) continue;
-          const tile = pdfPicture({ ...page.pdf, crop }, crop.w * pixels);
-          if (tile) ctx.drawImage(dark ? atNight(tile) : tile, crop.x, crop.y, crop.w, crop.h);
+          const tile = pdfPicture({ ...page.pdf, crop }, crop.w * pixels, dark);
+          if (tile) ctx.drawImage(tile, crop.x, crop.y, crop.w, crop.h);
         }
       }
     }

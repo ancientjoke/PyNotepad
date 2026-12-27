@@ -180,7 +180,7 @@ export class Library {
         else this.app.open(doc.id, { from: picture });
       },
       oncontextmenu: (e) => { e.preventDefault(); if (!this.chosen && !doc.deleted) this.docMenu(element, doc); },
-    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), h("span", { class: "info" }, `${settings.list && doc.kind !== "board" ? `${KINDS[doc.kind]}, ` : ""}${what}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
+    }, h("span", { class: "kind" }, icon(doc.kind)), picture, h("span", { class: "title" }, doc.fav ? "\u2605 " : "", doc.title), parts.length > 0 && !settings.list && h("span", { class: "progress" }, [...parts].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true })).map((d) => h("i", { class: d.state || "" }))), h("span", { class: "info" }, `${settings.list && doc.kind !== "board" ? `${KINDS[doc.kind]}, ` : ""}${what}, ${when}${settings.list && doc.folder ? `, ${doc.folder.replaceAll("/", " / ")}` : ""}`));
     return element;
   }
 

@@ -8,7 +8,7 @@ import { encloses, grow, intersects, uid, union } from "./geometry.js";
 import { boundsOf, moved } from "./ink.js";
 import { HEADER } from "./render.js";
 
-export const CARD = { w: 330, h: 214 + HEADER };
+export const CARD = { w: 330, h: 150 + HEADER };
 const GAP = 22, AWAY = 70;
 export const STATES = { "": ["To Do", ""], again: ["Practice Again", "#f77f00"], done: ["Done", "#2e9e44"] };
 
@@ -28,13 +28,14 @@ export const cardsOf = (doc) => doc.items.filter((i) => i.t === "pdf" && i.q).so
 export const paperBox = (doc) => doc.items.filter((i) => i.sheet).reduce((box, i) => union(box, boundsOf(i)), null) || { x: 0, y: 0, w: 595, h: 842 };
 
 /** Cards at the right of the paper: evenly one below the other, or each beside its question. */
-export function placedCards(cards, paper, side = "column") {
+export function placedCards(cards, paper, side = "column", heights = new Map()) {
   const x = paper.x + paper.w + AWAY, placed = new Map();
   let y = paper.y;
   for (const card of [...cards].sort((a, b) => a.q.box.y - b.q.box.y || a.q.box.x - b.q.box.x)) {
     const top = side === "beside" ? Math.max(y, card.q.box.y) : y;
-    placed.set(card.id, { ...card, x, y: top, ...CARD });
-    y = top + CARD.h + GAP;
+    const tall = heights.get(card.doc) || CARD.h;
+    placed.set(card.id, { ...card, x, y: top, w: CARD.w, h: tall });
+    y = top + tall + GAP;
   }
   return placed;
 }
@@ -58,7 +59,14 @@ export function cutBoard(doc, boxes, { notes = true } = {}) {
 }
 
 /** The frame that shows on the paper what belongs to a question. */
-export const frameOf = (box, name, of) => ({ id: uid(), t: "shape", s: "rect", c: "#4c8dff", w0: 1.4, ...box, mark: true, lock: true, label: name, of });
+export const COLOR = { "": "#4c8dff", again: "#f77f00", done: "#2e9e44" };
+export const frameOf = (box, name, of, state = "") => ({ id: uid(), t: "shape", s: "rect", c: COLOR[state], w0: 1.4, ...box, mark: true, lock: true, label: name, of });
 
 /** The next number, after the highest one there is. */
 export const nextName = (cards) => String(Math.max(0, ...cards.map((c) => parseInt(c.q.name, 10) || 0)) + 1);
+
+/** A card is as high as what is on the whiteboard needs, within limits. */
+export const heightFor = (extent) => (extent ? Math.round(Math.max(76, Math.min(300, ((extent.h + 28) / (extent.w + 28)) * CARD.w))) + HEADER : CARD.h);
+
+/** "4 min", or nothing before the first minute is over. */
+export const minutes = (seconds = 0) => (seconds >= 3600 ? `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min` : seconds >= 60 ? `${Math.floor(seconds / 60)} min` : "");

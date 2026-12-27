@@ -1,6 +1,6 @@
 // Line icons, 24 x 24.
 const PATHS = {
-  layout: "M3 4h18v16H3zM3 9h18M8 9v11",   history: "M4 12a8 8 0 102.300-5.700M4 4v4.500h4.500M12 8v4.500l3 2", copy: "M9 8h11v12H9zM5 16V4h11", insert: "M5 3.500h9l5 5v12H5zM12 9v8M8.500 13.500L12 17l3.500-3.500",   dots: "M6 6h.1M12 6h.1M18 6h.1M6 12h.1M12 12h.1M18 12h.1M6 18h.1M12 18h.1M18 18h.1",
+  clock: "M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4.500l3 2", play: "M8 5l11 7-11 7z", pause: "M8 5v14M16 5v14",   layout: "M3 4h18v16H3zM3 9h18M8 9v11",   history: "M4 12a8 8 0 102.300-5.700M4 4v4.500h4.500M12 8v4.500l3 2", copy: "M9 8h11v12H9zM5 16V4h11", insert: "M5 3.500h9l5 5v12H5zM12 9v8M8.500 13.500L12 17l3.500-3.500",   dots: "M6 6h.1M12 6h.1M18 6h.1M6 12h.1M12 12h.1M18 12h.1M6 18h.1M12 18h.1M18 18h.1",
   turnright: "M18.500 12a6.500 6.500 0 11-2-4.700M17 3.500v4.200h-4.200",
   sidepdf: "M4 5h16v14H4zM11.500 5v14M6.500 9h2.500M6.500 12h2.500M6.500 15h2.500",
   sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 7m-2 0a2 2 0 104 0 2 2 0 10-4 0M9 17m-2 0a2 2 0 104 0 2 2 0 10-4 0", right: "M5 4v15h14z", diamond: "M12 4l8 8-8 8-8-8z", slanted: "M8 6h12l-4 12H4z", hexagon: "M8 5h8l4.500 7-4.500 7H8l-4.500-7z",

@@ -12,6 +12,7 @@ import { changedItems } from "./atlas.js";
 import { adopt, framesOf, membersOf } from "./versions.js";
 import { background, BLACK, drawItem, drawScene, HEADER, onImage, OPEN, onRules, shown, spacing, textHeight, TICKED, toggleBox } from "./render.js";
 import { settings } from "./settings.js";
+import { Sheet } from "./sheet.js";
 
 const PALM_PAUSE = 500; // ms after the pen in which touches are ignored
 const HOLD_MS = 600;
@@ -41,18 +42,13 @@ export class Editor {
     this.selection = new Set();
     this.pointers = new Map();
     this.hidden = new Set();
-    this.base = this.canvas("base");
+    this.sheet = new Sheet(host, (ctx, view, area) => drawScene(ctx, this.doc, view, ctx.canvas.width, ctx.canvas.height, { ...this.env, area }), () => this.action?.type === "draw");
     this.live = this.canvas("live");
     this.tip = this.canvas("live"); // the end of the line, and where the pen will be in a moment
     this.used = false;
     this.liveBox = null; // the part of the upper layers that is in use, if it is known: [x, y, w, h]
-    this.still = document.createElement("canvas"); // the last sharp picture, while zooming stretches it
-    this.still.ctx = this.still.getContext("2d", { alpha: false });
-    this.stillView = null;
-    this.snapView = null; // the view in pixels for which `base` is painted and sharp
+    this.snapView = null; // the view in pixels that is shown, or null if everything has to be painted again
     this.dirty = []; // world rectangles that have to be painted again
-    this.rough = []; // world rectangles that are shown scaled and get sharp one after the other
-    this.cost = 0;
     this.lastPen = -1e9;
     this.stopListening = [onPdfPicture((ref) => this.pictureCame(ref)), onImage(() => this.redraw())];
     this.resizer = new ResizeObserver(() => this.resize());
@@ -101,6 +97,13 @@ export class Editor {
     if (this.doc) this.doc.view = { ...this.view };
     this.stopDoc?.();
     this.doc = null;
+    this.snapView = null;
+    this.sheet.clear();
+  }
+
+  /** What is on the screen as one picture, for tests. */
+  get base() {
+    return this.sheet.flat();
   }
 
   get env() {
@@ -133,10 +136,11 @@ export class Editor {
       this.view = { scale, x: this.width / 2 - middle * scale, y: this.top - (this.top - this.view.y) * (scale / this.view.scale) };
       this.view = this.limited(this.view);
     }
-    for (const canvas of [this.base, this.live, this.tip, this.still]) {
+    for (const canvas of [this.live, this.tip]) {
       canvas.width = Math.max(1, Math.round(this.width * this.ratio));
       canvas.height = Math.max(1, Math.round(this.height * this.ratio));
     }
+    this.sheet.size(this.live.width, this.live.height, this.ratio);
     this.snapView = null;
     this.placeEditor();
     this.keepTypingVisible();
@@ -198,8 +202,9 @@ export class Editor {
 
   /** Everything in a box, in the part of the screen that the toolbar leaves free. */
   viewFor(box, margin = 30, most = 2) {
-    const top = Math.min(this.top - 14, this.height / 3), scale = clamp(Math.min((this.width - 2 * margin) / box.w, (this.height - top - 2 * margin) / box.h), this.least, most);
-    return { scale, x: this.width / 2 - (box.x + box.w / 2) * scale, y: top + (this.height - top) / 2 - (box.y + box.h / 2) * scale };
+    const [left, right] = this.events.sides?.() || [0, 0], width = this.width - left - right;
+    const top = Math.min(this.top - 14, this.height / 3), scale = clamp(Math.min((width - 2 * margin) / box.w, (this.height - top - 2 * margin) / box.h), this.least, most);
+    return { scale, x: left + width / 2 - (box.x + box.w / 2) * scale, y: top + (this.height - top) / 2 - (box.y + box.h / 2) * scale };
   }
 
   toWorld(x, y) {
@@ -290,87 +295,39 @@ export class Editor {
     return { scale: view.scale * this.ratio, x: Math.round(view.x * this.ratio), y: Math.round(view.y * this.ratio) };
   }
 
-  /**
-   * Bring the picture up to date. If only the position changed, what is already
-   * painted is shifted and just the new edges are added; that keeps scrolling
-   * smooth however much is written on a page.
-   */
+  /** Bring the picture up to date: everything, only what changed, or only what came into view. */
   paint() {
     if (!this.doc || !this.width) return;
-    const { ctx, width, height } = this.base, view = this.pixelView(), old = this.snapView, start = performance.now();
-    const all = [{ x: 0, y: 0, w: width, h: height }];
-    let areas = all;
-    const [dx, dy] = old ? [view.x - old.x, view.y - old.y] : [0, 0];
-    if (old && old.scale === view.scale && Math.abs(dx) < width && Math.abs(dy) < height) {
-      areas = [];
-      if (dx || dy) {
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalCompositeOperation = "copy";
-        ctx.drawImage(this.base, dx, dy);
-        ctx.globalCompositeOperation = "source-over";
-        if (dx) areas.push({ x: dx > 0 ? 0 : width + dx, y: 0, w: Math.abs(dx), h: height });
-        if (dy) areas.push({ x: 0, y: dy > 0 ? 0 : height + dy, w: width, h: Math.abs(dy) });
-      }
-      for (const box of this.dirty) {
-        const x = Math.max(0, Math.floor(box.x * view.scale + view.x) - 3), y = Math.max(0, Math.floor(box.y * view.scale + view.y) - 3);
-        const right = Math.min(width, Math.ceil((box.x + box.w) * view.scale + view.x) + 3), bottom = Math.min(height, Math.ceil((box.y + box.h) * view.scale + view.y) + 3);
-        if (right > x && bottom > y) areas.push({ x, y, w: right - x, h: bottom - y });
-      }
-      if (areas.reduce((sum, a) => sum + a.w * a.h, 0) > width * height * 1.2) areas = all;
-    }
+    const view = this.pixelView(), all = !this.snapView, { dirty, sheet } = this, color = background(this.doc, this.env);
+    if (sheet.color !== color || all) this.host.style.background = sheet.color = color;
     this.dirty = [];
-    if (areas === all) this.rough = [];
-    for (const area of areas) drawScene(ctx, this.doc, view, width, height, { ...this.env, area });
     this.snapView = view;
-    this.stillView = null;
-    this.drawOverlay();
-    this.painted = performance.now();
+    sheet.show(view, { all, dirty });
+    this.around();
     this.tellPen();
-    this.placeFrames();
-    this.placeGuide();
-    if (areas === all) this.cost = this.painted - start;
-    this.events.view?.();
-    if (this.rough.length) this.sharpen();
   }
 
-  /**
-   * The view has stopped after zooming. What is seen is the scaled picture; it gets sharp in
-   * blocks, a few with each frame, so that even a full page does not hold up the next touch.
-   */
+  /** What lies above the picture has to follow it. */
+  around() {
+    this.drawOverlay();
+    this.placeFrames();
+    this.placeGuide();
+    this.events.view?.();
+  }
+
+  /** While the view moves: shift and scale what is painted. */
+  quick() {
+    if (!this.snapView || this.dirty.length) return this.paint();
+    this.sheet.move((this.snapView = this.pixelView()));
+    this.around();
+  }
+
+  /** The view has stopped: what was scaled gets sharp, without holding up the next touch. */
   rest() {
-    const from = this.stillView || this.snapView;
-    if (!from || this.cost < 24 || this.dirty.length) return this.redraw();
-    const view = this.pixelView();
-    if (from.scale !== view.scale) this.stretch();
-    else if (this.stillView === null) return this.soon();
-    const { width, height } = this.base, side = 384, blocks = [];
-    for (let y = 0; y < height; y += side) for (let x = 0; x < width; x += side) blocks.push([Math.hypot(x + side / 2 - width / 2, y + side / 2 - height / 2), { x: (x - view.x) / view.scale, y: (y - view.y) / view.scale, w: side / view.scale, h: side / view.scale }]);
-    this.rough = blocks.sort((a, b) => a[0] - b[0]).map(([, box]) => box);
-    this.snapView = view;
-    this.stillView = null;
-    this.painted = performance.now();
-    this.drawOverlay();
-    this.placeFrames();
-    this.placeGuide();
-    this.events.view?.();
+    if (!this.snapView || this.dirty.length) return this.redraw();
+    this.sheet.rest((this.snapView = this.pixelView()));
+    this.around();
     this.tellPen();
-    this.sharpen();
-  }
-
-  sharpen() {
-    this.sharpening ??= requestAnimationFrame(() => {
-      this.sharpening = null;
-      const view = this.snapView, start = performance.now();
-      if (!view || !this.doc || !this.rough.length) return;
-      const { ctx, width, height } = this.base;
-      // Not while the pen draws, and not while the picture moves
-      while (this.rough.length && this.action?.type !== "draw" && performance.now() - start < 9) {
-        const box = this.rough.shift(), x = Math.max(0, Math.round(box.x * view.scale + view.x)), y = Math.max(0, Math.round(box.y * view.scale + view.y));
-        const w = Math.min(width, Math.round((box.x + box.w) * view.scale + view.x)) - x, h = Math.min(height, Math.round((box.y + box.h) * view.scale + view.y)) - y;
-        if (w > 0 && h > 0) drawScene(ctx, this.doc, view, width, height, { ...this.env, area: { x, y, w, h } });
-      }
-      if (this.rough.length) this.sharpen();
-    });
   }
 
   /** A page of a PDF can be shown now, or sharper than before. */
@@ -387,52 +344,21 @@ export class Editor {
     this.repaint(items.map((i) => { const b = paintedBounds(i), o = this.doc.origin(i.p); return { ...b, x: b.x + o.x, y: b.y + o.y }; }));
   }
 
-  stretch() {
-    const ctx = this.base.ctx, view = this.pixelView();
-    if (!this.stillView) {
-      if (!this.snapView) return;
-      this.still.ctx.drawImage(this.base, 0, 0);
-      this.stillView = this.snapView;
-    }
-    this.snapView = null; // what is shown now is not sharp
-    this.rough = [];
-    const old = this.stillView, zoom = view.scale / old.scale;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = background(this.doc, this.env);
-    ctx.fillRect(0, 0, this.base.width, this.base.height);
-    ctx.setTransform(zoom, 0, 0, zoom, view.x - old.x * zoom, view.y - old.y * zoom);
-    ctx.drawImage(this.still, 0, 0);
-  }
-
-  /** While zooming, stretch the last picture and paint properly when there is time. */
-  quick() {
-    const { scale } = this.pixelView(), before = this.stillView || this.snapView;
-    if (!before || before.scale === scale) return this.paint();
-    const zoom = scale / before.scale, late = performance.now() - this.painted;
-    // In a full document only if the picture got too coarse, or too small for the screen
-    if (late > 120 && (this.cost < 14 || ((zoom < 0.55 || zoom > 3) && late > this.cost * 6))) return this.paint();
-    this.stretch();
-    this.placeFrames();
-    this.placeGuide();
-    this.drawOverlay();
-    this.events.view?.();
-  }
-
   /** Paint one more item without touching the rest. */
   paintItem(item) {
-    const origin = this.doc.origin(item.p), view = this.pixelView(), old = this.snapView;
-    if (!old || old.scale !== view.scale || old.x !== view.x || old.y !== view.y) return this.redraw();
-    const { ctx } = this.base;
-    ctx.save();
-    ctx.setTransform(view.scale, 0, 0, view.scale, view.x + origin.x * view.scale, view.y + origin.y * view.scale);
-    if (item.p) {
-      ctx.beginPath();
-      ctx.rect(0, 0, origin.w, origin.h);
-      ctx.clip();
-    }
-    const b = boundsOf(item);
-    drawItem(ctx, item, { ...this.env, dark: this.darkAt(item.p, b.x + b.w / 2, b.y + b.h / 2) });
-    ctx.restore();
+    const origin = this.doc.origin(item.p), b = boundsOf(item), env = { ...this.env, dark: this.darkAt(item.p, b.x + b.w / 2, b.y + b.h / 2) };
+    const done = this.snapView && this.sheet.add(this.pixelView(), (ctx, view) => {
+      ctx.save();
+      ctx.setTransform(view.scale, 0, 0, view.scale, view.x + origin.x * view.scale, view.y + origin.y * view.scale);
+      if (item.p) {
+        ctx.beginPath();
+        ctx.rect(0, 0, origin.w, origin.h);
+        ctx.clip();
+      }
+      drawItem(ctx, item, env);
+      ctx.restore();
+    });
+    if (!done) this.redraw();
   }
 
   liveContext(pageId) {

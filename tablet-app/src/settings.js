@@ -23,6 +23,7 @@ const DEFAULTS = {
   resume: true, // after a break, open the note that was open
   session: null, // that note: { id, view, at }
   awake: false, // the screen stays on while a note is open
+  examPanel: "wide", // the list of questions beside an exam: wide or slim
   penCursor: false, // a mark on the screen where the pen is while it does not touch
   directInk: true, // Android draws the line under the pen
   rail: true, // bookmarks at the side

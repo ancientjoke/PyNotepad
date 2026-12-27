@@ -7,7 +7,8 @@ import { Exam } from "./exam.js";
 import { importImage, toPdf, toPicture } from "./export.js";
 import { contentOf, openNebo } from "./nebo.js";
 import { grow, uid, union } from "./geometry.js";
-import { cardsOf, STATES } from "./paper.js";
+import { cardsOf } from "./paper.js";
+import { ExamPanel } from "./exampanel.js";
 import { pickFromBoard, removedList } from "./boardpicker.js";
 import { boxOf, removedPieces } from "./chunks.js";
 import { boundsOf, moved, PENS } from "./ink.js";
@@ -74,7 +75,8 @@ export class Workspace {
     this.top = h("div", { class: "float toolbar" }, this.tools, this.options);
     this.apart = h("div", { class: "float options-bar", hidden: true }); // for the options if they are away from the tools
     this.roof = h("div", { class: "roof", hidden: true });
-    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
+    this.questions = new ExamPanel(this);
+    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.questions.element, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
     this.root = h("section", { class: "workspace", hidden: true }, this.stage, this.selectionBar, this.calm);
     this.mapDragging();
     penPointer(settings.penCursor);
@@ -82,7 +84,7 @@ export class Workspace {
     addEventListener("resize", () => { if (!this.root.hidden && this.doc) this.showTools(); });
     this.bars = { title: this.left, actions: this.right, tools: this.top, options: this.apart, position: this.position, gadgets: this.gadgets, dock: this.dock, rail: this.rail, parts: this.parts, map: this.map };
     const sizes = new ResizeObserver(() => this.arrangeSoon());
-    for (const bar of [...Object.values(this.bars), this.stage, this.examBar, this.panel]) sizes.observe(bar);
+    for (const bar of [...Object.values(this.bars), this.stage, this.examBar, this.panel, this.questions.element]) sizes.observe(bar);
     // Touching the options must not close the keyboard while typing
     this.options.addEventListener("pointerdown", (e) => { if (this.editor?.typing && e.target.tagName !== "INPUT") e.preventDefault(); });
     onSetting((key) => {
@@ -121,7 +123,7 @@ export class Workspace {
     pane.editor = new Editor(host, (id, ready) => this.app.linked(id, ready), {
       change: () => { if (pane === this.active) this.changed(); },
       follow: (link) => this.follow(link),
-      overlays: () => [...this.root.querySelectorAll(".roof, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
+      overlays: () => [...this.root.querySelectorAll(".roof, .exam-panel, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
       view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
       selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
@@ -136,6 +138,7 @@ export class Workspace {
       openCard: (item) => this.app.openCard(pane.editor, item),
       snip: (page, box) => this.snipped(pane.editor, page, box),
       arranged: (items, layout) => arranged(grouped(items), layout),
+      sides: () => [0, this.questions.width],
       room: () => (this.panes.length > 1 || this.root.classList.contains("calm") ? 0 : this.insets ? this.insets[2] : this.tools.childElementCount ? this.top.offsetTop + this.top.offsetHeight : innerWidth > 1180 ? 98 : 152),
       typing: () => this.showTools(),
       ink: (item) => { this.guideSoon(pane.editor, item); return this.recorder.stamp(item); },
@@ -272,6 +275,7 @@ export class Workspace {
 
   /** Time runs while a question is being worked on. */
   tick() {
+    this.questions.tick();
     const { exam } = this;
     if (!exam || this.root.hidden || document.hidden || exam.data.phase !== "solve" || exam.solutionShown || document.querySelector(".cover, .picker")) return;
     exam.question.time++;
@@ -327,7 +331,7 @@ export class Workspace {
   /** Everything on the board as small boxes, with a frame around what is in view. */
   showMap() {
     const { doc } = this;
-    this.map.hidden = this.designing ? !doc?.isBoard : !settings.map || !doc?.isBoard || !doc.items.length || this.panes.length > 1;
+    this.map.hidden = this.designing ? !doc?.isBoard : !settings.map || !doc?.isBoard || doc.meta.kind === "exam" || !doc.items.length || this.panes.length > 1;
     if (this.map.hidden || !doc.items.length) return;
     const { items } = doc;
     if (this.mapped !== items && !this.mapTimer) this.mapTimer = setTimeout(() => { this.mapTimer = null; if (this.doc?.isBoard) { this.mapBoard(); this.showMap(); } }, this.mapped && this.mappedDoc === doc ? 700 : 0);
@@ -371,6 +375,17 @@ export class Workspace {
 
   // Questions of an exam at the side ----------------------------------------------------------------
 
+  /** From one question to the next, beside its name. */
+  stepButtons(paper) {
+    if (!paper || paper === this.doc) return [];
+    const cards = cardsOf(paper), at = cards.findIndex((c) => c.doc === this.doc.meta.id), to = (i) => () => this.app.openQuestion(cards[i].doc);
+    return [iconButton("back", "Question Before", to(at - 1), { disabled: at < 1 }), h("span", { class: "steps" }, `${at + 1} / ${cards.length}`), iconButton("next", "Question After", to(at + 1), { disabled: at < 0 || at >= cards.length - 1 })];
+  }
+
+  icon(name) {
+    return icon(name);
+  }
+
   /** What the snippet tool offers on an exam paper. */
   paperOptions() {
     const { doc } = this, count = cardsOf(doc).length;
@@ -381,28 +396,6 @@ export class Workspace {
     ];
   }
 
-  showQuestions(paper) {
-    const { doc } = this, cards = cardsOf(paper), metas = cards.map((c) => this.app.linked(c.doc, () => this.showRailSoon())?.meta);
-    const key = JSON.stringify(["exam", paper.meta.id, doc.meta.id, cards.map((c, i) => [c.id, c.q.name, metas[i]?.state])]);
-    if (key === this.railKey) return;
-    this.railKey = key;
-    const list = h("div", { class: "spots q-list" }, cards.map((card, i) => {
-      const state = metas[i]?.state || "", element = button([h("b", {}, card.q.name), state && h("i", { style: { background: STATES[state][1] } })], () => this.app.openQuestion(card.doc), {
-        class: card.doc === doc.meta.id ? "on" : "", "aria-label": `Question ${card.q.name}`, title: metas[i]?.title || `Question ${card.q.name}`, "aria-current": card.doc === doc.meta.id ? "page" : undefined,
-        oncontextmenu: (e) => { e.preventDefault(); menu(element, [
-          { icon: "board", label: "Open", action: () => this.app.openQuestion(card.doc) }, paper === doc && { icon: "search", label: "Show on the Paper", action: () => this.app.lookAtPaper(card.q.box) }, "-",
-          ...Object.entries(STATES).map(([key, [label]]) => ({ label, checked: state === key, action: () => this.app.setState(card.doc, key) })), "-",
-          { icon: "pen", label: "Rename...", action: () => this.app.renameQuestion(card) }, { icon: "trash", label: "Remove Question", danger: true, action: () => this.app.removeQuestion(card) },
-        ]); },
-      });
-      return element;
-    }));
-    const scrolled = this.rail.querySelector(".spots")?.scrollTop;
-    this.rail.replaceChildren(iconButton("exam", "Exam Paper", () => this.app.openPaper(), { class: paper === doc ? "on" : "" }), list, iconButton("plus", "Cut Out a Question", async () => { await this.app.openPaper(); this.editor.setTool("snip"); settings.options = true; this.showTools(); }));
-    list.scrollTop = scrolled || 0;
-    requestAnimationFrame(() => reveal(list.querySelector(".on"), list));
-  }
-
   // Bookmarks at the side ----------------------------------------------------------------------------
 
   /** Bars at the sides need some room. Known without measuring, which would hold up the page. */
@@ -411,7 +404,7 @@ export class Workspace {
   }
 
   get railShown() {
-    return (settings.rail || this.designing || Boolean(this.app.paperOf(this.doc))) && this.panes.length < 2 && this.wideEnough && !this.root.classList.contains("calm");
+    return (settings.rail || this.designing) && !this.app.paperOf(this.doc) && this.panes.length < 2 && this.wideEnough && !this.root.classList.contains("calm");
   }
 
   /** Bookmarked pages, or places of a whiteboard, as small pictures. */
@@ -419,9 +412,6 @@ export class Workspace {
     const { doc, editor } = this;
     this.rail.hidden = !this.railShown;
     if (this.rail.hidden) return;
-    const paper = this.app.paperOf(doc);
-    this.rail.classList.toggle("exam-rail", Boolean(paper));
-    if (paper) return this.showQuestions(paper);
     const spots = doc.isBoard ? doc.spots : doc.pages.map((p, i) => ({ id: p.id, index: i, ...doc.rects.get(p.id) })).filter((s) => doc.marks.includes(s.id));
     const key = JSON.stringify([doc.meta.id, spots.map((s) => [s.id, s.name]), settings.darkPages, settings.darkPdf]);
     if (key === this.railKey && this.railItems === doc.items) return;
@@ -443,7 +433,7 @@ export class Workspace {
   async paintSpot(doc, spot, canvas) {
     const scale = Math.max(canvas.width / spot.w, canvas.height / (doc.isBoard ? spot.h : spot.w * 0.74)), env = { ...this.editor.env, hidden: null, frames: false, ratio: 1, grid: false };
     const page = doc.pages.find((p) => p.id === spot.id);
-    if (page?.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected);
+    if (page?.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected, settings.darkPages && Boolean(settings.darkPdf || page.pdf.night));
     const view = { scale, x: canvas.width / 2 - (spot.x + spot.w / 2) * scale, y: doc.isBoard ? canvas.height / 2 - (spot.y + spot.h / 2) * scale : -spot.y * scale };
     drawScene(canvas.getContext("2d"), doc, view, canvas.width, canvas.height, env);
   }
@@ -850,7 +840,7 @@ export class Workspace {
       }
       items.push({ id, bar, element, w: element.offsetWidth * bar.s, h: element.offsetHeight * bar.s });
     }
-    const root_ = this.stage.getBoundingClientRect(), blocked = [this.panel, this.examBar].filter((e) => !e.hidden && e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left - root_.left, y: r.top - root_.top, w: r.width, h: r.height }; });
+    const root_ = this.stage.getBoundingClientRect(), blocked = [this.panel, this.examBar, this.questions.element].filter((e) => !e.hidden && e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left - root_.left, y: r.top - root_.top, w: r.width, h: r.height }; });
     this.rects = place(items, area, blocked);
     const { roof } = this.rects;
     this.roof.hidden = !roof;
@@ -1028,10 +1018,10 @@ export class Workspace {
     this.redoButton = iconButton("redo", "Redo", () => this.doc?.redo(), { disabled: !doc.redoStack.length });
     this.left.replaceChildren(...[
       iconButton(parent ? "back" : "home", parent ? `Back to ${parent}` : "Back", () => this.app.back()), !doc.isBoard && iconButton("side", "Pages", () => this.togglePages(), { class: this.panel.hidden ? "" : "on" }),
-      button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" }), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
+      button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" }), ...this.stepButtons(paper), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
     ].filter(Boolean));
     this.right.replaceChildren(...[
-      paper && !isPaper && iconButton("check", doc.meta.state === "done" ? "Question Is Done" : "Mark as Done", () => this.app.setState(doc.meta.id, doc.meta.state === "done" ? "" : "done"), { class: doc.meta.state === "done" ? "on" : "", "aria-pressed": String(doc.meta.state === "done") }),
+      paper && !isPaper && iconButton("check", doc.meta.state === "done" ? "Question Is Done" : "Mark as Done", () => this.app.setState(doc.meta.id, doc.meta.state === "done" ? "" : "done"), { class: doc.meta.state === "done" ? "on finished" : "", "aria-pressed": String(doc.meta.state === "done") }),
       !doc.isBoard && doc.pages.length > 1 && iconButton(doc.columns > 1 ? "single1" : "columns", doc.columns > 1 ? "One Page Wide" : "Pages Side by Side", () => this.setColumns(doc.columns > 1 ? 1 : 2)),
       iconButton("share", "Share", (e) => this.shareMenu(e.currentTarget)), iconButton("eye", "Hide Tools", () => this.setCalm(true)), iconButton("more", "More", (e) => this.moreMenu(e.currentTarget)),
     ].filter(Boolean));
@@ -1044,6 +1034,7 @@ export class Workspace {
       iconButton(this.panes.length > 1 ? "single" : "split", this.panes.length > 1 ? "Close Other Side" : "Side by Side", () => this.split()));
     this.showOptions();
     this.showParts();
+    this.questions.show();
     this.showDock();
     this.showRail();
     this.showMap();
@@ -1740,7 +1731,7 @@ export class Workspace {
 
   async paintSmall(doc, canvas) {
     const { page } = canvas, scale = canvas.width / page.w, ctx = canvas.getContext("2d");
-    if (page.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected);
+    if (page.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected, settings.darkPages && Boolean(settings.darkPdf || page.pdf.night));
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawPage(ctx, doc, page, { pixels: scale, dark: settings.darkPages });
   }

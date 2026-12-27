@@ -10,7 +10,9 @@ const start = async (find) => {
   await t.click("New");
   await t.page.locator(".popover button", { hasText: /^Exam\.\.\.$/ }).click();
   await t.choose(() => t.click("From This Tablet..."), `${FILES}exam.pdf`);
-  await t.page.locator(".dialog").getByRole("button", { name: find ? "Find Questions" : "I Cut Them Out" }).click();
+  await t.page.locator(".dialog .plan").waitFor();
+  await t.page.locator(".plan-ways button", { hasText: find ? "Find Questions" : "I Cut Them Out" }).click();
+  await t.click("Create Exam");
   if (find) await t.page.waitForSelector(".toast:has-text('5 questions found')");
   await t.wait(450);
   t.items = async () => (await t.state()).items;
@@ -25,7 +27,7 @@ export async function exam_paper_with_a_whiteboard_for_each_question() {
   const t = await start(true);
   let cards = await t.cards();
   assert.deepEqual(cards.map((c) => c.name), ["1", "2", "3", "4", "5"]);
-  assert.ok(cards.every((c) => c.x === cards[0].x) && cards.every((c, i) => !i || c.y > cards[i - 1].y + 200), "one below the other at the right of the paper");
+  assert.ok(cards.every((c) => c.x === cards[0].x) && cards.every((c, i) => !i || c.y > cards[i - 1].y + 90), "one below the other at the right of the paper");
   const paper = (await t.items()).filter((i) => i.sheet);
   assert.ok(paper.length > 1 && cards[0].x > paper[0].x + paper[0].w);
   // By its number at the side
@@ -59,7 +61,7 @@ export async function exam_paper_with_a_whiteboard_for_each_question() {
   await t.wait(100);
   cards = await t.cards();
   assert.equal(cards[0].y, cards[0].box.y);
-  assert.ok(cards.every((c, i) => c.y >= c.box.y - 0.5 && (!i || c.y > cards[i - 1].y + 200)));
+  assert.ok(cards.every((c, i) => c.y >= c.box.y - 0.5 && (!i || c.y > cards[i - 1].y + 90)));
   await done(t);
 }
 
@@ -262,5 +264,68 @@ export async function removed_pieces_come_back_one_by_one() {
   await t.click("Undo");
   await t.wait(200);
   assert.equal(await t.page.locator(".away-list .piece").count(), 3);
+  await done(t);
+}
+
+export async function the_panel_of_an_exam() {
+  const t = await start(true);
+  const panel = t.page.locator(".exam-panel"), rows = panel.locator(".q-row:not(.paper)");
+  assert.equal(await rows.count(), 5);
+  assert.equal(await panel.locator(".q-count").textContent(), "0 of 5 done");
+  // Attached to the edge, and nothing lies below it
+  const box = await panel.boundingBox(), bar = await t.page.locator(".toolbar").boundingBox();
+  assert.deepEqual([box.x + box.width, Math.round(box.y), Math.round(box.y + box.height)], [1366, Math.round(bar.y + bar.height), 912]);
+  const windows = await t.page.locator(".corner-br").boundingBox();
+  assert.ok(windows.x + windows.width <= box.x);
+  await rows.nth(1).click();
+  await t.settled("Question 2");
+  await panel.locator(".segments button", { hasText: "Again" }).click();
+  await t.click("Question After");
+  await t.settled("Question 3");
+  await panel.locator(".segments button", { hasText: "Done" }).click();
+  assert.equal(await panel.locator(".q-count").textContent(), "1 of 5 done");
+  await t.click("Question Before");
+  await t.settled("Question 2");
+  // The states are seen on the paper as well, and that is not a step to undo
+  await t.click("Exam Paper");
+  await t.settled("exam");
+  const frames = (await t.items()).filter((i) => i.of), color = (name) => [...new Set(frames.filter((f) => f.label === name).map((f) => f.c))];
+  assert.deepEqual([color("1"), color("2"), color("3")], [["#4c8dff"], ["#f77f00"], ["#2e9e44"]]);
+  // A high answer makes a high card; the others move down
+  const before = await t.cards();
+  await t.click("Question 1");
+  await t.settled("Question 1");
+  await t.pen(line(400, 300, 420, 800));
+  await t.click("Exam Paper");
+  await t.settled("exam");
+  const after = await t.cards();
+  assert.ok(after[1].y > before[1].y + 40, `${before[1].y} -> ${after[1].y}`);
+  // Narrow, with numbers only
+  await t.click("Narrow List");
+  await t.wait(100);
+  assert.ok((await panel.boundingBox()).width < 70);
+  await t.click("Question 5");
+  await t.settled("Question 5");
+  // Timer
+  await t.click("Exam Timer");
+  await t.page.locator(".popover button", { hasText: "60 Minutes" }).click();
+  await t.wait(2300);
+  const left = await t.page.evaluate(() => npp.workspace.questions.paper.meta.timer.left);
+  assert.ok(left < 3600 && left > 3590, `${left}`);
+  await t.click("Exam Timer");
+  await t.page.locator(".popover button", { hasText: "Pause" }).click();
+  await t.wait(1200);
+  const still = await t.page.evaluate(() => npp.workspace.questions.paper.meta.timer.left);
+  await t.wait(1100);
+  assert.equal(await t.page.evaluate(() => npp.workspace.questions.paper.meta.timer.left), still);
+  // In an ordinary note it is not there
+  await t.click("Back to exam");
+  await t.settled("exam");
+  await t.click("Back");
+  await t.click("New");
+  await t.click("Whiteboard");
+  await t.wait(300);
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await t.page.evaluate(() => getComputedStyle(npp.workspace.root).getPropertyValue("--exam")), "0px");
   await done(t);
 }

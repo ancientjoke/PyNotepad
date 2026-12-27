@@ -30,7 +30,7 @@ export async function launch({ width = 1280, height = 800, scale = 1, shell = nu
     } catch { response.writeHead(404).end(); }
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", ...(process.env.CHROME_ARGS?.split(" ") || [])] });
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, deviceScaleFactor: scale, acceptDownloads: true, colorScheme: dark ? "dark" : "light" });
   const page = await context.newPage();
   const errors = [];

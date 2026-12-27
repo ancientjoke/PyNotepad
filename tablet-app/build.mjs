@@ -8,6 +8,7 @@ await mkdir(out, { recursive: true });
 await build({
   entryPoints: [`${here}src/app.js`], bundle: true, format: "esm", minify: true, target: "chrome100", outfile: `${out}app.js`, logLevel: "warning", legalComments: "none",
 });
+await build({ entryPoints: [`${here}src/pdfpaint.js`], bundle: true, format: "esm", minify: true, target: "chrome100", outfile: `${out}pdfpaint.js`, logLevel: "warning", legalComments: "none" });
 await cp(`${here}src/index.html`, `${out}index.html`);
 await cp(`${here}src/style.css`, `${out}style.css`);
 await cp(`${here}src/logo.png`, `${out}logo.png`);

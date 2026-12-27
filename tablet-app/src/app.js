@@ -4,7 +4,7 @@ import { Doc, newContent } from "./doc.js";
 import { uid, union } from "./geometry.js";
 import { boundsOf, moved } from "./ink.js";
 import { findIn, setUpExam } from "./exampicker.js";
-import { cardsOf, cutBoard, frameOf, nextName, paperBox, placedCards, sheets, STATES } from "./paper.js";
+import { cardsOf, COLOR, cutBoard, frameOf, heightFor, nextName, paperBox, placedCards, sheets } from "./paper.js";
 import { importImage, readBackup, writeBackup } from "./export.js";
 import { contentOf, openNebo } from "./nebo.js";
 import { readSvg } from "./svg.js";
@@ -13,8 +13,8 @@ import { PRESETS, readyLayout } from "./layout.js";
 import { cutOut } from "./clips.js";
 import { icon } from "./icons.js";
 import { Library } from "./library.js";
-import { borrowPdf, inspectPdf, isNight, pdfText } from "./pdf.js";
-import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
+import { borrowPdf, inspectPdf, isNight, pdfText, previewPdf } from "./pdf.js";
+import { BLACK, drawPage, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecognize, canStayAwake, keepAwake, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
@@ -416,6 +416,7 @@ class App {
     const { workspace } = this, doc = workspace.doc, board = await this.load(id), card = board.items.find((i) => i.id === item);
     workspace.editor.finishText();
     if (!board) return this.showLibrary();
+    if (board.meta.kind === "exam") this.fitCards(board);
     board.view = card?.q || (card && doc.isBoard) ? this.cardView(workspace.editor, card) : card ? this.cardViews(workspace.editor, card, doc).board : view;
     workspace.open(board);
     workspace.editor.glide(view || workspace.editor.zoomedOut(), 340);
@@ -623,6 +624,8 @@ class App {
   async newExam(source = null, folder = "") {
     const from = source || (await this.choosePaper("Which exam paper?"));
     if (!from?.doc) return;
+    const plan = await this.planExam(from);
+    if (!plan) return from.release?.();
     toast("Preparing the paper...");
     try {
       const { doc } = from, groups = [];
@@ -632,15 +635,15 @@ class App {
         const [piece, ...notes] = await cutOut(doc, page);
         groups.push([file ? { ...piece, file } : piece, ...notes]);
       }
-      const title = await this.freeTitle(from.title), content = { ...newContent("board"), items: sheets(groups) };
-      const meta = await store.create("exam", title, content, { folder, pages: doc.pages.length });
+      const title = await this.freeTitle(plan.title || from.title), content = { ...newContent("board"), items: sheets(groups) };
+      const meta = await store.create("exam", title, content, { folder, pages: doc.pages.length, cards: plan.cards, ...(plan.minutes ? { timer: { minutes: plan.minutes, left: plan.minutes * 60, on: false } } : {}) });
       if (!this.workspace.root.hidden) await this.showLibrary();
       await this.open(meta.id);
       const { workspace } = this;
       workspace.editor.setTool("snip");
       this.lookAtPaper();
       workspace.showTools();
-      if (groups.every(([piece]) => piece.t === "clip") && (await dialog("Questions of this exam", "Each question gets its own whiteboard. Drag over the questions with the snippet tool, or let the app find them.", [["I Cut Them Out", false], ["Find Questions", true]])) && workspace.doc.meta.id === meta.id) await this.findQuestions();
+      if (plan.find) await this.findQuestions();
     } catch (error) {
       this.failed("The exam could not be made", error);
     } finally {
@@ -648,10 +651,37 @@ class App {
     }
   }
 
+  /** How the exam should be: everything on one screen. Resolves to { title, find, cards, minutes } or null. */
+  async planExam(from) {
+    const pages = from.doc.pages, plan = { find: pages.every((p) => p.pdf), cards: "column", minutes: 0 }, canFind = plan.find;
+    const canvas = h("canvas", { width: 300, height: Math.round((300 * pages[0].h) / pages[0].w) }), name = h("input", { type: "text", value: from.title, "aria-label": "Name of the exam" }), ways = h("div", { class: "plan-ways" });
+    const row = (label, build) => { const place = h("div", {}), show = () => place.replaceChildren(build(show)); show(); return h("div", { class: "plan-row" }, h("span", {}, label), place); };
+    const way = (find, picture, title, text) => button([icon(picture), h("span", {}, h("b", {}, title), h("small", {}, text))], () => { plan.find = find; showWays(); }, { class: plan.find === find ? "on" : "", "aria-pressed": String(plan.find === find), disabled: find && !canFind });
+    const showWays = () => ways.replaceChildren(way(true, "search", "Find Questions", "By their numbers, all at once"), way(false, "snip", "I Cut Them Out", "Drag over each question"));
+    showWays();
+    (async () => { if (pages[0].pdf) await previewPdf(pages[0].pdf, 420); const k = canvas.width / pages[0].w, ctx = canvas.getContext("2d"); ctx.setTransform(k, 0, 0, k, 0, 0); drawPage(ctx, from.doc, pages[0], { pixels: k }); })().catch(() => {});
+    const made = await dialog("New exam", h("div", { class: "plan" }, h("div", { class: "plan-page" }, canvas, h("small", {}, `${pages.length} ${pages.length === 1 ? "page" : "pages"}`)), h("div", { class: "plan-form" },
+      name, h("h3", {}, "Each question gets its own whiteboard"), ways,
+      row("Show them", (show) => segments([["column", "In a Column"], ["beside", "Beside the Question"]], plan.cards, (v) => { plan.cards = v; show(); })),
+      row("Time limit", (show) => segments([[0, "None"], [60, "60"], [90, "90"], [120, "120 min"]], plan.minutes, (v) => { plan.minutes = v; show(); })))), [["Cancel", false], ["Create Exam", true]], "wide");
+    return made ? { ...plan, title: name.value.trim() } : null;
+  }
+
+  /** Cards as high as their whiteboards need, and in the color of their state. Not a step to undo. */
+  fitCards(paper) {
+    const cards = cardsOf(paper), docs = new Map(cards.map((c) => [c.doc, this.open_.get(c.doc)?.doc])), heights = new Map([...docs].map(([id, doc]) => [id, doc ? heightFor(doc.extent()) : cards.find((c) => c.doc === id).h]));
+    const placed = placedCards(cards, paperBox(paper), paper.meta.cards, heights), change = (i) => {
+      const to = placed.get(i.id), c = i.of && COLOR[docs.get(i.of)?.meta.state || ""];
+      if (to && ["x", "y", "w", "h"].some((k) => Math.abs(to[k] - i[k]) > 0.5)) return { ...i, x: to.x, y: to.y, w: to.w, h: to.h };
+      return c && docs.get(i.of) && i.c !== c ? { ...i, c } : i;
+    };
+    if (paper.items.some((i) => change(i) !== i)) paper.patch((items) => items.map(change));
+  }
+
   /** The first page at the top, as wide as it is easy to read, with room for the cards. */
   lookAtPaper(box = null) {
-    const { editor } = this.workspace, paper = paperBox(editor.doc), at = box || { x: paper.x, y: paper.y, w: paper.w, h: 1 }, scale = Math.min(1.5, (editor.width - 120) / (paper.w + (box ? 60 : 460)));
-    const view = { scale, x: (box ? (editor.width - paper.w * scale) / 2 : Math.max(30, (editor.width - (paper.w + 420) * scale) / 2)) - paper.x * scale, y: editor.top + 10 - at.y * scale };
+    const { editor } = this.workspace, width = editor.width - this.workspace.questions.width, paper = paperBox(editor.doc), at = box || { x: paper.x, y: paper.y, w: paper.w, h: 1 }, scale = Math.min(1.5, (width - (box ? 80 : 40)) / (paper.w + (box ? 60 : 400)));
+    const view = { scale, x: (box ? (width - paper.w * scale) / 2 : Math.max(20, (width - (paper.w + 400) * scale) / 2)) - paper.x * scale, y: editor.top + 10 - at.y * scale };
     editor.glide(view, 320);
   }
 
@@ -678,7 +708,7 @@ class App {
     const meta = await store.create("board", `Question ${label}`, content, { id, folder: paper.meta.folder, exam: paper.meta.id, state: "" });
     await this.load(meta.id);
     const card = { id: uid(), t: "pdf", doc: meta.id, page: 0, x: 0, y: 0, w: 1, h: 1, lock: true, q: { name: label, box: boxes[0] } };
-    const placed = placedCards([...cards, card], paperBox(paper), paper.meta.cards);
+    const heights = new Map([...cards.map((c) => [c.doc, c.h]), [meta.id, heightFor(this.open_.get(meta.id).doc.extent())]]), placed = placedCards([...cards, card], paperBox(paper), paper.meta.cards, heights);
     paper.apply({ items: [...paper.items.map((i) => placed.get(i.id) || i), ...boxes.map((box) => frameOf(box, label, meta.id)), placed.get(card.id)] });
     this.making.delete(id);
     if (!quiet) toast(`Question ${label} has its own whiteboard.`, { label: "Open", action: () => this.openQuestion(meta.id) });
@@ -700,8 +730,8 @@ class App {
   }
 
   cardView(editor, card) {
-    const scale = Math.min((editor.width - 80) / card.w, (editor.height - 80) / card.h);
-    return { scale, x: editor.width / 2 - (card.x + card.w / 2) * scale, y: editor.height / 2 - (card.y + card.h / 2) * scale };
+    const width = editor.width - this.workspace.questions.width, scale = Math.min((width - 80) / card.w, (editor.height - 80) / card.h);
+    return { scale, x: width / 2 - (card.x + card.w / 2) * scale, y: editor.height / 2 - (card.y + card.h / 2) * scale };
   }
 
   /** From the paper, or from another question, to the whiteboard of a question. */
@@ -724,8 +754,8 @@ class App {
 
   /** The question at the top, with all the room below it for the answer. */
   questionView(editor, doc) {
-    const box = doc.items.filter((i) => i.question).reduce((b, i) => union(b, boundsOf(i)), null) || { x: 0, y: 0, w: 595, h: 300 }, scale = Math.min(1.5, (editor.width - 160) / box.w, (editor.height * 0.6) / box.h);
-    return { scale, x: editor.width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 14 - box.y * scale, fresh: true };
+    const box = doc.items.filter((i) => i.question).reduce((b, i) => union(b, boundsOf(i)), null) || { x: 0, y: 0, w: 595, h: 300 }, width = editor.width - this.workspace.questions.width, scale = Math.min(1.5, (width - 60) / box.w, (editor.height * 0.6) / box.h);
+    return { scale, x: width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 14 - box.y * scale, fresh: true };
   }
 
   /** To the paper, at the place of the question that is open. */
@@ -739,13 +769,17 @@ class App {
   async arrangeCards(side) {
     const paper = this.workspace.doc;
     await this.updateMeta(paper.meta.id, { cards: side });
-    paper.replace(placedCards(cardsOf(paper), paperBox(paper), side));
+    paper.replace(placedCards(cardsOf(paper), paperBox(paper), side, new Map(cardsOf(paper).map((c) => [c.doc, c.h]))));
   }
 
   async setState(id, state) {
-    await this.updateMeta(id, { state });
+    await this.load(id);
+    const saved = this.updateMeta(id, { state }); // it is seen at once
+    const paper = this.paperOf(this.workspace.doc);
+    if (paper) this.fitCards(paper);
     this.workspace.showTools();
     this.workspace.editor.redraw();
+    await saved;
   }
 
   async renameQuestion(card) {
@@ -760,7 +794,7 @@ class App {
   async removeQuestion(card) {
     const paper = this.paperOf(this.workspace.doc), away = new Set([card.id, ...paper.items.filter((i) => i.of === card.doc).map((i) => i.id)]);
     if (this.workspace.doc !== paper) await this.openPaper();
-    const placed = placedCards(cardsOf(paper).filter((c) => c.id !== card.id), paperBox(paper), paper.meta.cards);
+    const rest = cardsOf(paper).filter((c) => c.id !== card.id), placed = placedCards(rest, paperBox(paper), paper.meta.cards, new Map(rest.map((c) => [c.doc, c.h])));
     paper.apply({ items: paper.items.filter((i) => !away.has(i.id)).map((i) => placed.get(i.id) || i) });
     toast(`"${this.open_.get(card.doc)?.doc.meta.title || "Question"}" was removed.`, { label: "Undo", action: () => paper.undo() });
   }
