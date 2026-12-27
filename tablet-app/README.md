@@ -87,6 +87,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - The contents of a PDF, a slider for long documents, and a zoom that can be locked (tap the percentage).
 - Dark by default; *More > Dark Mode* switches to light. Files that you save or share stay white.
 - Tap the title for the notes that you used last.
+- If Android closed the app in the meantime, it opens the note and the place where you were. Settings can switch this off, and keep the screen on while a note is open.
 - *More > Gestures* lists everything you can do with the pen and your fingers.
 - The first button at the bottom left puts a PDF on the left side of the screen and takes it away again. Every note remembers its PDF. Drag the bar between them to change the width.
 - Two documents side by side, collections, notebook covers, favorites, trash, dark pages.
