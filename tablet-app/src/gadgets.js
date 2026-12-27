@@ -1,7 +1,7 @@
-// What is in the tool windows: a calculator and the library of figures.
+// What is in the tool windows: calculators for circuits and for bits.
 
 import { calculate, floatBits, format, fraction, integer, views } from "./calc.js";
-import { figure, FIGURES, GROUPS, newFigure } from "./figures.js";
+import { figure, newFigure } from "./figures.js";
 import { drawItem } from "./render.js";
 import { settings } from "./settings.js";
 import { copyText } from "./shell.js";
@@ -103,35 +103,4 @@ export function drawFigureInto(canvas, id, dark, margin = 22) {
   const f = figure(id), ctx = canvas.getContext("2d"), scale = Math.min((canvas.width - margin) / f.w, (canvas.height - margin) / f.h, 2.6), w = f.w * scale, height = f.h * scale;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   drawItem(ctx, { ...newFigure(id), x: (canvas.width - w) / 2, y: (canvas.height - height) / 2, w, h: height, w0: Math.max(1.6, Math.min(3, scale * 1.4)) }, { dark, pixels: 1 });
-}
-
-/** `choose(id)` is called with the figure that should be placed. */
-export function figureLibrary(choose, drag) {
-  return (body) => {
-    let group = settings.figureGroup || "All", query = "";
-    const side = h("nav", { class: "figure-side" }), grid = h("div", { class: "figure-grid" }), search = h("input", { type: "search", placeholder: "Search symbols and diagrams", oninput: () => { query = search.value; fill(); } });
-    const lists = () => ({ All: FIGURES, Recent: settings.recentFigures.map(figure).filter(Boolean), Favorites: settings.favoriteFigures.map(figure).filter(Boolean), ...Object.fromEntries(GROUPS.map((g) => [g, FIGURES.filter((f) => f.g === g)])) });
-    let seen;
-    const fill = () => {
-      const all = lists(), words = query.toLowerCase().split(/\s+/).filter(Boolean), found = (words.length ? FIGURES : all[group] || FIGURES).filter((f) => words.every((word) => `${f.n} ${f.g} ${f.id}`.toLowerCase().includes(word)));
-      side.replaceChildren(...Object.entries(all).map(([name, list]) => button([h("span", { class: "text" }, name), h("span", { class: "count" }, String(list.length))], () => { group = settings.figureGroup = name; query = search.value = ""; fill(); }, { class: name === group && !words.length ? "on" : "" })));
-      seen?.disconnect();
-      seen = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) { seen.unobserve(target); drawFigureInto(target, target.id_, settings.theme !== "light"); } }, { root: grid, rootMargin: "200px" });
-      grid.replaceChildren(...found.map((f) => {
-        const canvas = h("canvas", { width: 220, height: 132 }), favorite = settings.favoriteFigures.includes(f.id);
-        canvas.id_ = f.id;
-        seen.observe(canvas);
-        const main = button([canvas, h("span", {}, f.n)], () => {
-          settings.recentFigures = [f.id, ...settings.recentFigures.filter((id) => id !== f.id)].slice(0, 16);
-          choose(f.id);
-        }, { "aria-label": f.n });
-        drag?.(main, f.id);
-        return h("div", { class: "figure" }, main, iconButton("star", favorite ? `Remove ${f.n} from favorites` : `Add ${f.n} to favorites`, () => { settings.favoriteFigures = favorite ? settings.favoriteFigures.filter((id) => id !== f.id) : [...settings.favoriteFigures, f.id]; fill(); }, { class: favorite ? "on" : "" }));
-      }));
-      if (!found.length) grid.append(h("p", { class: "info" }, words.length ? "Nothing found." : "Nothing here yet."));
-    };
-    body.replaceChildren(h("div", { class: "figures" }, side, h("div", { class: "figure-main" }, search, grid)), h("p", { class: "info" }, "Tap a figure and then the page, or drag it there."));
-    fill();
-    return () => seen?.disconnect();
-  };
 }

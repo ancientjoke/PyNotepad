@@ -34,6 +34,9 @@ const DEFAULTS = {
   lastSide: null,
   sideWidth: 46, // percent
   recentFigures: [], favoriteFigures: [],
+  catalogue: { place: "CSSE2010", tab: "figures" }, // what the catalogue shows
+  learn: {}, // cards of the catalogue: { key: [how often known, when it comes back] }
+  practice: "tasks",
   dock: false, // favorite pens at the side
   favorites: [
     { tool: "pen", k: "fountain", c: "#1e1e1e", w: 2 }, { tool: "pen", k: "fountain", c: "#1e66f5", w: 2 }, { tool: "pen", k: "fountain", c: "#d62828", w: 2 },

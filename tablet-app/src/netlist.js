@@ -116,6 +116,7 @@ export function readCaption(caption) {
 export function nice(v, unit = "") {
   if (!Number.isFinite(v)) return "?";
   if (Math.abs(v) < 1e-13) return `0 ${unit}`.trim();
-  const steps = [["T", 1e12], ["G", 1e9], ["M", 1e6], ["k", 1e3], ["", 1], ["m", 1e-3], ["\u00b5", 1e-6], ["n", 1e-9], ["p", 1e-12]], [letter, size] = steps.find(([, s]) => Math.abs(v) * 1.0000001 >= s) || steps[8], n = v / size;
-  return `${Number(n.toPrecision(4))} ${letter}${unit}`.trim();
+  const steps = [["T", 1e12], ["G", 1e9], ["M", 1e6], ["k", 1e3], ["", 1], ["m", 1e-3], ["\u00b5", 1e-6], ["n", 1e-9], ["p", 1e-12]], [letter, size] = steps.find(([, s]) => Math.abs(v) * 1.0000001 >= s) || steps[8], n = Number((v / size).toPrecision(4));
+  if (Math.abs(n) >= 1000 && size < 1e12) return nice(Math.sign(v) * size * 1000, unit); // 999.96 is rounded up
+  return `${n} ${letter}${unit}`.trim();
 }

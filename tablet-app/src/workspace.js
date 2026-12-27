@@ -1,5 +1,11 @@
 // The writing screen: toolbars and one or two documents side by side.
 
+import { catalogue } from "./catalogue.js";
+import { build as buildReady } from "./catalog/ready.js";
+import { askFormula, formulaItem } from "./formulas.js";
+import { Tryout } from "./tryout.js";
+import { isElectric } from "./solver.js";
+import { isLogic } from "./logic.js";
 import { beside, groupOf, leave, tabStrip } from "./tabs.js";
 import { arranged, cutOut, grouped } from "./clips.js";
 import { Doc, PAPERS } from "./doc.js";
@@ -17,7 +23,7 @@ import { openPdf, pdfContents, pdfText, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
 import { COMMON } from "./circuit.js";
 import { pocket } from "./pocket.js";
-import { calculator, drawFigureInto, figureLibrary } from "./gadgets.js";
+import { calculator, drawFigureInto } from "./gadgets.js";
 import { figure, FIGURES, newFigure, turned } from "./figures.js";
 import { design } from "./designer.js";
 import { barOf, insets, place } from "./layout.js";
@@ -62,6 +68,7 @@ export class Workspace {
     this.position = h("div", { class: "float corner-bl" });
     this.gadgets = h("div", { class: "float corner-br", role: "toolbar", "aria-label": "Windows" });
     this.nexts = h("div", { class: "nexts" });
+    this.tryout = new Tryout(this);
     this.parts = h("aside", { class: "float parts-panel", "aria-label": "Parts", hidden: true });
     this.rail = h("aside", { class: "float rail", "aria-label": "Bookmarks" });
     this.map = h("canvas", { class: "float map", width: 320, height: 220, "aria-label": "Overview" });
@@ -77,7 +84,7 @@ export class Workspace {
     this.apart = h("div", { class: "float options-bar", hidden: true }); // for the options if they are away from the tools
     this.roof = h("div", { class: "roof", hidden: true });
     this.questions = new ExamPanel(this);
-    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.questions.element, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
+    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.questions.element, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.tryout.layer, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
     this.root = h("section", { class: "workspace", hidden: true }, this.stage, this.selectionBar, this.calm);
     this.mapDragging();
     penPointer(settings.penCursor);
@@ -126,7 +133,7 @@ export class Workspace {
       follow: (link) => this.follow(link),
       overlays: () => [...this.root.querySelectorAll(".roof, .exam-panel, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
-      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
+      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.tryout.place(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
       selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
       label: (item) => this.labelOf(pane.editor, item),
       tool: () => this.panes.forEach((p) => { p.editor.tool = pane.editor.tool; }),
@@ -200,6 +207,7 @@ export class Workspace {
     this.showTools();
     this.showSelection();
     this.showPosition();
+    this.tryout.read();
     this.openExam();
     if (!this.panel.hidden) this.showPages();
   }
@@ -633,7 +641,7 @@ export class Workspace {
           h("div", { class: "parts-tabs" }, [["Circuit", "Circuit"], ["Logic", "Logic"], ["Computer", "CPU"], ["Diagram", "Flow"], ["Mine", "\u2605"]].map(([id, name]) => button(name, () => { settings.partsGroup = id; this.showParts(); this.showOptions(); }, { class: id === group ? "on" : "", "aria-label": { Computer: "Computer", Diagram: "Diagrams", Mine: "Mine" }[id] || name, "aria-pressed": String(id === group) }))),
           h("div", { class: "parts-tools" }, button([icon("wire"), "Wire"], () => this.choose("wire"), { class: "parts-wire", "aria-label": "Wire" }), iconButton("turnright", "Turn Part", () => this.turnPart(turned)), iconButton("mirror", "Mirror Part", () => this.turnPart((i) => ({ ...i, m: !i.m })))),
           this.partsList,
-          h("div", { class: "parts-foot" }, iconButton("search", "All Parts", () => isOpen("figures") || (this.openFigures(), this.showTools())), iconButton(side === "left" ? "back" : "next", side === "left" ? "Move to the Left Side" : "Move to the Right Side", () => {
+          h("div", { class: "parts-foot" }, iconButton("play", "Try the Circuit", () => this.openTryout()), iconButton("search", "All Parts", () => isOpen("figures") || (this.openFigures(), this.showTools())), iconButton(side === "left" ? "back" : "next", side === "left" ? "Move to the Left Side" : "Move to the Right Side", () => {
             this.partsKey = null;
             if (this.layout) this.changeBar("parts", { a: `${barOf(this.layout[this.held], "parts").a[0] === "l" ? "r" : "l"}m`, x: 0 });
             else settings.partsRight = !settings.partsRight;
@@ -1037,7 +1045,7 @@ export class Workspace {
       ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.theme !== "light" }) } } : {}),
     })), iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)), h("i", { class: "bar-line" }), iconButton(settings.options ? "up" : "down", settings.options ? "Hide Options" : "Show Options", () => { settings.options = !settings.options; }));
     const gadget = (id, picture, label, action) => iconButton(picture, label, () => { action(); this.showTools(); }, { class: isOpen(id) ? "on" : "", "aria-pressed": String(isOpen(id)) });
-    this.gadgets.replaceChildren(gadget("figures", "gate", "Figures", () => this.openFigures()), gadget("calculator", "calc", "Calculator", () => this.openCalculator()), iconButton("graph", "Graph", () => this.editGraph()), iconButton("element", "My Elements", (e) => this.elements(e.currentTarget)),
+    this.gadgets.replaceChildren(gadget("figures", "book", "Catalogue", () => this.openFigures()), gadget("calculator", "calc", "Calculator", () => this.openCalculator()), iconButton("graph", "Graph", () => this.editGraph()), iconButton("element", "My Elements", (e) => this.elements(e.currentTarget)),
       iconButton(this.panes.length > 1 ? "single" : "split", this.panes.length > 1 ? "Close Other Side" : "Side by Side", () => this.split()));
     this.showOptions();
     this.showParts();
@@ -1092,8 +1100,54 @@ export class Workspace {
     return { ...item, h: textHeight(item) };
   }
 
-  openFigures() {
-    toggleWindow("figures", "Figures", { w: 560, h: 480, least: [340, 300], x: this.partsShown && !settings.partsRight ? this.partsLeft + 158 : 16 }, figureLibrary((id) => this.useFigure(id), (element, id) => this.draggable(element, id)), this.stage);
+  openFigures(start = null) {
+    const { clientWidth: w, clientHeight: height } = this.stage;
+    toggleWindow("figures", "Catalogue", { w: Math.min(800, w - 40), h: Math.min(660, height - 130), least: [320, 300], x: this.partsShown && !settings.partsRight ? this.partsLeft + 158 : 16 }, catalogue(this, typeof start === "string" ? start : null), this.stage);
+  }
+
+  /** Things from the catalogue come to a free place on the page. */
+  placeItems(items) {
+    this.editor.insert(items);
+    this.showTools();
+  }
+
+  /** A ready circuit; `run` tries it out at once. */
+  placeReady(id, run = false) {
+    this.placeItems(buildReady(id, settings.shape.c));
+    if (!run) return;
+    closeWindow("figures");
+    if (isOpen("tryout")) closeWindow("tryout");
+    const ids = new Set(this.editor.selected().map((i) => i.id));
+    this.openTryout();
+    this.lookAtCircuit(ids);
+  }
+
+  /** The circuit comes beside the window, as large as it fits. */
+  lookAtCircuit(ids) {
+    const { editor, doc } = this, items = doc.items.filter((i) => ids.has(i.id));
+    editor.select([]);
+    if (!items.length) return;
+    const box = items.map((i) => doc.worldBounds(i)).reduce((a, b) => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }; }), window_ = this.stage.querySelector(".window[aria-label='Try the Circuit']"), right = window_ && window_.offsetWidth < editor.width * 0.6 ? window_.offsetWidth + 24 : 0;
+    const width = editor.width - right - 90, height = editor.height - editor.top - 90, scale = Math.min(1.6, width / (box.w + 60), height / (box.h + 40));
+    editor.glide({ scale, x: 45 + width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 20 + height / 2 - (box.y + box.h / 2) * scale }, 260);
+  }
+
+  openTryout() {
+    toggleWindow("tryout", "Try the Circuit", { w: 390, h: Math.min(640, this.stage.clientHeight - 130), least: [280, 240], right: true }, (body) => this.tryout.start(body), this.stage);
+    this.showTools();
+  }
+
+  /** A formula in LaTeX: a new one, or one that is changed. */
+  async editFormula(item = null) {
+    const { editor } = this, tex = await askFormula(item?.tex || "");
+    if (!tex) return;
+    try {
+      const made = await formulaItem(tex, { size: 22, color: item?.c || settings.shape.c });
+      if (!item) return this.placeItems([made]);
+      const k = (item.h / item.own.h) || 1;
+      editor.doc.replace(new Map([[item.id, { ...item, tex, own: made.own, w: made.own.w * k, h: made.own.h * k }]]));
+      editor.select([item.id]);
+    } catch (error) { toast(error.message); }
   }
 
   /** The chosen figure follows the pen until another tool is taken. */
@@ -1259,7 +1313,8 @@ export class Workspace {
       "-",
       { icon: "graph", label: "Graph of a function...", action: () => this.editGraph() },
       { icon: "table", label: "Table...", action: () => this.insertTable() },
-      { icon: "gate", label: "Circuit or logic figure...", action: () => isOpen("figures") || (this.openFigures(), this.showTools()) },
+      { icon: "formula", label: "Formula (LaTeX)...", action: () => this.editFormula() },
+      { icon: "book", label: "From the catalogue...", action: () => isOpen("figures") || (this.openFigures(), this.showTools()) },
       board && { icon: "text", label: "Section title...", action: async () => { const text = await askText("Title"); if (text) this.editor.insert([{ id: uid(), t: "title", text, size: 30, c: BLACK, x: 0, y: 0, w: 400, h: 44 }]); } },
       { icon: "element", label: "My elements...", action: () => this.elements(anchor) },
       canRecord() && !this.recorder.active && { icon: "mic", label: "Record sound", action: () => this.record() },
@@ -1654,8 +1709,11 @@ export class Workspace {
       only?.link && button("Open Link", () => this.follow(only.link), { class: "main" }),
       only?.text !== undefined && button("Edit", () => editor.editText(only)),
       only?.t === "plot" && button("Edit", () => this.editGraph(only)),
-      only?.t === "fig" && button("Label", async () => { const cap = await askText("Name or value", only.cap || "", { placeholder: "such as R1 = 4.7 k\u03a9" }); if (cap !== null) editor.alter((i) => ({ ...i, cap })); }),
-      items.every((i) => i.t === "fig") && button("Turn", () => editor.alter(turned)), only?.t === "fig" && button("Mirror", () => editor.alter((i) => ({ ...i, m: !i.m }))),
+      only?.tex && button("Edit", () => this.editFormula(only), { class: "main" }),
+      items.length > 1 && items.some((i) => isLogic(i.fig) || isElectric(i.fig)) && !isOpen("tryout") && button("Try It", () => { const ids = new Set(items.map((i) => i.id)); this.openTryout(); this.lookAtCircuit(ids); }, { class: "main" }),
+      only?.t === "fig" && only.fig && isOpen("figures") === false && button("About", () => this.openFigures(only.fig)),
+      only?.t === "fig" && !only.own && button("Label", async () => { const cap = await askText("Name or value", only.cap || "", { placeholder: "such as R1 = 4.7 k\u03a9" }); if (cap !== null) editor.alter((i) => ({ ...i, cap })); }),
+      items.every((i) => i.t === "fig" && !i.tex) && button("Turn", () => editor.alter(turned)), only?.t === "fig" && !only.own && button("Mirror", () => editor.alter((i) => ({ ...i, m: !i.m }))),
       strokes.length > 0 && canRecognize() && button("To Text", () => this.convert(strokes)),
       sound && button("Play", () => playing(this.doc.audio.find((s) => s.id === sound.a[0]), sound.a[1])),
       only && ["clip", "image"].includes(only.t) && button("Crop", () => this.crop(only)),

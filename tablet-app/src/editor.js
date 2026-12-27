@@ -2076,6 +2076,9 @@ export class Editor {
       dx = clamp(dx, -box.x, Math.max(-box.x, page.w - box.w - box.x));
       dy = clamp(dy, -box.y, Math.max(-box.y, page.h - box.h - box.y));
     }
+    // Circuits come to the grid, so that new wires fit
+    const pin = fits === 1 && items.filter((i) => isWire(i) || isPart(i)).flatMap((i) => (isWire(i) ? [i.poly[0]] : connections(i)))[0];
+    if (pin) [dx, dy] = [Math.round((pin[0] + dx) / GRID) * GRID - pin[0], Math.round((pin[1] + dy) / GRID) * GRID - pin[1]];
     const next = items.map((item) => {
       const { p, g, ...rest } = { ...moved(item, dx, dy), id: uid() };
       return page ? { ...rest, p: page.id } : rest;

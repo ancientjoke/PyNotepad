@@ -224,7 +224,7 @@ function drawFigure(ctx, item, env) {
   ctx.lineWidth = item.w0 * (f.k || 1);
   ctx.lineCap = ctx.lineJoin = "round";
   if (item.o) ctx.globalAlpha = item.o;
-  if (!item.own) ctx.stroke(pathOf(item));
+  if (!item.own || item.own.line) ctx.stroke(pathOf(item));
   if (f.f) ctx.fill(pathOf(item));
   for (const [text, x, y, size, align, bold] of f.t || []) {
     ctx.font = `${bold ? "bold " : ""}${size * at.scale}px ${FONT}`;

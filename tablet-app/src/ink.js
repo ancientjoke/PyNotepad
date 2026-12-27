@@ -355,6 +355,7 @@ export function hits(item, x, y, radius) {
     return false;
   }
   if (item.t === "alt") return false; // frames of versions are used through their buttons
+  if (item.tex) return true;
   if (item.t === "fig" && shapeOf(item)?.flat) return linesOf(item).some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) <= radius + 1);
   if (item.t !== "shape") return true;
   const reach = radius + item.w0 / 2;
