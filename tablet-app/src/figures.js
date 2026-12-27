@@ -4,18 +4,17 @@
 // t: [[text, x, y, size, align, bold]], flat: nothing can be connected }.
 // Units are those of the page; connections lie on a grid of 12, so that parts and wires meet.
 // Paths know M, L, H, V, Q, C and Z with absolute numbers, plus "O x y r" for a circle.
+//
+// They are listed here and in catalog/, by course and topic in courses.js.
 
-const line = (...p) => p.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join("");
-const box = (x, y, w, h) => `M${x} ${y}H${x + w}V${y + h}H${x}Z`;
-const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+import * as extra from "./catalog/circuits.js";
+import * as computer from "./catalog/computer.js";
+import { alu, AND, arrow, axes, back, bar, bits, block, box, coil, diamond, diode, FET, lead, line, logs, mux, OR, oval, pins, PLUS, range, round, table, two, wave, zig } from "./catalog/draw.js";
+import * as fields from "./catalog/fields.js";
+import * as maths from "./catalog/maths.js";
 
 // Digital logic --------------------------------------------------------------------------
 
-/** Inputs of a gate, spread over its height; `edge(y)` is where the body begins. */
-const pins = (n, h, edge) => range(n, (i) => { const y = n === 1 ? h / 2 : n === 2 ? [12, h - 12][i] : n === 3 ? [12, h / 2, h - 12][i] : [12, 24, 48, 60][i]; return `M0 ${y}H${edge(y)}`; }).join("");
-const AND = (h) => `M24 0H44C70 0 78 ${h * 0.3} 78 ${h / 2}C78 ${h * 0.7} 70 ${h} 44 ${h}H24Z`;
-const OR = (h) => `M20 0H38C58 0 72 ${h * 0.26} 80 ${h / 2}C72 ${h * 0.74} 58 ${h} 38 ${h}H20C33 ${h * 0.68} 33 ${h * 0.32} 20 0Z`;
-const back = (h) => (y) => { const t = y / h; return 20 + 4 * 9.75 * t * (1 - t); };
 
 function gates() {
   const all = [];
@@ -38,29 +37,8 @@ function gates() {
   return all;
 }
 
-/** A labelled box with pins: { l, r, t, b } are lists of names for its sides, ">" marks a clock. */
-function block(id, n, w, h, sides, title = "", o = {}) {
-  const [x0, y0, x1, y1] = [24, sides.t ? 24 : 0, 24 + w, (sides.t ? 24 : 0) + h], d = [box(x0, y0, w, h)], t = [], step = (list, size, i) => Math.round((size * (i + 1)) / (list.length + 1) / 12) * 12;
-  const put = (name, x, y, align) => { if (name && name !== ">") t.push([name.replace(">", ""), x, y, 11, align]); };
-  (sides.l || []).forEach((name, i, list) => { const y = y0 + (o.even ? (h * (i + 0.5)) / list.length : step(list, h, i)); d.push(`M0 ${y}H${x0}`); if (name.startsWith(">")) d.push(`M${x0} ${y - 6}L${x0 + 9} ${y}L${x0} ${y + 6}`); put(name, x0 + (name.startsWith(">") ? 13 : 5), y, "left"); });
-  (sides.r || []).forEach((name, i, list) => { const y = y0 + (o.even ? (h * (i + 0.5)) / list.length : step(list, h, i)); d.push(`M${x1} ${y}H${x1 + 24}`); put(name, x1 - 5, y, "right"); });
-  (sides.t || []).forEach((name, i, list) => { const x = x0 + step(list, w, i); d.push(`M${x} 0V${y0}`); put(name, x, y0 + 9, "center"); });
-  (sides.b || []).forEach((name, i, list) => { const x = x0 + step(list, w, i); d.push(`M${x} ${y1}V${y1 + 24}`); put(name, x, y1 - 9, "center"); });
-  title.split("\n").forEach((text, i, all) => t.push([text, x0 + w / 2, y0 + (o.at ?? (o.high ? 14 : h / 2)) + (i - (all.length - 1) / 2) * 15, o.size || 13, "center", true]));
-  return { id, n, w: w + 48, h: y1 + (sides.b ? 24 : 0), d: d.join(""), t };
-}
 
-function mux(id, n, inputs, select, reverse = false) {
-  const h = inputs * 24, w = 48, names = range(inputs, (i) => String(i)), slope = 12, L = reverse ? slope : 0, R = reverse ? 0 : slope;
-  const d = [line([24, L], [24 + w, R], [24 + w, h - R], [24, h - L]), "Z"], t = [];
-  const many = (x0, x1, x, align) => names.forEach((name, i) => { const y = 12 + i * 24; d.push(`M${x0} ${y}H${x1}`); t.push([name, x, y, 10, align]); });
-  if (reverse) { many(24 + w, 48 + w, 20 + w, "right"); d.push(`M0 ${h / 2}H24`); } else { many(0, 24, 29, "left"); d.push(`M${24 + w} ${h / 2}H${48 + w}`); }
-  d.push(`M48 ${h - slope / 2}V${h + 24}`);
-  t.push([select, 54, h + 16, 10, "left"]);
-  return { id, n, w: w + 48, h: h + 24, d: d.join(""), t };
-}
 
-const table = (id, n, columns, rows, cw, ch, texts = []) => ({ id, n, w: columns * cw, h: rows * ch, flat: true, d: box(0, 0, columns * cw, rows * ch) + range(rows - 1, (i) => `M0 ${(i + 1) * ch}H${columns * cw}`).join("") + range(columns - 1, (i) => `M${(i + 1) * cw} 0V${rows * ch}`).join(""), t: texts });
 
 function truth(inputs) {
   const names = ["A", "B", "C", "D"].slice(0, inputs), rows = 2 ** inputs;
@@ -78,7 +56,6 @@ function kmap(vars) {
   return { id: `kmap${vars}`, n: `Karnaugh map, ${vars} variables`, w: x + w, h: y + h, flat: true, d: box(x, y, w, h) + range(rows.length - 1, (i) => `M${x} ${y + c * (i + 1)}H${x + w}`).join("") + range(cols.length - 1, (i) => `M${x + c * (i + 1)} ${y}V${y + h}`).join("") + `M8 8L${x} ${y}`, t };
 }
 
-const wave = (n, half, high, low, x = 0) => { let d = `M${x} ${low}`; for (let i = 0; i < n; i++) d += `V${i % 2 ? low : high}H${x + (i + 1) * half}`; return d; };
 
 const LOGIC = [
   ...gates(),
@@ -98,15 +75,6 @@ const LOGIC = [
 
 // Circuits ----------------------------------------------------------------------------------
 
-const zig = (x, y, n = 6, s = 6, a = 8) => { let d = `M${x} ${y}L${x + s / 2} ${y - a}`; for (let i = 1; i < n; i++) d += `L${x + s / 2 + i * s} ${y + (i % 2 ? a : -a)}`; return `${d}L${x + n * s} ${y}`; };
-const coil = (x, y, n = 4, r = 6) => { let d = `M${x} ${y}`; for (let i = 0; i < n; i++) { const a = x + i * 2 * r, b = a + 2 * r; d += `C${a} ${y - r * 1.5} ${b} ${y - r * 1.5} ${b} ${y}`; } return d; };
-const lead = (w, y, a, b) => `M0 ${y}H${a}M${b} ${y}H${w}`;
-const arrow = (ax, ay, bx, by, s = 6) => { const a = Math.atan2(by - ay, bx - ax), p = (k) => `L${(bx - s * Math.cos(a + k)).toFixed(1)} ${(by - s * Math.sin(a + k)).toFixed(1)}`; return `M${ax} ${ay}L${bx} ${by}M${bx} ${by}${p(0.5)}M${bx} ${by}${p(-0.5)}`; };
-const two = (id, n, d, o = {}) => ({ id, n, w: 72, h: o.h || 24, d, ...o });
-const round = (id, n, inside, o = {}) => ({ id, n, w: 48, h: 96, d: `O24 48 20M24 0V28M24 68V96${inside}`, ...o });
-const diamond = (id, n, inside, o = {}) => ({ id, n, w: 48, h: 96, d: `M24 24L46 48L24 72L2 48ZM24 0V24M24 72V96${inside}`, ...o });
-const PLUS = "M24 34V42M20 38H28M20 60H28", bar = (y = 12) => `M46 ${y - 9}V${y + 9}`, diode = (y = 12) => `M26 ${y - 9}L46 ${y}L26 ${y + 9}Z${lead(72, y, 26, 46)}`;
-const FET = "M0 36H20M20 22V50M26 20V28M26 32V40M26 44V52M26 24H48V0M26 48H48V72M26 36H48V48";
 
 const CIRCUIT = [
   two("res", "Resistor", lead(72, 12, 18, 54) + zig(18, 12)), two("resiec", "Resistor (IEC)", lead(72, 12, 18, 54) + box(18, 5, 36, 14)), two("resvar", "Variable resistor", lead(72, 24, 18, 54) + zig(18, 24) + arrow(22, 36, 50, 9), { h: 36 }), two("pot", "Potentiometer", lead(72, 24, 18, 54) + zig(18, 24) + arrow(36, 0, 36, 14), { h: 36 }),
@@ -128,22 +96,7 @@ const CIRCUIT = [
 
 // Computer architecture --------------------------------------------------------------------------
 
-/** Instruction formats: [[name, bits], ...], the highest bit on the left. */
-function bits(id, n, fields, unit = 15) {
-  const total = fields.reduce((sum, [, b]) => sum + b, 0), t = [], d = [box(0, 16, total * unit, 30)];
-  let at = 0;
-  for (const [name, b] of fields) {
-    const x = at * unit, w = b * unit, high = total - at - 1, low = high - b + 1;
-    if (at) d.push(`M${x} 16V46`);
-    t.push([name, x + w / 2, 31, name.length * 6.4 > w ? 8.5 : 12, "center", true], [String(high), x + (b > 1 ? 3 : w / 2), 8, 9, b > 1 ? "left" : "center"], [`${b} bit`, x + w / 2, 55, 9, "center"]);
-    if (b > 1) t.push([String(low), x + w - 3, 8, 9, "right"]);
-    at += b;
-  }
-  return { id, n, w: total * unit, h: 62, flat: true, d: d.join(""), t };
-}
 
-const alu = (id, n, w, h, pin, texts) => ({ id, n, w: w + 48, h: h + (texts.op ? 24 : 0), d: `M24 0L${24 + w} ${h * 0.24}V${h * 0.76}L24 ${h}V${h * 0.62}L${24 + w * 0.22} ${h / 2}L24 ${h * 0.38}ZM0 ${pin}H24M0 ${h - pin}H24M${24 + w} ${h / 2}H${48 + w}${texts.op ? `M${24 + w / 2} ${h * 0.88}V${h + 24}` : ""}`, t: [[texts.name, 24 + w * 0.6, h / 2, 13, "center", true], ...(texts.op ? [["op", 30 + w / 2, h + 16, 10, "left"]] : [])] });
-const oval = (id, n, text, w = 72, h = 96) => ({ id, n, w: w + 48, h, d: `M24 ${h / 2}C24 ${-h * 0.17} ${24 + w} ${-h * 0.17} ${24 + w} ${h / 2}C${24 + w} ${h * 1.17} 24 ${h * 1.17} 24 ${h / 2}M0 ${h / 2}H24M${24 + w} ${h / 2}H${48 + w}`, t: text.split("\n").map((line_, i, all) => [line_, 24 + w / 2, h / 2 + (i - (all.length - 1) / 2) * 15, 12, "center", true]) });
 
 const COMPUTER = [
   alu("alu", "ALU", 72, 120, 24, { name: "ALU", op: true }), alu("adder", "Adder", 48, 72, 12, { name: "+" }), block("pc", "Program counter", 48, 84, { l: [""], r: [""] }, "PC"),
@@ -163,8 +116,6 @@ const COMPUTER = [
 
 // Diagrams ---------------------------------------------------------------------------------------
 
-const axes = (id, n, w, h, x, y, names, more = "") => ({ id, n, w, h, d: arrow(0, y, w, y, 8) + arrow(x, h, x, 0, 8) + more, t: [[names[0], w - 4, y + 12, 13, "right"], [names[1], x + 8, 8, 13, "left"]] });
-const logs = (x0, y0, w, h, decades) => range(decades, (d) => range(9, (i) => { const x = x0 + (w * (d + Math.log10(i + 1))) / decades; return `M${x.toFixed(1)} ${y0}V${y0 + h}`; }).join("")).join("");
 const DIAGRAMS = [
   axes("plane", "Phasors (complex plane)", 240, 240, 120, 120, ["Re", "Im"], "O120 120 72"), axes("time", "Signal over time", 288, 168, 24, 84, ["t", "v(t)"]), axes("sine", "Sine wave", 288, 168, 24, 84, ["t", "v(t)"], range(2, (i) => { const x = 24 + i * 120; return `M${x} 84C${x + 22} 4 ${x + 38} 4 ${x + 60} 84C${x + 82} 164 ${x + 98} 164 ${x + 120} 84`; }).join("")), axes("iv", "Characteristic I(V)", 240, 240, 120, 120, ["V", "I"]),
   { id: "bode", n: "Bode plot", k: 0.45, w: 360, h: 276, d: [0, 144].map((y) => box(36, y + 6, 324, 120) + range(5, (i) => `M36 ${y + 26 + i * 20}H360`).join("") + logs(36, y + 6, 324, 120, 4)).join(""), t: [["dB", 18, 66, 12, "center"], ["\u03c6", 18, 210, 13, "center"], ["\u03c9", 352, 272, 12, "right"]] },
@@ -174,7 +125,7 @@ const DIAGRAMS = [
   ...[["start", "Start or end", "M20 0H100C126 0 126 48 100 48H20C-6 48 -6 0 20 0Z", 120, 48], ["process", "Process", box(0, 0, 120, 48), 120, 48], ["decision", "Decision", "M60 0L120 36L60 72L0 36Z", 120, 72], ["io", "Input or output", "M18 0H120L102 48H0Z", 120, 48]].map(([id, n, d, w, h]) => ({ id, n, w, h, d, t: [] })),
 ].map((f) => ({ ...f, g: "Diagrams", flat: !["thev", "norton", "twoport"].includes(f.id) }));
 
-export const FIGURES = [...LOGIC, ...CIRCUIT, ...COMPUTER, ...DIAGRAMS];
+export const FIGURES = [...LOGIC, ...computer.LOGIC, ...computer.NUMBERS, ...computer.SEQUENTIAL, ...CIRCUIT, ...extra.CIRCUIT, ...COMPUTER, ...computer.COMPUTER, ...fields.FIELDS, ...fields.MACHINES, ...fields.AC, ...maths.SURFACES, ...maths.PLANE, ...DIAGRAMS, ...extra.CURVES];
 export const GROUPS = [...new Set(FIGURES.map((f) => f.g))];
 const BY_ID = new Map(FIGURES.map((f) => [f.id, f]));
 export const figure = (id) => BY_ID.get(id);

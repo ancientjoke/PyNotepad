@@ -393,15 +393,16 @@ function pinsOf(f) {
   if (found) return found;
   pins.set(f.id, (found = []));
   let [x, y] = [0, 0], start = 0;
-  for (const [c, ...v] of commands(f.d)) {
+  const list = commands(f.d);
+  list.forEach(([c, ...v], i) => {
     if (c === "M") start = found.length;
     if (c === "Z") found.length = start; // an outline, not a line that ends
-    if (c === "Z" || c === "O") continue;
-    const [px, py] = [x, y];
+    if (c === "Z" || c === "O") return;
+    const [px, py] = [x, y], first = list[i - 1]?.[0] === "M", last = !list[i + 1] || "MO".includes(list[i + 1][0]); // corners are no ends
     [x, y] = c === "H" ? [v[0], y] : c === "V" ? [x, v[0]] : v.slice(-2);
-    if (c === "H") for (const end of [px, x]) if (end === 0 || end === f.w) found.push([end, y]);
-    if (c === "V") for (const end of [py, y]) if (end === 0 || end === f.h) found.push([x, end]);
-  }
+    if (c === "H") for (const [end, is] of [[px, first], [x, last]]) if (is && (end === 0 || end === f.w)) found.push([end, y]);
+    if (c === "V") for (const [end, is] of [[py, first], [y, last]]) if (is && (end === 0 || end === f.h)) found.push([x, end]);
+  });
   return found;
 }
 

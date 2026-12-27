@@ -1,5 +1,6 @@
 // Starts the app and connects library, workspace, storage and tablet.
 
+import { groupOf } from "./tabs.js";
 import { Doc, newContent } from "./doc.js";
 import { uid, union } from "./geometry.js";
 import { boundsOf, moved } from "./ink.js";
@@ -188,6 +189,7 @@ class App {
     for (const pane of this.workspace.panes) {
       for (const id of [pane.editor.doc?.meta.id, ...pane.stack.map((s) => s.id)]) if (id) used.add(id);
     }
+    for (const id of [...used]) groupOf(id).slice(0, 8).forEach((other) => used.add(other)); // to switch without waiting
     for (const id of [...used]) for (const item of this.open_.get(id)?.doc.items || []) if (item.doc) used.add(item.doc);
     for (const [id, entry] of [...this.open_]) {
       if (used.has(id) || entry.busy) continue;
@@ -254,10 +256,18 @@ class App {
   }
 
   async create(kind, folder = "") {
-    const title = await this.freeTitle(kind === "board" ? "Whiteboard" : "Notebook");
-    const doc = await store.create(kind, title, newContent(kind, settings.paper), { folder, unnamed: true });
-    await this.open(doc.id);
+    await this.open(await this.makeNote(kind, folder));
     return this.workspace;
+  }
+
+  /** A new empty note. Resolves to its id. */
+  async makeNote(kind, folder = "") {
+    const title = await this.freeTitle(kind === "board" ? "Whiteboard" : "Notebook");
+    return (await store.create(kind, title, newContent(kind, settings.paper), { folder, unnamed: true })).id;
+  }
+
+  allNotes() {
+    return store.docs();
   }
 
   async open(id, { from } = {}) {
@@ -372,7 +382,10 @@ class App {
     if (!workspace.editor || !before) return this.open(id); // went back to the library in the meantime
     workspace.editor.finishText();
     workspace.active.stack = [];
+    const group = groupOf(before.meta.id), way = group.indexOf(id) - group.indexOf(before.meta.id);
     workspace.open(doc);
+    this.rememberPlace();
+    if (settings.motion && group.includes(id)) workspace.editor.host.animate([{ opacity: 0.4, transform: `translateX(${way < 0 ? -26 : 26}px)` }, { opacity: 1, transform: "none" }], { duration: 150, easing: "ease-out" });
     this.makeThumb(before).catch(() => {});
   }
 

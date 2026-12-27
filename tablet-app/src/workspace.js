@@ -1,5 +1,6 @@
 // The writing screen: toolbars and one or two documents side by side.
 
+import { beside, groupOf, leave, tabStrip } from "./tabs.js";
 import { arranged, cutOut, grouped } from "./clips.js";
 import { Doc, PAPERS } from "./doc.js";
 import { Editor } from "./editor.js";
@@ -1024,7 +1025,7 @@ export class Workspace {
     this.redoButton = iconButton("redo", "Redo", () => this.doc?.redo(), { disabled: !doc.redoStack.length });
     this.left.replaceChildren(...[
       iconButton(parent ? "back" : "home", parent ? `Back to ${parent}` : "Back", () => this.app.back()), !doc.isBoard && iconButton("side", "Pages", () => this.togglePages(), { class: this.panel.hidden ? "" : "on" }),
-      button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" }), ...this.stepButtons(paper), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
+      this.names(doc, paper && !isPaper), ...this.stepButtons(paper), iconButton("search", "Find", (e) => this.find(e.currentTarget)),
     ].filter(Boolean));
     this.right.replaceChildren(...[
       paper && !isPaper && iconButton("check", doc.meta.state === "done" ? "Question Is Done" : "Mark as Done", () => this.app.setState(doc.meta.id, doc.meta.state === "done" ? "" : "done"), { class: doc.meta.state === "done" ? "on finished" : "", "aria-pressed": String(doc.meta.state === "done") }),
@@ -1046,7 +1047,28 @@ export class Workspace {
     this.showMap();
     this.root.style.setProperty("--below", `${this.top.offsetTop + this.top.offsetHeight + 8}px`);
     this.arrange();
+    this.makeRoom();
     this.editor.tellPen();
+  }
+
+  /** The name of the note, and beside it the notes that belong to it. */
+  names(doc, alone) {
+    const name = button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" });
+    if (alone) return name;
+    const wide = this.root.clientWidth || innerWidth, free = this.layout ? 360 : wide > 1180 ? wide - (this.toolsWide || 680) - 150 : wide - 230;
+    return tabStrip(this.app, doc, { name, show: () => this.doc && this.showToolsSoon(), side: (id) => this.openSide(id), room: Math.max(2, Math.floor((free - 90) / 124)) });
+  }
+
+  showToolsSoon() {
+    this.toolsSoon ??= requestAnimationFrame(() => { this.toolsSoon = null; if (!this.root.hidden) this.showTools(); });
+  }
+
+  /** The tools are in the middle, unless the names need that place. */
+  makeRoom() {
+    const { tools, left, right, root } = this, wide = root.clientWidth, own = tools.offsetWidth, middle = (wide - own) / 2;
+    this.toolsWide = own;
+    const by = this.layout || wide <= 1180 ? 0 : Math.max(0, Math.min(left.offsetLeft + left.offsetWidth + 8 - middle, middle - right.offsetWidth - 14));
+    tools.style.transform = by ? `translateX(${Math.round(by)}px)` : "";
   }
 
   setColumns(count) {
@@ -1102,8 +1124,9 @@ export class Workspace {
     const own = new Set(this.panes.map((p) => p.editor.doc.meta.id)), recent = (await store.docs()).filter((d) => !d.deleted && !d.exam && !own.has(d.id)).sort((a, b) => b.modified - a.modified).slice(0, 6);
     menu(anchor, [
       { icon: "pen", label: "Rename...", action: () => this.rename() }, { icon: "star", label: this.doc.meta.fav ? "Remove from Favorites" : "Add to Favorites", action: () => this.app.updateMeta(this.doc.meta.id, { fav: !this.doc.meta.fav }) },
+      groupOf(this.doc.meta.id).length > 1 && { icon: "close", label: "Take Out of This Group", action: () => { leave(this.doc.meta.id); this.showTools(); } },
       recent.length > 0 && "-", ...recent.map((d) => ({ icon: d.kind, label: d.title, action: () => this.app.switchTo(d.id) })),
-    ]);
+    ].filter(Boolean));
   }
 
   async rename() {
@@ -1763,6 +1786,7 @@ export class Workspace {
     if (this.root.hidden || !this.doc || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || document.querySelector(".cover, .picker")) return;
     const { editor, doc } = this, key = event.key.toLowerCase(), control = event.ctrlKey || event.metaKey;
     const actions = control ? {
+      ...Object.fromEntries([["tab", event.shiftKey ? -1 : 1], ["pagedown", 1], ["pageup", -1]].map(([k, step]) => [k, () => { const next = beside(doc.meta.id, step); if (next) this.app.switchTo(next); }])),
       z: () => (event.shiftKey ? doc.redo() : doc.undo()), y: () => doc.redo(), d: () => editor.duplicate(), f: () => this.find(this.top),
       c: () => { clipboard = editor.selected(); }, x: () => { clipboard = editor.selected(); editor.deleteSelection(); },
       v: () => clipboard.length && editor.insert(clipboard), a: () => this.selectAll(),

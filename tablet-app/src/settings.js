@@ -30,6 +30,7 @@ const DEFAULTS = {
   map: true, // small overview of a whiteboard
   windows: {}, // where calculator and figures were
   sides: {}, // PDF beside a note: { note: { id, open } }
+  groups: [], // notes that stand beside each other: [[id, id], ...]
   lastSide: null,
   sideWidth: 46, // percent
   recentFigures: [], favoriteFigures: [],
