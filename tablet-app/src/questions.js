@@ -8,6 +8,8 @@ const QUESTION = /^(?:question|quest\.?|q|exercise|ex\.?|problem|task|aufgabe|fr
 // so a solution needs a number with nothing but a mark after it, a colon, or a line of its own.
 const WORD = "(?:model |sample |suggested )?(?:solution|answer|l\u00f6sung|rozwi\u0105zanie|odpowied\u017a|respuesta|soluzione)";
 const SOLUTION = new RegExp(`^${WORD}(?: (?:to|for|zu))?(?: (?:question|exercise|problem|aufgabe|zadanie|q))?\\s*\\.?\\s*#?\\s*(\\d{1,3})\\s*(?:$|[:.)(\u2013-])`, "i");
+// "Solution 3 Slope fields" could also be a sentence: it counts if the numbers go 1, 2, 3 ...
+const SOLUTION_TITLED = /^(?:solution|answer|l\u00f6sung|rozwi\u0105zanie|soluzione)\s+#?(\d{1,3})\s+\S/i;
 const SOLUTION_ALONE = new RegExp(`^${WORD}\\s*(?:$|:)|^(?:solution|l\u00f6sung|rozwi\u0105zanie|soluzione)\\.\\s`, "i");
 const SOLUTIONS = /^(?:(?:model|sample|suggested|worked)\s+)?(?:solutions|answers|answer key|marking (?:guide|scheme|key)|l\u00f6sungen|rozwi\u0105zania|odpowiedzi|respuestas|soluzioni)(?:\s+(?:to|for|zu)\b.{0,40}[^.])?\s*:?$/i;
 const HEADING = /^\P{Ll}/u; // "question 3 shows" in the middle of a sentence is no heading
@@ -25,6 +27,7 @@ function signs(pages) {
       const heading = HEADING.test(text), question = heading && text.match(QUESTION), solution = heading && text.match(SOLUTION), plain = text.match(PLAIN);
       if (heading && SOLUTIONS.test(text)) found.push({ kind: "all", page, y });
       else if (solution || (heading && SOLUTION_ALONE.test(text))) found.push({ kind: "s", number: solution ? Number(solution[1]) : null, page, y });
+      else if (heading && SOLUTION_TITLED.test(text)) found.push({ kind: "titled", number: Number(text.match(SOLUTION_TITLED)[1]), page, y });
       else if (question) found.push({ kind: "q", number: Number(question[1]), page, y });
       else if (plain && x < margin + 12) found.push({ kind: "plain", number: Number(plain[1]), page, y });
     }
@@ -47,6 +50,8 @@ function run(candidates, named) {
   }
   return best.length > 1 ? best : rising;
 }
+
+const inOrder = (list) => list.reduce((row, next) => (next.number === (row.length ? row[row.length - 1].number + 1 : 1) ? [...row, next] : row), []);
 
 function areas(pages, start, end) {
   const result = [], last = end?.page ?? pages.length - 1;
@@ -79,7 +84,8 @@ export function findQuestions(pages) {
 export function findSolutions(pages, same = false) {
   const all = signs(pages);
   if (!same) {
-    const named = run(all, "s");
+    const named = run(all, "s"), titled = inOrder(all.filter((s) => s.kind === "titled" || (s.kind === "s" && s.number)));
+    if (titled.length > 2 && titled.length > named.filter((s) => s.kind === "s").length) return until(pages, titled, []);
     return until(pages, named.length > 1 && named[0].kind === "s" ? named : run(all, "q"), []);
   }
   const { starts, end } = split(all), between = all.filter((s) => s.kind === "s" && starts.length && before(starts[0], s) && (!end || before(s, end)));

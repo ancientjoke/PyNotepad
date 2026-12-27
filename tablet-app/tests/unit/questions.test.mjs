@@ -50,3 +50,11 @@ test("nothing to find", () => {
   assert.deepEqual(findSolutions(pages([["1. First", 100], ["2. Second", 300]]), true), []);
   assert.deepEqual(findQuestions(pages([])), []);
 });
+
+test("solutions whose headings have a title", () => {
+  const line = (text, y) => ({ x: 50, y, w: 300, h: 14, text }), pages = [
+    { w: 595, h: 842, lines: [line("Solution 1 1.1-1, What an ODE is", 60), line("Solution 7 would be wrong here", 100), line("Answer. third order", 200), line("Solution 2 1.1-2, What an ODE is", 300), line("1.5 is the slope", 340)] },
+    { w: 595, h: 842, lines: [line("x = 3", 80), line("Solution 3 1.2-1, Slope fields", 400)] },
+  ];
+  assert.deepEqual(findSolutions(pages).map((s) => [s.name, s.areas.length]), [["1", 1], ["2", 2], ["3", 1]]);
+});

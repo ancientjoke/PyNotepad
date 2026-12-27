@@ -199,7 +199,7 @@ export function pocket(insert, others) {
       const paint = () => { line.draw(input); state.line = line.row; if (!failed) hint.replaceChildren(); };
       const fill = () => {
         list.replaceChildren(...state.history.filter((e) => (e.app || "calc") === state.app).map(entry));
-        if (!list.childElementCount) list.append(h("p", { class: "info" }, { complex: "Enter numbers as 3+4i, or 2\u222060 with SHIFT.", vector: "Fill VctA to VctD, then calculate with them. They are in CATALOG.", stat: "The values of your data are in CATALOG, Statistics." }[state.app] || "Write as on paper. Tap a result to use it, hold it for more."));
+        if (!list.childElementCount) list.append(h("p", { class: "info" }, { complex: "Enter numbers as 3+4i, or 2\u222060 with SHIFT.", vector: "Fill VctA to VctD, then calculate with them. They are in CATALOG.", stat: "The values of your data are in CATALOG, Statistics." }[state.app] || "Write as on paper. Tap a result to use it or to show it in another form, tap the line above it to change it."));
         list.scrollTop = list.scrollHeight;
       };
       const entry = (e) => {

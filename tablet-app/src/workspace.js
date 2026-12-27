@@ -569,7 +569,7 @@ export class Workspace {
     parts.hidden = !this.partsShown;
     if (!parts.hidden) {
       const { stamp, tool } = this.editor, chosen = tool === "stamp" ? stamp?.fig : null, box = this.active.host.getBoundingClientRect(), root = this.root.getBoundingClientRect();
-      Object.assign(parts.style, settings.partsRight ? { left: "auto", right: `${root.right - box.right + 10}px` } : { right: "auto", left: `${box.left - root.left + this.partsLeft + 10}px` }, { bottom: this.map.hidden || settings.partsRight ? "66px" : "186px" });
+      Object.assign(parts.style, settings.partsRight ? { left: "auto", right: `${root.right - box.right + 10}px` } : { right: "auto", left: `${box.left - root.left + this.partsLeft + 10}px` }, { bottom: this.map.hidden || settings.partsRight ? "66px" : "186px", top: this.panes.length > 1 ? `${box.top - root.top + 8}px` : "" });
       const group = settings.partsGroup, key = `${group} ${settings.theme} ${settings.favoriteFigures} ${group === "Mine" ? settings.recentFigures : ""}`;
       if (this.partsKey !== key) {
         this.partsKey = key;

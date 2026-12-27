@@ -14,15 +14,16 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 
 **Write**
 - Android itself draws the line under the pen, before the page gets to it. If that causes trouble on your tablet, switch off *Settings > Fastest pen*.
-- Lines are smoothed while you write and stay exactly as they were drawn. In the settings you choose how much, and how firmly you press.
-- Ballpoint, fountain pen, brush and pencil, with pressure. The palm is ignored while the pen is in use.
+- A line stays exactly where the pen was. Nothing is smoothed or straightened unless you switch it on: *Pen Options* (the sliders in the second row) or *Settings > Adjustments to what I draw* have smoothing, clean shapes, and a marker that follows the text of PDFs.
+- Ballpoint, fountain pen, brush, pencil, fineliner, calligraphy and dashed pen. *Pen Options* sets width, opacity and how much pressure matters, with a line that shows the result. The palm is ignored while the pen is in use.
 - While you write, the recognized text appears above the line. Tap it if a word was misread. Tap your writing twice to turn it into text.
-- In PDFs, the marker and covers follow the lines of text.
+- Covers follow the lines of text in PDFs; the marker does too if you switch it on.
 - *Make Room* pushes everything below apart, or closes a gap.
 - The second row of the toolbar has the options of the tool. The arrow hides it, the eye hides everything but the page.
-- Hold the pen still at the end of a line, circle, triangle or rectangle to get a clean shape.
-- Scribble over something to delete it. Tap with two fingers to undo, with three to redo.
-- Marker (with a straight mode), two kinds of eraser, lasso, shapes, axes, typed text, checklists, sticky notes, a pointer for presenting.
+- With *Hold still for a clean shape* switched on, holding the pen at the end of a line, circle, triangle or rectangle cleans it up.
+- Scribble over writing, typed text or a part to delete it: a zigzag along a word or back and forth, in any direction. Tap with two fingers to undo, with three to redo.
+- *Lasso Select*: draw around things, what will be selected lights up while you draw. *Add More* takes several places one after the other.
+- Marker (with a straight mode), two kinds of eraser, shapes, axes, typed text, checklists, sticky notes, a pointer for presenting.
 - Paper: lined, narrow, grid, dots, blank, Cornell, music, week planner.
 
 **Notes from Nebo**
@@ -33,9 +34,11 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 
 **Circuits and computer architecture**
 - *Figures* (bottom right) has 143 symbols and diagrams: gates, flip-flops, multiplexers, resistors to op-amps, ALU, register file, RISC-V and MIPS formats, Karnaugh maps, truth tables, timing and Bode diagrams. Choose one, then tap where you want it.
-- *Wire* connects pins. Wires keep to the grid and get a dot where they meet.
+- *Circuit* opens a panel at the side with parts and gates, so that one hand chooses and the other one draws (it can move to the right side). Tap to place a part, or drag to draw it with its wires, from one pin to the other. Over a wire, a part turns by itself and cuts the wire.
+- Drag from a pin for a wire: corners that you draw stay, a straight drag finds its own way. Move a part and its wires come along. Dots where wires meet come and go by themselves.
 - Select a figure to turn, mirror or label it (`R1 = 4.7 kΩ`).
-- The calculator knows `4.7k`, `2.2k || 1.2k`, `10∠30 / (3+4j)` and names such as `R1 = 800`. *Bits* shows a number as hex, binary, signed, unsigned and floating point, from 8 to 64 bits.
+- The calculator has apps like a school calculator: *Calculate* with fractions, roots and powers as on paper and exact results, *Statistics* with regressions, *Distribution*, *Table* for f(x) and g(x), *Complex* and *Vector*. Tap a result to show it as a decimal number, in prime factors, with an engineering exponent or in degrees, minutes and seconds.
+- Its *Engineering* app knows `4.7k`, `2.2k || 1.2k`, `10∠30 / (3+4j)` and names such as `R1 = 800`. *Bits* shows a number as hex, binary, signed, unsigned and floating point, from 8 to 64 bits.
 
 **Finding your way**
 - Bookmarks at the right side: *+* keeps the page, or the place on a whiteboard.
@@ -67,6 +70,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - Dark by default; *More > Dark Mode* switches to light. Files that you save or share stay white.
 - Tap the title for the notes that you used last.
 - *More > Gestures* lists everything you can do with the pen and your fingers.
+- The first button at the bottom left puts a PDF on the left side of the screen and takes it away again. Every note remembers its PDF. Drag the bar between them to change the width.
 - Two documents side by side, collections, notebook covers, favorites, trash, dark pages.
 - Save or share as PDF, picture or text. In other apps, share a PDF to Notepad+++.
 
@@ -92,7 +96,8 @@ Android only accepts an update that is signed with the same key as the installed
 |---|---|
 | Drawing, erasing, shapes | `src/ink.js`, `src/editor.js` |
 | Painting | `src/render.js`, `src/pdf.js`, `src/atlas.js` |
-| Figures, calculator | `src/figures.js`, `src/calc.js`, `src/gadgets.js` |
+| Figures and circuits | `src/figures.js`, `src/circuit.js` |
+| Calculator: numbers, display, screens | `src/scientific.js`, `src/exact.js`, `src/natural.js`, `src/pocket.js`, `src/calc.js`, `src/gadgets.js` |
 | Import from Nebo, SVG | `src/nebo.js`, `src/svg.js` |
 | Pieces of PDFs | `src/clips.js`, `src/picker.js` |
 | Exam practice | `src/questions.js`, `src/exampicker.js`, `src/exam.js` |
