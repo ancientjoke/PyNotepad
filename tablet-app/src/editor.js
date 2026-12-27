@@ -5,7 +5,7 @@ import {
   boundsOf, CALM, paintedBounds, centerPath, connections, eraseFrom, hits, isStroke, moved, opacityOf, penPath, pointsOf, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
 } from "./ink.js";
 import { connect, dots, follow, inline, isPart, isWire, jointNear, guides, isBlock, lined, nextName, nextTo, route, segmentAt, sidesOf, slid, tidy, twoPins, wireOf, within } from "./circuit.js";
-import { knownLines, onPdfPicture } from "./pdf.js";
+import { flyBy, knownLines, onPdfPicture } from "./pdf.js";
 import { figure, GRID, newFigure } from "./figures.js";
 import { nativePen } from "./shell.js";
 import { changedItems } from "./atlas.js";
@@ -45,14 +45,16 @@ export class Editor {
     this.live = this.canvas("live");
     this.tip = this.canvas("live"); // the end of the line, and where the pen will be in a moment
     this.used = false;
+    this.liveBox = null; // the part of the upper layers that is in use, if it is known: [x, y, w, h]
     this.still = document.createElement("canvas"); // the last sharp picture, while zooming stretches it
     this.still.ctx = this.still.getContext("2d", { alpha: false });
     this.stillView = null;
     this.snapView = null; // the view in pixels for which `base` is painted and sharp
     this.dirty = []; // world rectangles that have to be painted again
+    this.rough = []; // world rectangles that are shown scaled and get sharp one after the other
     this.cost = 0;
     this.lastPen = -1e9;
-    this.stopListening = [onPdfPicture(() => this.redraw()), onImage(() => this.redraw())];
+    this.stopListening = [onPdfPicture((ref) => this.pictureCame(ref)), onImage(() => this.redraw())];
     this.resizer = new ResizeObserver(() => this.resize());
     this.resizer.observe(host);
     this.listen();
@@ -112,7 +114,7 @@ export class Editor {
     if (!this.doc || this.doc.isBoard || !this.width) return;
     const widest = this.doc.extent().w, scale = clamp((this.span.w - 24) / widest, this.least, 2.2), from = (this.top - this.view.y) / this.view.scale;
     this.view = this.limited({ scale, x: this.span.middle - (widest / 2) * scale, y: this.top - from * scale });
-    this.redraw();
+    this.soon();
   }
 
   resize() {
@@ -219,6 +221,9 @@ export class Editor {
       return;
     }
     this.goal = { ...target };
+    // To a page far away: straight into its neighbourhood, and only the rest of the way is shown
+    const way = target.y - this.view.y, far = !this.doc.isBoard && target.scale === this.view.scale && Math.abs(way) > this.height * 3;
+    if (far) this.view = { ...target, y: target.y - Math.sign(way) * this.height * 0.9 };
     const from = { ...this.view }, start = performance.now();
     const center = [this.width / 2, this.height / 2];
     const at = (v) => [(center[0] - v.x) / v.scale, (center[1] - v.y) / v.scale];
@@ -232,12 +237,16 @@ export class Editor {
       const scale = 1 / width;
       this.view = { scale, x: center[0] - (ax + (bx - ax) * way) * scale, y: center[1] - (ay + (by - ay) * way) * scale };
       if (t < 1) {
+        flyBy(!far);
         this.quick();
+        const missed = flyBy(false);
+        this.flown ||= missed;
         this.gliding = requestAnimationFrame(frame);
       } else {
         this.view = { ...target };
         this.goal = null;
-        this.redraw();
+        if (this.flown) this.redraw(); else this.rest();
+        this.flown = false;
         done?.();
       }
     };
@@ -310,6 +319,7 @@ export class Editor {
       if (areas.reduce((sum, a) => sum + a.w * a.h, 0) > width * height * 1.2) areas = all;
     }
     this.dirty = [];
+    if (areas === all) this.rough = [];
     for (const area of areas) drawScene(ctx, this.doc, view, width, height, { ...this.env, area });
     this.snapView = view;
     this.stillView = null;
@@ -320,6 +330,61 @@ export class Editor {
     this.placeGuide();
     if (areas === all) this.cost = this.painted - start;
     this.events.view?.();
+    if (this.rough.length) this.sharpen();
+  }
+
+  /**
+   * The view has stopped after zooming. What is seen is the scaled picture; it gets sharp in
+   * blocks, a few with each frame, so that even a full page does not hold up the next touch.
+   */
+  rest() {
+    const from = this.stillView || this.snapView;
+    if (!from || this.cost < 24 || this.dirty.length) return this.redraw();
+    const view = this.pixelView();
+    if (from.scale !== view.scale) this.stretch();
+    else if (this.stillView === null) return this.soon();
+    const { width, height } = this.base, side = 384, blocks = [];
+    for (let y = 0; y < height; y += side) for (let x = 0; x < width; x += side) blocks.push([Math.hypot(x + side / 2 - width / 2, y + side / 2 - height / 2), { x: (x - view.x) / view.scale, y: (y - view.y) / view.scale, w: side / view.scale, h: side / view.scale }]);
+    this.rough = blocks.sort((a, b) => a[0] - b[0]).map(([, box]) => box);
+    this.snapView = view;
+    this.stillView = null;
+    this.painted = performance.now();
+    this.drawOverlay();
+    this.placeFrames();
+    this.placeGuide();
+    this.events.view?.();
+    this.tellPen();
+    this.sharpen();
+  }
+
+  sharpen() {
+    this.sharpening ??= requestAnimationFrame(() => {
+      this.sharpening = null;
+      const view = this.snapView, start = performance.now();
+      if (!view || !this.doc || !this.rough.length) return;
+      const { ctx, width, height } = this.base;
+      // Not while the pen draws, and not while the picture moves
+      while (this.rough.length && this.action?.type !== "draw" && performance.now() - start < 9) {
+        const box = this.rough.shift(), x = Math.max(0, Math.round(box.x * view.scale + view.x)), y = Math.max(0, Math.round(box.y * view.scale + view.y));
+        const w = Math.min(width, Math.round((box.x + box.w) * view.scale + view.x)) - x, h = Math.min(height, Math.round((box.y + box.h) * view.scale + view.y)) - y;
+        if (w > 0 && h > 0) drawScene(ctx, this.doc, view, width, height, { ...this.env, area: { x, y, w, h } });
+      }
+      if (this.rough.length) this.sharpen();
+    });
+  }
+
+  /** A page of a PDF can be shown now, or sharper than before. */
+  pictureCame(ref) {
+    if (!this.doc) return;
+    const same = (i) => i.file === ref.file && i.page === ref.page, boxes = [];
+    for (const page of this.doc.pages) if (page.pdf && same(page.pdf)) boxes.push(this.doc.rects.get(page.id));
+    for (const kind of ["clip", "pdf"]) for (const item of this.doc.atlas.of(kind)) if (kind === "pdf" || same(item)) boxes.push(this.doc.worldBounds(item));
+    if (boxes.length) this.repaint(boxes);
+  }
+
+  /** Paint again where some items are. */
+  repaintItems(items) {
+    this.repaint(items.map((i) => { const b = paintedBounds(i), o = this.doc.origin(i.p); return { ...b, x: b.x + o.x, y: b.y + o.y }; }));
   }
 
   stretch() {
@@ -330,6 +395,7 @@ export class Editor {
       this.stillView = this.snapView;
     }
     this.snapView = null; // what is shown now is not sharp
+    this.rough = [];
     const old = this.stillView, zoom = view.scale / old.scale;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = background(this.doc, this.env);
@@ -341,7 +407,10 @@ export class Editor {
   /** While zooming, stretch the last picture and paint properly when there is time. */
   quick() {
     const { scale } = this.pixelView(), before = this.stillView || this.snapView;
-    if (!before || before.scale === scale || performance.now() - this.painted > Math.max(120, this.cost * 4)) return this.paint();
+    if (!before || before.scale === scale) return this.paint();
+    const zoom = scale / before.scale, late = performance.now() - this.painted;
+    // In a full document only if the picture got too coarse, or too small for the screen
+    if (late > 120 && (this.cost < 14 || ((zoom < 0.55 || zoom > 3) && late > this.cost * 6))) return this.paint();
     this.stretch();
     this.placeFrames();
     this.placeGuide();
@@ -375,11 +444,13 @@ export class Editor {
 
   clearLive() {
     if (!this.used) return;
+    const box = this.liveBox;
+    this.liveBox = null;
     this.used = false;
     this.live.style.opacity = this.tip.style.opacity = "";
     for (const canvas of [this.live, this.tip]) {
       canvas.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      canvas.ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (box) canvas.ctx.clearRect(...box); else canvas.ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
   }
 
@@ -452,7 +523,7 @@ export class Editor {
     const changed = changedItems(items, doc.items);
     // Everything, if only the order changed, a lot did, or a title that is larger than its place
     if (!changed.length || changed.length > DIFFERENT || changed.some((i) => i.t === "title")) return this.redraw();
-    this.repaint(changed.map((i) => { const b = paintedBounds(i), o = doc.origin(i.p); return { ...b, x: b.x + o.x, y: b.y + o.y }; }));
+    this.repaintItems(changed);
   }
 
   // Selection --------------------------------------------------------------------------
@@ -747,7 +818,7 @@ export class Editor {
       if (fingers === 2) this.events.gesture?.("undo", this.doc.undo());
       else if (fingers === 3) this.events.gesture?.("redo", this.doc.redo());
     }
-    this.soon();
+    this.rest();
   }
 
   movePan(x, y) {
@@ -798,7 +869,7 @@ export class Editor {
     else this.view = this.limited({ ...this.view, x: this.view.x - (event.shiftKey ? event.deltaY : event.deltaX), y: this.view.y - (event.shiftKey ? 0 : event.deltaY) });
     this.quick();
     clearTimeout(this.wheeling);
-    this.wheeling = setTimeout(() => this.soon(), 90);
+    this.wheeling = setTimeout(() => this.rest(), 90);
   }
 
   zoomAt(scale, x, y) {
@@ -844,7 +915,10 @@ export class Editor {
       return;
     }
     if (tool === "snip") {
-      if (place) this.action = { type: "snip", id, live: true, page: place.page, x: place.x, y: place.y };
+      // One may begin beside the page
+      let at = place;
+      if (!at && !this.doc.isBoard) { const [wx, wy] = this.toWorld(x, y), page = this.doc.nearestPage(wy, wx), o = this.doc.origin(page.id); at = { page: page.id, x: clamp(wx - o.x, 0, page.w), y: clamp(wy - o.y, 0, page.h) }; }
+      if (at) this.action = { type: "snip", id, live: true, page: at.page, x: at.x, y: at.y };
       return;
     }
     if (tool === "room") {
@@ -1263,10 +1337,11 @@ export class Editor {
   showParts(page, items, rings, hide, dark, lines = []) {
     const hidden = new Set(hide || []), known = [...this.hidden].filter((id) => this.partsHidden?.has(id));
     if (known.length !== hidden.size || known.some((id) => !hidden.has(id))) {
+      const other = new Set([...known.filter((id) => !hidden.has(id)), ...[...hidden].filter((id) => !this.hidden.has(id))]);
       known.forEach((id) => this.hidden.delete(id));
       hidden.forEach((id) => this.hidden.add(id));
       this.partsHidden = hidden;
-      this.redraw();
+      this.repaintItems(this.doc.items.filter((i) => other.has(i.id)));
     }
     this.clearLive();
     const ctx = this.liveContext(page), s = this.view.scale;
@@ -1650,19 +1725,29 @@ export class Editor {
     const { path } = action, { live: { ctx }, ratio: r } = this, view = this.pixelView(), found = this.within(path);
     this.clearLive();
     this.used = true;
+    // Only the part of the layer that is drawn on is cleared the next time
+    let box = path.reduce((b, [px, py]) => union(b, { x: px * r, y: py * r, w: 0, h: 0 }), null);
     ctx.save();
+    const lines = new Map(); // one path for each page: many lines are painted as fast as one
     for (const item of found) {
       const b = this.doc.worldBounds(item), o = this.doc.origin(item.p);
-      ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale);
+      box = union(box, { x: b.x * view.scale + view.x, y: b.y * view.scale + view.y, w: b.w * view.scale, h: b.h * view.scale });
       if (isStroke(item)) {
-        ctx.strokeStyle = "#4a90ff99";
-        ctx.lineWidth = item.w + 5 / this.view.scale;
-        ctx.lineCap = ctx.lineJoin = "round";
-        ctx.stroke(centerPath(item.pts));
+        const key = `${item.p || ""} ${Math.ceil(item.w / 3)}`;
+        if (!lines.has(key)) lines.set(key, { o, w: item.w, path: new Path2D() });
+        centerPath(item.pts, lines.get(key).path);
       } else {
+        ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
         ctx.fillStyle = "#4a90ff33";
-        ctx.fillRect(b.x - o.x, b.y - o.y, b.w, b.h);
+        ctx.fillRect(b.x, b.y, b.w, b.h);
       }
+    }
+    for (const { o, w, path: line } of lines.values()) {
+      ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale);
+      ctx.strokeStyle = "#4a90ff99";
+      ctx.lineWidth = w + 5 / this.view.scale;
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.stroke(line);
     }
     ctx.setTransform(r, 0, 0, r, 0, 0);
     ctx.beginPath();
@@ -1675,6 +1760,27 @@ export class Editor {
     ctx.setLineDash([6, 5]);
     ctx.stroke();
     ctx.restore();
+    this.liveBox = this.livePart(box, 12 * r);
+  }
+
+  /** A box in pixels of the upper layers, a little larger and not beyond their edges. */
+  livePart(box, more) {
+    const x = Math.max(0, Math.floor(box.x - more)), y = Math.max(0, Math.floor(box.y - more));
+    return [x, y, Math.min(this.live.width, Math.ceil(box.x + box.w + more)) - x, Math.min(this.live.height, Math.ceil(box.y + box.h + more)) - y];
+  }
+
+  /** What is moved, as one picture. Large ones are a little coarser until they are put down. */
+  pictureOf(items, box) {
+    if (items.length < 12) return null; // few things are painted just as fast
+    const view = this.pixelView(), room = grow(box, 12), scale = Math.min(view.scale, 2400 / room.w, 2400 / room.h), canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [Math.ceil(room.w * scale), Math.ceil(room.h * scale)];
+    const ctx = canvas.getContext("2d");
+    for (const item of items) {
+      const o = this.doc.origin(item.p);
+      ctx.setTransform(scale, 0, 0, scale, (o.x - room.x) * scale, (o.y - room.y) * scale);
+      drawItem(ctx, item, { ...this.env, hidden: null, onPaper: false, pixels: scale });
+    }
+    return { canvas, room };
   }
 
   /** Everything that lies in a loop on the screen. Half of an item is enough, nobody draws exact loops. */
@@ -1707,7 +1813,8 @@ export class Editor {
       action.moved = true;
       items.forEach((i) => this.hidden.add(i.id));
       this.events.selection?.(true);
-      this.redraw();
+      this.repaintItems(items);
+      action.picture = this.pictureOf(items, box);
     }
     const s = this.view.scale;
     if (action.type === "move") {
@@ -1723,6 +1830,13 @@ export class Editor {
       action.factor = clamp(Math.max((x - sx) / (box.w * s), (y - sy) / (box.h * s)), 0.1, 12);
     }
     this.clearLive();
+    if (action.picture) {
+      const { canvas, room } = action.picture, ctx = this.liveContext(null), f = action.type === "move" ? 1 : action.factor, view = this.pixelView();
+      const [px, py] = action.type === "move" ? [room.x + action.dx, room.y + action.dy] : [box.x + (room.x - box.x) * f, box.y + (room.y - box.y) * f];
+      ctx.drawImage(canvas, px, py, room.w * f, room.h * f);
+      this.liveBox = this.livePart({ x: px * view.scale + view.x, y: py * view.scale + view.y, w: room.w * f * view.scale, h: room.h * f * view.scale }, 4);
+      return;
+    }
     for (const item of items) {
       const ctx = this.liveContext(item.p), o = this.doc.origin(item.p);
       if (action.type === "move") ctx.translate(action.dx, action.dy);
@@ -1874,7 +1988,7 @@ export class Editor {
     this.host.append(area);
     this.placeEditor();
     this.hidden.add(item.id);
-    this.redraw();
+    this.repaintItems([item]);
     fitHeight();
     area.focus();
     this.events.typing?.();

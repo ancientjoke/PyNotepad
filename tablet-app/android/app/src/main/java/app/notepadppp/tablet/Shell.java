@@ -68,6 +68,14 @@ class Shell {
     }
 
     @JavascriptInterface
+    public void keepAwake(boolean on) {
+        activity.runOnUiThread(() -> {
+            if (on) activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else activity.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+    }
+
+    @JavascriptInterface
     public void penPointer(boolean shown) {
         activity.runOnUiThread(() -> { if (ink.getParent() instanceof WetInk.Frame) ((WetInk.Frame) ink.getParent()).pointer = shown; });
     }

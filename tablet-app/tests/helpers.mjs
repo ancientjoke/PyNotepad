@@ -20,7 +20,7 @@ function pngPixel(png) {
   return [...inflateSync(Buffer.concat(parts)).subarray(1, 4)];
 }
 
-export async function launch({ width = 1280, height = 800, scale = 1, shell = null, dark = false, pinned = true } = {}) {
+export async function launch({ width = 1280, height = 800, scale = 1, shell = null, dark = false, pinned = true, resume = false } = {}) {
   const server = createServer(async (request, response) => {
     let path = decodeURIComponent(new URL(request.url, "http://x").pathname);
     if (path === "/") path = "/index.html";
@@ -38,6 +38,8 @@ export async function launch({ width = 1280, height = 800, scale = 1, shell = nu
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   // Most tests want light pages, so that colors are easy to compare
   if (pinned) await page.addInitScript(() => { if (!localStorage.settings) localStorage.settings = JSON.stringify({ options: true, theme: "light", darkPages: false, version: 4 }); });
+  // Most tests that load the page again want to see the library
+  if (!resume) await page.addInitScript(() => { const s = JSON.parse(localStorage.settings || '{"version":4}'); localStorage.settings = JSON.stringify({ ...s, resume: false }); });
   if (shell) await page.addInitScript(shell);
   const url = `http://localhost:${server.address().port}/`;
   await page.goto(url);

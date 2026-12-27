@@ -90,6 +90,9 @@ export const nativePen = {
   done: () => native.penDone(),
   stop: () => native.penStop(),
 };
+/** The screen does not turn itself off. */
+export const keepAwake = (on) => native?.keepAwake?.(Boolean(on));
+export const canStayAwake = Boolean(native?.keepAwake);
 /** Whether Android shows its pointer below a pen that hovers. */
 export const penPointer = (shown) => native?.penPointer?.(Boolean(shown));
 

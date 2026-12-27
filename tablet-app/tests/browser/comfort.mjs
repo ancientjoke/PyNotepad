@@ -261,3 +261,27 @@ export async function library_fills_the_screen() {
     await done(t);
   }
 }
+
+export async function the_open_note_comes_back_after_a_break() {
+  const t = await launch({ resume: true, width: 1280, height: 800 });
+  t.page.setDefaultTimeout(8000);
+  await t.click("New");
+  await t.click("Whiteboard");
+  await t.wait(250);
+  await t.pen(line(300, 300, 500, 330));
+  await t.page.evaluate(() => { const e = npp.workspace.editor; e.view = { scale: 0.7, x: 333, y: 222 }; e.redraw(); });
+  await t.page.evaluate(() => npp.saveAll());
+  await t.page.reload(); // as if Android had closed the app
+  await t.page.waitForSelector(".workspace:not([hidden])");
+  await t.wait(200);
+  const { view, items } = await t.state();
+  assert.deepEqual([view.scale, Math.round(view.x), Math.round(view.y), items.length], [0.7, 333, 222, 1]);
+  // From the library one starts in the library
+  await t.click("Back");
+  await t.wait(400);
+  await t.page.reload();
+  await t.page.waitForSelector(".grid > *");
+  await t.wait(400);
+  assert.equal(await t.page.evaluate(() => npp.workspace.root.hidden), true);
+  await t.close();
+}

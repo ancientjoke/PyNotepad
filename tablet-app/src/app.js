@@ -16,7 +16,7 @@ import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, pdfText } from "./pdf.js";
 import { BLACK, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
-import { canRecognize, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
+import { canRecognize, canStayAwake, keepAwake, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
 import { askText, button, closeTop, dialog, h, pickFiles, segments, toast } from "./ui.js";
 import { Workspace } from "./workspace.js";
@@ -41,8 +41,8 @@ class App {
 
   async start() {
     navigator.storage?.persist?.().catch(() => {});
-    document.addEventListener("visibilitychange", () => document.hidden && this.saveAll());
-    window.addEventListener("pagehide", () => this.saveAll());
+    document.addEventListener("visibilitychange", () => { if (document.hidden) { this.rememberPlace(); this.saveAll(); } });
+    window.addEventListener("pagehide", () => { this.rememberPlace(); this.saveAll(); });
     this.dress();
     onSetting((key) => ["motion", "theme", "darkPages"].includes(key) && this.dress());
     matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => this.dress());
@@ -50,8 +50,27 @@ class App {
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
     await this.library.refresh();
+    const { session } = settings; // before anything is opened
     await this.takeIncoming();
+    if (this.workspace.root.hidden) await this.goOn(session);
     this.remindOfBackup();
+  }
+
+  /** The note that is open, and the place in it: Android may close the app while another one is used. */
+  rememberPlace() {
+    const { root, main } = this.workspace, editor = !root.hidden && main?.editor;
+    if (editor?.doc) settings.session = { id: editor.doc.meta.id, view: { ...(editor.goal || editor.view) }, at: Date.now() };
+  }
+
+  /** Back to that note, unless it was long ago. */
+  async goOn(session) {
+    if (!settings.resume || !session || Date.now() - session.at > 12 * 36e5) return;
+    const meta = await store.doc(session.id);
+    if (!meta || meta.deleted) return;
+    const doc = await this.load(meta.id);
+    if (!doc || !this.workspace.root.hidden) return;
+    doc.view = session.view;
+    await this.open(meta.id);
   }
 
   /** Notes exist only on this tablet, so once in a while there should be a copy. */
@@ -240,6 +259,8 @@ class App {
     // Behind the whiteboard of a question is its exam paper
     const paper = doc.meta.exam && (await this.load(doc.meta.exam)), card = paper && !paper.meta.deleted && cardsOf(paper).find((c) => c.doc === id);
     this.workspace.open(doc);
+    this.rememberPlace();
+    keepAwake(settings.awake);
     if (card) { this.workspace.active.stack.push({ id: paper.meta.id, view: paper.view || null, item: card.id }); this.workspace.showTools(); }
     if (start && settings.motion) this.grow(picture.src, start);
   }
@@ -397,6 +418,8 @@ class App {
 
   async leave() {
     const { workspace, library } = this;
+    settings.session = null;
+    keepAwake(false);
     workspace.recorder.stop();
     workspace.editor?.finishText();
     const docs = [...new Set(workspace.panes.map((p) => p.editor.doc))];
@@ -896,6 +919,7 @@ class App {
       select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
       check("scratch", "Scribble over something to delete it"),
+      h("h3", {}, "Open notes"), check("resume", "After a break, go on where I was"), canStayAwake && check("awake", "Keep the screen on while a note is open"),
       check("endless", "Always keep an empty page at the end of a notebook"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
       canRecognize() ? select("language", "Language of my handwriting:", known) : h("p", { class: "info" }, "Handwriting recognition is not available here."),
       h("h3", {}, "Your notes"),

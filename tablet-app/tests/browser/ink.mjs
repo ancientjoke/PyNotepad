@@ -543,3 +543,31 @@ export async function dark_by_default_with_readable_ink() {
   assert.deepEqual(await old.page.evaluate(() => [document.documentElement.dataset.theme, document.body.classList.contains("dark-pages")]), ["dark", true]);
   await done(old);
 }
+
+export async function zooming_a_full_board_gets_sharp_in_steps() {
+  const t = await start({ scale: 1.5 }, "New Whiteboard");
+  const result = await t.page.evaluate(async () => {
+    const { editor } = npp.workspace, { doc } = editor, next = () => new Promise((r) => requestAnimationFrame(r));
+    let seed = 7;
+    const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    doc.add(Array.from({ length: 3000 }, (_, i) => { const x = random() * 2400 - 400, y = random() * 1700 - 300, pts = []; for (let k = 0; k < 20; k++) pts.push(x + k * 3 + random() * 6, y + Math.sin(k) * 12, 0.5 + random() / 2); return { id: `s${i}`, t: "pen", c: "#1e1e1e", w: 2, k: "pen", pts: new Float32Array(pts) }; }));
+    await next(); await next();
+    editor.cost = 100; // as on a slow tablet
+    for (let i = 0; i < 10; i++) { editor.zoomAt(editor.view.scale * 1.07, 500, 400); await next(); }
+    editor.rest();
+    const waiting = editor.rough.length;
+    // Moving on before everything is sharp
+    for (let i = 0; i < 4; i++) { editor.view = { ...editor.view, x: editor.view.x - 23, y: editor.view.y + 31 }; editor.quick(); await next(); }
+    for (let i = 0; i < 200 && editor.rough.length; i++) await next();
+    const read = () => editor.base.ctx.getImageData(0, 0, editor.base.width, editor.base.height).data, steps = read();
+    editor.redraw();
+    await next(); await next();
+    const all = read();
+    let wrong = 0;
+    for (let i = 0; i < all.length; i += 4) if (Math.abs(all[i] - steps[i]) > 80) wrong++;
+    return [waiting, wrong, all.length / 4];
+  });
+  assert.ok(result[0] > 5, "in blocks");
+  assert.ok(result[1] < result[2] * 0.0005, `${result[1]} of ${result[2]} pixels differ`);
+  await done(t);
+}

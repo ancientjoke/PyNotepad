@@ -219,7 +219,7 @@ export class Workspace {
     // Upright, a solution lies at the end: if not all of it fits, show the end
     if (this.upright && this.exam?.solutionShown) view.y = Math.min(view.y, editor.height - room - (box.y + box.h) * scale);
     if (smooth) editor.glide(view, 320);
-    else { editor.view = view; editor.redraw(); }
+    else { editor.view = view; editor.soon(); }
   }
 
   get upright() {
@@ -307,7 +307,7 @@ export class Workspace {
     }
     if (this.position.zoom?.textContent !== zoom || this.position.page?.textContent !== page) {
       if (!this.position.zoom || Boolean(this.position.page) !== Boolean(page)) {
-        const step = (k) => () => { const e = this.editor; e.zoomAt(e.view.scale * k, e.span.middle, e.height / 2); e.redraw(); };
+        const step = (k) => () => { const e = this.editor; e.zoomAt(e.view.scale * k, e.span.middle, e.height / 2); e.rest(); };
         this.position.zoom = button("", (e) => this.zoomMenu(e.currentTarget), { class: "label", title: "Zoom" });
         this.position.page = page ? button("", async () => { const n = Number(await askText(`Page (1 to ${this.doc.pages.length})`, "", { inputMode: "numeric" })); if (n >= 1) this.editor.goToPage(n - 1); }, { class: "page-number", title: "Go to page" }) : null;
         this.position.pdf = iconButton("sidepdf", "PDF on the Left", () => this.toggleSide());
@@ -404,8 +404,13 @@ export class Workspace {
 
   // Bookmarks at the side ----------------------------------------------------------------------------
 
+  /** Bars at the sides need some room. Known without measuring, which would hold up the page. */
+  get wideEnough() {
+    return innerWidth > 600;
+  }
+
   get railShown() {
-    return (settings.rail || this.designing || Boolean(this.app.paperOf(this.doc))) && this.panes.length < 2 && this.stage.clientWidth > 600 && !this.root.classList.contains("calm");
+    return (settings.rail || this.designing || Boolean(this.app.paperOf(this.doc))) && this.panes.length < 2 && this.wideEnough && !this.root.classList.contains("calm");
   }
 
   /** Bookmarked pages, or places of a whiteboard, as small pictures. */
@@ -601,11 +606,11 @@ export class Workspace {
   }
 
   get dockShown() {
-    return (settings.dock || this.designing) && this.panes.length < 2 && this.root.clientWidth > 600;
+    return (settings.dock || this.designing) && this.panes.length < 2 && this.wideEnough;
   }
 
   get partsShown() {
-    return (this.designing || ["wire", "stamp"].includes(this.editor?.tool)) && !this.root.classList.contains("calm") && this.root.clientWidth > 600;
+    return (this.designing || ["wire", "stamp"].includes(this.editor?.tool)) && !this.root.classList.contains("calm") && this.wideEnough;
   }
   /** Beside the list of pages, if that is open. */
   get partsLeft() {
@@ -649,7 +654,7 @@ export class Workspace {
       parts.querySelector(".parts-wire").classList.toggle("on", !chosen);
       this.partsList.querySelectorAll("[data-part]").forEach((b) => { const on = b.dataset.part === chosen; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
     }
-    if (was !== parts.hidden) { this.editor?.redraw(); this.editor?.tellPen(); }
+    if (was !== parts.hidden) { this.editor?.soon(); this.editor?.tellPen(); }
   }
 
   partsOf(group) {
@@ -852,7 +857,7 @@ export class Workspace {
     const [left, right, above, below] = this.insets;
     root.style.setProperty("--below", `${above + 8}px`);
     Object.assign(this.area.style, this.panes.length > 1 ? { paddingLeft: `${left}px`, paddingRight: `${right}px`, paddingBottom: `${below}px` } : { padding: "" });
-    if (before !== String(this.insets) || !was) { this.editor?.redraw(); if (this.panes.length > 1) this.panes.forEach((p) => p.editor.resize()); }
+    if (before !== String(this.insets) || !was) { this.editor?.soon(); if (this.panes.length > 1) this.panes.forEach((p) => p.editor.resize()); }
     this.editor?.tellPen();
   }
 

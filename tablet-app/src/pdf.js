@@ -85,6 +85,15 @@ const cropKey = (crop) => (crop ? [crop.x, crop.y, crop.w, crop.h].map(Math.roun
 const keyOf = ({ file, page, crop }, width) => `${file}:${page}:${cropKey(crop)}:${width}`;
 const step = (width) => WIDTHS.find((w) => w >= width * 0.95) || SHARPEST;
 
+let passing = false, skipped = false;
+/** While pages only fly by, none are ordered. Returns whether one was missing in the meantime. */
+export function flyBy(on) {
+  const missed = skipped;
+  passing = on;
+  if (!on) skipped = false;
+  return missed;
+}
+
 /** The best picture there is right now; a sharper one is ordered if necessary. */
 export function pdfPicture(ref, width) {
   const wanted = step(width), key = keyOf(ref, wanted), exact = pictures.get(key);
@@ -92,8 +101,8 @@ export function pdfPicture(ref, width) {
     remember(key, exact);
     return exact;
   }
-  queue.set(key, { ref, width: wanted });
-  work();
+  if (passing) skipped = true;
+  else { queue.set(key, { ref, width: wanted }); work(); }
   for (const w of [...WIDTHS].reverse()) {
     const other = pictures.get(keyOf(ref, w));
     if (other) return other;
