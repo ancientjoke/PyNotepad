@@ -33,8 +33,20 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - PDFs from Nebo are shown in white on black, like your own notes; colors stay as they are. The same goes for other PDFs that contain nothing but handwriting. *More > This PDF on Black* switches it for one PDF. Saved and shared files keep their white paper.
 - The format of `.nebo` files is not documented by its maker. The reader follows what [others found out](https://github.com/Giuseppe499/nebo-xopp/blob/main/docs/nebo-format.md).
 
+**Several notes side by side**
+- The *+* beside the name of a note adds another whiteboard or notebook next to it. One tap switches between them, with a keyboard *Ctrl+Tab*. Hold a name to move it, take it out or show both side by side.
+
+**Courses: the catalogue**
+- One catalogue each for CSSE2010, CSSE2310, ELEC2300, ELEC2400 and MATH1052, by topic. The *+* behind them adds your own courses or hides some.
+- *Learn* explains each topic: the idea, how to go about it, an example that shows its working step by step, what goes wrong often, and questions. Everything can be put on the page.
+- *Try it out*: 14 pictures that follow your finger, such as a surface with contours and gradient, slope fields with Euler's method, a spring, phasors, the load line of a transistor, a rectifier, a DC motor, subnets and page replacement.
+- *Figures* with explanations and truth tables; *Formulas* go to the page with one tap. *Insert > Formula (LaTeX)* makes your own.
+- *Practise*: 96 kinds of exercises with new numbers each time, hints and full working; cards that come back until you know them.
+- *Material*: upload PDFs, pictures, notes from Nebo, text files, or a zip with all of them. They are sorted into lectures, tutorials, past exams and assignments by their names, and each page to its topic by its words. The search finds every word, and a tap opens the page beside your note. Nothing leaves the tablet. Sharing a PDF to the app offers *Add to a Course* as well.
+- *Put and Try It* with a ready circuit, or *Try It* with circuits you drew: switch the inputs of logic, see truth table, formulas and Karnaugh map, step through counters; for electronics see voltages and currents, the frequency response, and the nodal analysis written out.
+
 **Circuits and computer architecture**
-- *Figures* (bottom right) has 143 symbols and diagrams: gates, flip-flops, multiplexers, resistors to op-amps, ALU, register file, RISC-V and MIPS formats, Karnaugh maps, truth tables, timing and Bode diagrams. Choose one, then tap where you want it.
+- The *Catalogue* (bottom right) has 340 symbols and diagrams, and 39 ready circuits; see below. Choose a figure, then tap where you want it.
 - *Circuit* opens a panel at the side with parts and gates, so that one hand chooses and the other one draws (it can move to the right side). Tap to place a part, or drag to draw it with its wires, from one pin to the other. Over a wire, a part turns by itself and cuts the wire.
 - Drag from a pin for a wire: corners that you draw stay, a straight drag finds its own way. Move a part and its wires come along. Dots where wires meet come and go by themselves.
 - Select a figure to turn, mirror or label it (`R1 = 4.7 kΩ`).
@@ -119,6 +131,12 @@ Android only accepts an update that is signed with the same key as the installed
 | Drawing, erasing, shapes | `src/ink.js`, `src/editor.js` |
 | Painting | `src/render.js`, `src/pdf.js`, `src/atlas.js` |
 | Figures and circuits | `src/figures.js`, `src/circuit.js` |
+| What is in the catalogue: courses, lessons, figures, exercises | `src/catalog/` |
+| Catalogue, topics, practice, things to try out | `src/catalogue.js`, `src/lesson.js`, `src/practice.js`, `src/explore.js` |
+| Course material | `src/material.js`, `src/materialpage.js` |
+| Trying out circuits: connections, logic, voltages and currents | `src/tryout.js`, `src/netlist.js`, `src/logic.js`, `src/solver.js` |
+| Formulas in LaTeX | `src/formulas.js`, `src/maths.js` |
+| Notes beside each other | `src/tabs.js` |
 | Where the bars are, and designing it | `src/layout.js`, `src/designer.js`, `src/toolchoice.js` |
 | Exams, taking over whiteboards | `src/paper.js`, `src/exampanel.js`, `src/chunks.js`, `src/boardpicker.js` |
 | Moving and zooming without painting again | `src/sheet.js` |

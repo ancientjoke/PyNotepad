@@ -8,7 +8,7 @@ import { productsTex, simplest } from "./logic.js";
 import { amount } from "./netlist.js";
 import { stepwise } from "./lesson.js";
 import { settings } from "./settings.js";
-import { button, h, iconButton, toast } from "./ui.js";
+import { button, h, iconButton, toast, withSubs } from "./ui.js";
 
 const DAY = 864e5, WAIT = [0, 1, 3, 7, 16, 35]; // days until a card comes back
 const code = (text) => { let n = 7; for (const c of text) n = (n * 31 + c.charCodeAt(0)) % 1e9; return n.toString(36); };
@@ -69,10 +69,10 @@ export class Practice {
     this.where = c.topic;
     const answer = h("div", { class: "answer" }), left = this.queue.length;
     const show = () => {
-      answer.replaceChildren(...[c.tex && h("div", { class: "tex-line" }, formula(c.tex, { size: 21 })), c.answer && h("p", {}, c.answer)].filter(Boolean));
+      answer.replaceChildren(...[c.tex && h("div", { class: "tex-line" }, formula(c.tex, { size: 21 })), c.answer && h("p", {}, withSubs(c.answer))].filter(Boolean));
       foot.replaceChildren(button("Again", () => { keep(c.key, false); this.queue.splice(Math.min(3, this.queue.length), 0, c); this.done[1]++; this.card(); }), button("Knew It", () => { keep(c.key, true); this.done[0]++; this.done[1]++; this.card(); }, { class: "main" }));
     };
-    this.frame([h("h2", {}, c.ask), answer], [h("span", { class: "info" }, left ? `${left} more` : "the last one"), h("span", { class: "space" }), button("Show Answer", show, { class: "main" })]);
+    this.frame([h("h2", {}, withSubs(c.ask)), answer], [h("span", { class: "info" }, left ? `${left} more` : "the last one"), h("span", { class: "space" }), button("Show Answer", show, { class: "main" })]);
     const foot = this.host.querySelector(".practice-foot");
   }
 

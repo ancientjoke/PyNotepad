@@ -31,6 +31,9 @@ export const iconButton = (name, label, action, props = {}) =>
   button(icon(name), action, { "aria-label": label, title: label, ...props, class: `round ${props.class || ""}`.trim() });
 
 /** A few choices side by side of which one is active. */
+/** "V_CE" with a small CE: for texts with the names of electrical quantities. */
+export const withSubs = (text) => String(text).split(/(?<![\w\\])([A-Za-z\u0370-\u03ff\u2207]_[A-Za-z0-9]{1,5})(?![\w(])/).map((part, i) => (i % 2 ? [part[0], h("sub", {}, part.slice(2))] : part)).flat();
+
 export const segments = (choices, current, choose) => h("div", { class: "segments", role: "group" }, choices.map(([value, label]) =>
   button(label, () => choose(value), { class: value === current ? "on" : "", "aria-pressed": String(value === current) })));
 

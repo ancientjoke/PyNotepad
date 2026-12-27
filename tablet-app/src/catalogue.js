@@ -1,11 +1,13 @@
 // The catalogue: figures, ready circuits and formulas by course and topic, with explanations and
 // practice. It is a window beside the page, so everything can be used while one writes.
 
-import { TOPICS, COURSES } from "./catalog/courses.js";
+import { TOPICS } from "./catalog/courses.js";
 import { noteOf } from "./catalog/notes.js";
 import { build as buildReady, READY, readyCircuit } from "./catalog/ready.js";
 import { figure, FIGURES, GROUPS } from "./figures.js";
 import { formula, formulaItem, sheet } from "./formulas.js";
+import { allCourses } from "./material.js";
+import { addCourse, askCourse, materialPage, pagesAbout } from "./materialpage.js";
 import { courseOverview, EXPLORERS, explorer, lessonPage } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
 import { boundsOf } from "./ink.js";
@@ -15,10 +17,11 @@ import { newFigure } from "./figures.js";
 import { Practice, progress } from "./practice.js";
 import { drawItem } from "./render.js";
 import { settings } from "./settings.js";
-import { button, h, iconButton, segments } from "./ui.js";
+import { button, h, iconButton, menu, segments, withSubs } from "./ui.js";
 import { icon } from "./icons.js";
 
 const words = (text) => text.toLowerCase().split(/\s+/).filter(Boolean);
+export { askCourse };
 const topicsOf = (id) => TOPICS.filter((t) => t.topic.figs.includes(id) || t.topic.ready.includes(id));
 
 /** Draw a ready circuit into a canvas. */
@@ -45,25 +48,37 @@ export function catalogue(ws, start = null) {
   return (body) => {
     const state = { place: "ELEC2300", tab: "learn", ...settings.catalogue, query: "", detail: start, explore: null }, dark = () => settings.theme !== "light";
     const keep = (values) => { Object.assign(state, values); settings.catalogue = { place: state.place, tab: state.tab }; };
-    const side = h("nav", { class: "cat-side", "aria-label": "Courses" }), main = h("div", { class: "cat-main" }), tabs = h("div", { class: "cat-tabs" });
-    const search = h("input", { type: "search", placeholder: "Search figures, circuits, formulas", "aria-label": "Search the Catalogue", oninput: () => { state.query = search.value; state.detail = state.explore = null; if (state.tab === "practice") keep({ tab: "figures" }); show(); } });
+    const courses = h("nav", { class: "cat-courses", "aria-label": "Courses" }), side = h("nav", { class: "cat-side", "aria-label": "Topics" }), main = h("div", { class: "cat-main" }), tabs = h("div", { class: "cat-tabs" });
+    const search = h("input", { type: "search", placeholder: "Search this catalogue", "aria-label": "Search the Catalogue", oninput: () => { state.query = search.value; state.detail = state.explore = null; if (state.tab === "practice") keep({ tab: "figures" }); show(); } });
     let watch = null;
     const lazily = (canvas, paint) => { canvas.paint = paint; watch.observe(canvas); return canvas; };
     const fresh = () => { watch?.disconnect(); watch = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) { watch.unobserve(target); target.paint(target); } }, { root: main, rootMargin: "200px" }); };
     const used = (id) => { settings.recentFigures = [id, ...settings.recentFigures.filter((o) => o !== id)].slice(0, 24); };
     const picture = (id, w, height, big = false) => { const canvas = h("canvas", { width: w * 2, height: height * 2, class: big ? "big" : "", style: { width: `${w}px`, height: `${height}px` } }); (readyCircuit(id) ? drawReadyInto : drawFigureInto)(canvas, id, dark(), big ? 40 : 22); return canvas; };
 
-    // What is chosen at the left ------------------------------------------------------------------------
-    const chosen = () => { const [course, index] = state.place.split(" "); return TOPICS.filter((t) => t.course.id === course && (index === undefined || t.index === Number(index))); };
+    // Each course is a catalogue of its own, and one has all figures ------------------------------------
+    const GENERAL = /^(recent|favorites|ready|group .*)$/;
+    const courseNow = () => { const id = state.place.replace(/ \d+$/, ""); return allCourses().find((c) => c.id === id) || null; };
+    const chosen = () => { const [, course, index] = state.place.match(/^(.*?)(?: (\d+))?$/); return TOPICS.filter((t) => t.course.id === course && (index === undefined || t.index === Number(index))); };
+    const goTo = (place, values = {}) => { search.value = state.query = ""; state.detail = state.explore = null; keep({ place, ...values }); show(); };
+    const courseMenu = (anchor) => {
+      const now = courseNow(), hidden = settings.hiddenCourses || [];
+      menu(anchor, [
+        { icon: "plus", label: "Add a Course...", action: async () => { const id = await addCourse(); if (id) goTo(id, { tab: "material" }); } },
+        now && allCourses().length > 1 && { label: `${now.own ? "Remove" : "Hide"} ${now.id}`, action: () => { if (now.own) settings.courses = settings.courses.filter((c) => c.id !== now.id); else settings.hiddenCourses = [...hidden, now.id]; goTo(allCourses()[0].id); } },
+        ...hidden.map((id) => ({ label: `Show ${id}`, action: () => { settings.hiddenCourses = hidden.filter((c) => c !== id); goTo(id); } })),
+      ].filter(Boolean));
+    };
     const showSide = () => {
-      const entry = (id, name, count, cls = "") => button([h("span", { class: "text" }, name), count !== null && h("span", { class: "count" }, String(count))], () => { search.value = state.query = ""; state.detail = state.explore = null; keep({ place: id }); if (state.tab === "learn" && !chosen().length) keep({ tab: "figures" }); show(); }, { class: `${cls} ${state.place === id && !state.query ? "on" : ""}`, "aria-pressed": String(state.place === id && !state.query) });
-      const parts = [], open = state.place.split(" ")[0];
-      for (const course of COURSES) {
-        const n = new Set(course.topics.flatMap((t) => [...t.figs, ...t.ready])).size;
-        parts.push(entry(course.id, h("span", {}, h("b", {}, course.id), h("small", {}, course.n)), n, "course"));
-        if (open === course.id) course.topics.forEach((t, i) => parts.push(entry(`${course.id} ${i}`, t.n, t.figs.length + t.ready.length, "topic")));
-      }
-      parts.push(h("hr"), entry("recent", "Recent", settings.recentFigures.filter((id) => figure(id) || readyCircuit(id)).length), entry("favorites", "Favorites", settings.favoriteFigures.length), entry("ready", "Ready circuits", READY.length), ...GROUPS.map((g) => entry(`group ${g}`, g, FIGURES.filter((f) => f.g === g).length)));
+      const now = courseNow(), general = GENERAL.test(state.place);
+      courses.replaceChildren(...allCourses().map((c) => button(c.id, () => goTo(c.id, c.own ? { tab: "material" } : {}), { class: now?.id === c.id ? "on" : "", title: c.n, "aria-pressed": String(now?.id === c.id) })), button("All Figures", () => goTo("recent", { tab: "figures" }), { class: general ? "on" : "", "aria-pressed": String(general) }), iconButton("plus", "Courses", (e) => courseMenu(e.currentTarget)));
+      courses.querySelector(".on")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      const count = (n) => (state.tab === "figures" || general ? n : null);
+      const entry = (id, name, n) => button([h("span", { class: "text" }, name), n !== null && h("span", { class: "count" }, String(n))], () => goTo(id), { class: state.place === id && !state.query ? "on" : "", "aria-pressed": String(state.place === id && !state.query) });
+      const parts = general
+        ? [entry("recent", "Recent", settings.recentFigures.filter((id) => figure(id) || readyCircuit(id)).length), entry("favorites", "Favorites", settings.favoriteFigures.length), entry("ready", "Ready circuits", READY.length), ...GROUPS.map((g) => entry(`group ${g}`, g, FIGURES.filter((f) => f.g === g).length))]
+        : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length)))].filter(Boolean);
+      side.hidden = !general && !now.topics.length;
       const top = side.scrollTop;
       side.replaceChildren(...parts);
       side.scrollTop = top;
@@ -102,26 +117,39 @@ export function catalogue(ws, start = null) {
     };
 
     const found = () => {
-      const all = words(state.query), hit = (text) => all.every((w) => text.toLowerCase().includes(w)), score = (name) => (name.toLowerCase().startsWith(all[0]) ? 0 : hit(name) ? 1 : 2);
+      const all = words(state.query), hit = (text) => all.every((w) => text.toLowerCase().includes(w)), score = (name) => (name.toLowerCase().startsWith(all[0]) ? 0 : hit(name) ? 1 : 2), here = new Set(chosen().flatMap((t) => (courseNow()?.topics || [t.topic]).flatMap((o) => [...o.figs, ...o.ready]))), far = (id) => (here.size && !here.has(id) ? 3 : 0);
       const topicNames = new Map();
       for (const { topic, course } of TOPICS) for (const id of [...topic.figs, ...topic.ready]) topicNames.set(id, `${topicNames.get(id) || ""} ${course.id} ${topic.n}`);
-      const ready = READY.filter((r) => hit(`${r.n} ${r.g} ${r.words} ${r.about}`)).sort((a, b) => score(a.n) - score(b.n)), figs = FIGURES.filter((f) => hit(`${f.n} ${f.g} ${f.id} ${noteOf(f.id)} ${topicNames.get(f.id) || ""}`)).sort((a, b) => score(a.n) - score(b.n));
-      const formulas = TOPICS.flatMap(({ topic, course }) => topic.formulas.filter(([name, , about]) => hit(`${name} ${about} ${topic.n} ${course.id}`)));
+      const ready = READY.filter((r) => hit(`${r.n} ${r.g} ${r.words} ${r.about}`)).sort((a, b) => far(a.id) + score(a.n) - far(b.id) - score(b.n)), figs = FIGURES.filter((f) => hit(`${f.n} ${f.g} ${f.id} ${noteOf(f.id)} ${topicNames.get(f.id) || ""}`)).sort((a, b) => far(a.id) + score(a.n) - far(b.id) - score(b.n));
+      const formulas = [...TOPICS].sort((a, b) => (b.course.id === courseNow()?.id) - (a.course.id === courseNow()?.id)).flatMap(({ topic, course }) => topic.formulas.filter(([name, , about]) => hit(`${name} ${about} ${topic.n} ${course.id}`)));
       if (figs.length) main.append(heading("Figures"), grid(figs.slice(0, 60).map((f) => f.id)));
       if (ready.length) main.append(heading("Ready circuits"), grid(ready.map((r) => r.id)));
       if (formulas.length) main.append(heading("Formulas"), h("div", { class: "formula-list" }, formulas.slice(0, 40).map(row)));
-      if (!main.childElementCount) main.append(h("p", { class: "info" }, "Nothing found."));
+      const none = main.childElementCount ? null : h("p", { class: "info" }, "Nothing found.");
+      if (none) main.append(none);
+      const now = courseNow(), mark = turn;
+      if (now) materialPage({ ...materialUse(now), query: state.query.trim() }).then((page) => { if (mark === turn && page) { none?.remove(); main.prepend(page); } });
+    };
+
+    // The material of a course --------------------------------------------------------------------------------
+    const materialUse = (now) => ({ app: ws.app, course: now.id, refresh: () => show(), open: (doc, page) => ws.openMaterial(doc.id, page), snippets: (doc) => ws.materialPieces(doc.id), exam: async (doc) => ws.app.newExam({ title: doc.title, doc: await ws.app.load(doc.id) }, doc.folder) });
+    const showMaterial = () => {
+      const now = courseNow(), mark = turn, index = state.place === now.id ? null : Number(state.place.match(/\d+$/)[0]), wait = h("p", { class: "info" }, "Looking through the material...");
+      main.append(wait);
+      materialPage({ ...materialUse(now), topic: index, query: state.query.trim() }).then((page) => { if (mark === turn) main.replaceChildren(page || h("p", { class: "info" }, "Nothing found in the material.")); });
     };
 
     // Learning -----------------------------------------------------------------------------------------------
     const showLearn = () => {
       const course = chosen(), put = (items) => ws.placeItems(items), go = (values) => { keep(values); show(); };
       if (state.explore) { main.append(h("div", { class: "detail-head" }, iconButton("back", "Back to the Course", () => { state.explore = null; show(); }), h("h2", {}, EXPLORERS[state.explore].n)), explorer(state.explore, put)); return; }
-      if (!course.length) keep({ place: COURSES[0].id });
-      const topics = chosen();
+      const topics = course;
       if (topics.length > 1) return main.append(...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
       main.append(lessonPage(entry, { picture, put, formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, main.clientWidth));
+      const mark = turn, box = h("div", {});
+      main.querySelector(".check-list").previousElementSibling.before(box);
+      pagesAbout(ws.app, entry.course.id, entry.index).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });
     };
 
     // One figure with its explanation ------------------------------------------------------------------------
@@ -131,7 +159,7 @@ export function catalogue(ws, start = null) {
       main.append(
         h("div", { class: "detail-head" }, iconButton("back", "Back to the Catalogue", () => { state.detail = null; show(); }), h("h2", {}, f.n), iconButton("star", star ? `Remove ${f.n} from favorites` : `Add ${f.n} to favorites`, () => { settings.favoriteFigures = star ? settings.favoriteFigures.filter((o) => o !== id) : [...settings.favoriteFigures, id]; show(); }, { class: star ? "on" : "" })),
         picture(id, wide, ready ? Math.round(wide * 0.56) : Math.round(wide * 0.4), true),
-        ...[note && h("p", { class: "note" }, note)].filter(Boolean),
+        ...[note && h("p", { class: "note" }, withSubs(note))].filter(Boolean),
         h("div", { class: "detail-actions" }, button("Put on the Page", () => { used(id); if (ready) ws.placeReady(id); else ws.useFigure(id); }, { class: "main" }), ready && ready.id !== "mageq" && button([icon("play"), "Put and Try It"], () => { used(id); ws.placeReady(id, true); }),
           note && button("With Explanation", async () => { const items = ready ? buildReady(id, settings.shape.c) : [{ ...newFigure(id, settings.shape.c), id: "f" }], box = items.reduce((b, i) => union(b, boundsOf(i)), null); used(id); ws.placeItems([...items, ...(await sheet([note], { title: f.n, y: box.y + box.h + 24, width: Math.max(300, Math.min(460, box.w)), color: settings.shape.c }))]); })),
         ...(table ? [heading("Truth table"), h("table", { class: "truth" }, h("tr", {}, [...table.inputs, ...outputsOf(id, table)].map((n) => h("th", {}, n))), table.rows.map((r) => h("tr", {}, r.map((v, i) => h("td", { class: `${v ? "one" : ""} ${i === table.inputs.length ? "first" : ""}` }, v ? "1" : "0")))))] : []),
@@ -144,21 +172,29 @@ export function catalogue(ws, start = null) {
     // ----------------------------------------------------------------------------------------------------------
     const practice = new Practice(main, { topics: () => (chosen().length ? chosen() : TOPICS), picture, insert: (items) => { ws.placeItems(items); } });
     practice.about = noteOf;
+    let turn = 0;
     const show = () => {
+      turn++;
+      const now = courseNow();
+      if (!now && !GENERAL.test(state.place)) keep({ place: allCourses()[0].id }); // a course that was removed
+      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length) state.tab = "material";
       fresh();
       main.replaceChildren();
       main.scrollTop = 0;
       const p = progress(chosen().length ? chosen() : TOPICS);
-      tabs.replaceChildren(segments([["learn", "Learn"], ["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"]], state.tab, (tab) => { state.detail = state.explore = null; search.value = state.query = ""; keep({ tab }); show(); }));
+      const own = !courseNow()?.topics.length;
+      tabs.hidden = own;
+      if (!own) tabs.replaceChildren(segments([["learn", "Learn"], ["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"], ["material", "Material"]], state.tab, (tab) => { state.detail = state.explore = null; search.value = state.query = ""; keep({ tab }); show(); }));
       showSide();
       if (state.detail) showDetail(state.detail);
+      else if (state.tab === "material") showMaterial();
       else if (state.query.trim()) found();
       else if (state.tab === "learn") showLearn();
       else if (state.tab === "practice") practice.start();
       else if (state.tab === "formulas") showFormulas();
       else showFigures();
     };
-    body.replaceChildren(h("div", { class: "catalogue" }, h("div", { class: "cat-top" }, search, tabs), h("div", { class: "cat-body" }, side, main)));
+    body.replaceChildren(h("div", { class: "catalogue" }, courses, h("div", { class: "cat-top" }, tabs, search), h("div", { class: "cat-body" }, side, main)));
     show();
     body.showFigure = (id) => { state.detail = id; show(); };
     return () => watch?.disconnect();

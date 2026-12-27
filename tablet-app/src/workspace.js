@@ -930,7 +930,7 @@ export class Workspace {
       const f = lines.value.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 5), range = { x0: value(x0) ?? -5, x1: value(x1) ?? 5, y0: value(y0), y1: value(y1) };
       try {
         if (!f.length) throw new Error("Please enter a function.");
-        f.forEach(parseFormula);
+        f.forEach((text) => parseFormula(text));
         if (!(range.x1 > range.x0) || ((range.y0 === undefined) !== (range.y1 === undefined)) || (range.y0 !== undefined && !(range.y1 > range.y0))) throw new Error("The second number of a range has to be larger.");
         const next = { ...(item || { id: uid(), t: "plot", x: 0, y: 0, w: 420, h: 300 }), f, ...range };
         if (item) this.doc.replace(new Map([[item.id, next]]));
@@ -1102,7 +1102,30 @@ export class Workspace {
 
   openFigures(start = null) {
     const { clientWidth: w, clientHeight: height } = this.stage;
-    toggleWindow("figures", "Catalogue", { w: Math.min(800, w - 40), h: Math.min(660, height - 130), least: [320, 300], x: this.partsShown && !settings.partsRight ? this.partsLeft + 158 : 16 }, catalogue(this, typeof start === "string" ? start : null), this.stage);
+    toggleWindow("figures", "Catalogue", { w: Math.min(800, w - 40), h: Math.min(height > w ? 920 : 660, height - 130), least: [320, 300], x: this.partsShown && !settings.partsRight ? this.partsLeft + 158 : 16 }, catalogue(this, typeof start === "string" ? start : null), this.stage);
+  }
+
+  /** Course material comes beside the note, at the right page. */
+  async openMaterial(id, page = null) {
+    const { main } = this, own = main.editor.doc.meta.id, meta = await store.doc(id);
+    if (!meta) return toast("This file is not there any more.");
+    if (id === own) { closeWindow("figures"); if (page !== null) main.editor.goToPage(page); return; }
+    if (meta.kind === "board") return this.app.switchTo(id);
+    settings.sides = Object.fromEntries([...Object.entries(settings.sides).filter(([key]) => key !== own), [own, { id, open: true }]].slice(-60));
+    settings.lastSide = id;
+    closeWindow("figures");
+    if (this.panes.find((p) => p.side)?.editor.doc.meta.id !== id) await this.openSide(id);
+    const side = this.panes.find((p) => p.side);
+    if (side && page) side.editor.goToPage(page);
+    this.showTools();
+  }
+
+  /** Pages or snippets of course material for this note. */
+  async materialPieces(id) {
+    const doc = await this.app.load(id);
+    if (!doc) return;
+    if (doc.isBoard) return this.takeBoard(doc);
+    await this.take([{ title: doc.meta.title, doc }]);
   }
 
   /** Things from the catalogue come to a free place on the page. */

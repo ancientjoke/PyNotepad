@@ -19,6 +19,7 @@ import { BLACK, drawPage, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
 import { canRecognize, canStayAwake, keepAwake, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
+import { askCourse, uploadInto } from "./materialpage.js";
 import { askText, button, closeTop, dialog, h, pickFiles, segments, toast } from "./ui.js";
 import { Workspace } from "./workspace.js";
 import { updateWriting } from "./writing.js";
@@ -494,9 +495,10 @@ class App {
       if (!files.length) return;
       const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
       if (pdfs.length) {
-        const how = await dialog(pdfs.length === 1 ? pdfs[0].name : `${pdfs.length} PDFs`, "What do you want to do?", [["Cancel", null], ["Take Pages or Snippets", "board"], ["Open to Write On", "open"]]);
+        const how = await dialog(pdfs.length === 1 ? pdfs[0].name : `${pdfs.length} PDFs`, "What do you want to do?", [["Cancel", null], ["Take Pages or Snippets", "board"], ["Add to a Course", "course"], ["Open to Write On", "open"]]);
         if (!how) return;
         if (how === "board") return await this.piecesToBoard(pdfs);
+        if (how === "course") { const course = await askCourse(); if (course) await uploadInto(this, course, files); return; }
       }
       if (!this.workspace.root.hidden) await this.showLibrary();
       await this.take(files, "", true);

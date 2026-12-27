@@ -4,10 +4,10 @@
 import { lessonOf } from "./catalog/lessons.js";
 import { readyCircuit } from "./catalog/ready.js";
 import { EXPLORERS, explorer } from "./explore.js";
-import { formula, linesOf, sheet } from "./formulas.js";
+import { linesOf, sheet } from "./formulas.js";
 import { cardsOf, progress } from "./practice.js";
 import { settings } from "./settings.js";
-import { button, h } from "./ui.js";
+import { button, h, withSubs } from "./ui.js";
 import { icon } from "./icons.js";
 
 /** Lines that appear one after the other, so that one can think about each step first. */
@@ -39,15 +39,15 @@ export function lessonPage(entry, use, width) {
     };
     page.append(
       heading("The idea", button("All on the Page", () => put("all"), { class: "chip" })), h("div", { class: "lesson-text" }, lines(lesson.idea)),
-      heading("How to go about it"), h("ol", {}, lesson.steps.map((s) => h("li", {}, s))),
+      heading("How to go about it"), h("ol", {}, lesson.steps.map((s) => h("li", {}, withSubs(s)))),
       heading("Example", h("span", { class: "row" }, button("Solve on the Page", () => put("ask"), { class: "chip" }), button("With Working", () => put("example"), { class: "chip" }))), h("div", { class: "lesson-text ask" }, lines(lesson.ask)), stepwise(lesson.working),
-      heading("What goes wrong often"), h("ul", { class: "watch" }, lesson.watch.map((s) => h("li", {}, s))),
+      heading("What goes wrong often"), h("ul", { class: "watch" }, lesson.watch.map((s) => h("li", {}, withSubs(s)))),
     );
     if (lesson.ready && readyCircuit(lesson.ready)) page.append(heading("Try the circuit"), use.picture(lesson.ready, wide, Math.round(wide * 0.5)), h("div", { class: "detail-actions" }, button([icon("play"), "Put and Try It"], () => use.ready(lesson.ready))));
     if (lesson.explore) page.append(heading(EXPLORERS[lesson.explore].n), explorer(lesson.explore, use.put));
   }
   if (topic.formulas.length) page.append(heading("Formulas"), h("div", { class: "formula-list" }, topic.formulas.map(use.formula)));
-  page.append(heading("Check yourself"), h("div", { class: "questions" }, cardsOf(entry).filter((c) => !c.tex).map((c) => h("details", {}, h("summary", {}, c.ask), h("p", {}, c.answer)))));
+  page.append(heading("Check yourself"), h("div", { class: "check-list" }, cardsOf(entry).filter((c) => !c.tex).map((c) => h("details", {}, h("summary", {}, withSubs(c.ask)), h("p", {}, withSubs(c.answer))))));
   page.append(h("div", { class: "detail-actions" }, topic.tasks.length > 0 && button("Exercises", () => use.practise("tasks"), { class: "main" }), button("Cards", () => use.practise("cards")), button("Figures", use.figures)));
   return page;
 }
@@ -60,4 +60,4 @@ export function courseOverview(topics, open, explore) {
     heading("Topics"), h("div", { class: "lesson-list" }, topics.map((entry) => { const p = progress([entry]); return button([h("b", {}, entry.topic.n), h("span", {}, first(entry)), h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } }))], () => open(entry), { class: "way", "aria-label": entry.topic.n }); })),
   ].filter(Boolean);
 }
-export { EXPLORERS, explorer, formula };
+export { EXPLORERS, explorer };

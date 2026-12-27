@@ -6,7 +6,7 @@ import { parseFormula } from "./formula.js";
 import { simplify, uid } from "./geometry.js";
 import { nice } from "./netlist.js";
 import { settings } from "./settings.js";
-import { button, h, segments, toast } from "./ui.js";
+import { button, h, segments, toast, withSubs } from "./ui.js";
 
 // Drawing on the screen and for the page with the same commands ------------------------------------------
 
@@ -369,7 +369,7 @@ export function explorer(id, put) {
       ctx.setTransform(k, 0, 0, k, 0, 0);
       ctx.clearRect(0, 0, w, last.high);
       what.draw(new Pen(ctx, dark), state, w);
-      result.replaceChildren(...what.read(state).map((line) => h("p", {}, line.split(/_([A-Za-z0-9]+)/).map((part, i) => (i % 2 ? h("sub", {}, part) : part)))));
+      result.replaceChildren(...what.read(state).map((line) => h("p", {}, withSubs(line))));
       result.classList.remove("wrong");
     } catch (error) { result.replaceChildren(h("p", {}, error.message)); result.classList.add("wrong"); }
   };
@@ -384,12 +384,12 @@ export function explorer(id, put) {
     input.value = state[k];
     sliders[k] = (v) => { input.value = v; write(v); };
     write(state[k]);
-    controls.append(h("label", { class: "explorer-slider" }, h("span", {}, label), input, value));
+    controls.append(h("label", { class: "explorer-slider" }, h("span", {}, withSubs(label)), input, value));
   }
   let from = null, turning = false;
   const spot = (e) => { const r = canvas.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * (last?.w || r.width), ((e.clientY - r.top) / r.height) * (last?.high || r.height)]; };
   if (what.tap) {
-    canvas.classList.add("live");
+    canvas.classList.add("tappable");
     canvas.addEventListener("pointerdown", (e) => { e.preventDefault(); canvas.setPointerCapture(e.pointerId); from = spot(e); turning = Boolean(what.inTurn?.(...from)); set(what.tap(state, ...from)); });
     canvas.addEventListener("pointermove", (e) => { if (!from) return; const now = spot(e); set(what.drag(state, now[0] - from[0], now[1] - from[1], ...now, turning)); from = now; });
     for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => { from = null; turning = false; });

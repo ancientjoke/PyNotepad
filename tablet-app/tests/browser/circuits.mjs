@@ -12,8 +12,8 @@ const done = async (t) => { assert.deepEqual(t.errors, []); await t.close(); };
 const python = async (code, ...args) => (await promisify(execFile)("python3", ["-c", `import sys, json\nimport pymupdf\n${code}`, ...args])).stdout.trim();
 /** Choose a figure in the library and put it at a place of the board. */
 const put = async (t, name, x, y) => {
-  if (!(await t.page.locator(".figures").count())) await t.click("Figures");
-  await t.page.getByPlaceholder("Search symbols and diagrams").fill(name);
+  if (!(await t.page.locator(".catalogue").count())) await t.click("Catalogue");
+  await t.page.getByPlaceholder("Search this catalogue").fill(name);
   await t.page.locator(".window").getByRole("button", { name, exact: true }).first().click();
   const [sx, sy] = await t.at(x, y);
   await t.pen([[sx, sy], [sx, sy]]);
@@ -27,7 +27,7 @@ export async function figures_and_wires_make_a_circuit() {
   await put(t, "Capacitor", 440, 3);
   let [source, resistor, capacitor] = await figures(t);
   assert.ok([source, resistor, capacitor].every((f) => f.x % 12 === 0 && f.y % 12 === 0), "on the grid");
-  await t.click("Close Figures");
+  await t.click("Close Catalogue");
   assert.equal(await t.page.locator(".window").count(), 0);
   // Turn the capacitor and give the resistor a value
   await t.click("Lasso Select");
@@ -68,7 +68,7 @@ export async function figures_and_wires_make_a_circuit() {
 export async function erasing_inside_a_map_leaves_the_map() {
   const t = await board();
   await put(t, "Karnaugh map, 4 variables", 300, 0);
-  await t.click("Close Figures");
+  await t.click("Close Catalogue");
   await t.click("Pen");
   const [map] = await figures(t), [x, y] = await t.at(map.x + 36 + 18, map.y + 36 + 18);
   await t.pen(line(x - 6, y - 6, x + 6, y + 6));
@@ -81,16 +81,18 @@ export async function erasing_inside_a_map_leaves_the_map() {
 
 export async function favorites_and_recent_figures_stay() {
   const t = await board();
-  await put(t, "NAND gate", 0, 0);
+  await put(t, "NAND gate", 420, 0); // beside the window
+  await t.page.getByRole("button", { name: "About NAND gate", exact: true }).first().click();
   await t.click("Add NAND gate to favorites");
-  await t.page.locator(".figure-side button", { hasText: "Favorites" }).click();
+  await t.click("All Figures");
+  await t.page.locator(".cat-side button", { hasText: "Favorites" }).click();
   assert.deepEqual(await t.page.locator(".figure > button:first-child").allTextContents(), ["NAND gate"]);
   await t.page.reload();
   await t.page.waitForSelector(".grid > *");
   await t.page.locator(".card").first().click();
   await t.wait(300);
-  await t.click("Figures");
-  await t.page.locator(".figure-side button", { hasText: "Recent" }).click();
+  await t.click("Catalogue");
+  await t.page.locator(".cat-side button", { hasText: "Recent" }).click();
   assert.deepEqual(await t.page.locator(".figure > button:first-child").allTextContents(), ["NAND gate"]);
   await done(t);
 }

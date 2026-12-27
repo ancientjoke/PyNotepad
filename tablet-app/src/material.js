@@ -2,7 +2,7 @@
 // documents in a collection with the name of the course. The text of their pages is kept beside them,
 // so that each page can be found by its words and by the topic it is about.
 
-import { unzipSync } from "fflate";
+import { strFromU8, unzipSync } from "fflate";
 import { COURSES, TOPICS } from "./catalog/courses.js";
 import { newContent } from "./doc.js";
 import { uid } from "./geometry.js";
@@ -73,7 +73,7 @@ export function sortPages(course, title, pages) {
   // Neighbours help: slides go on about the same thing
   const near = raw.map((own, i) => own.map((v, k) => v + 0.45 * ((raw[i - 1]?.[k] || 0) + (raw[i + 1]?.[k] || 0)) + name[k]));
   const best = (list) => { let a = 0; for (let k = 1; k < n; k++) if (list[k] > list[a]) a = k; const second = Math.max(0, ...list.filter((_, k) => k !== a)); return list[a] > 0.09 && list[a] > second * 1.08 ? a : -1; };
-  const all = near.reduce((sum, list) => sum.map((v, k) => v + list[k]), name.map((v) => v * 2)), sorted = near.map(best), counts = Array.from({ length: n }, (_, k) => sorted.filter((v) => v === k).length + all[k] / (Math.max(...all) || 1));
+  const all = near.reduce((sum, list) => sum.map((v, k) => v + list[k]), name.map((v) => v * 2)), sorted = near.map((list, i) => { const k = best(list); return k >= 0 && raw[i][k] < 0.015 && pages[i].trim().length > 30 ? -1 : k; }), counts = Array.from({ length: n }, (_, k) => sorted.filter((v, i) => v === k && pages[i].trim()).length + all[k] / (Math.max(...all) || 1));
   const most = counts.indexOf(Math.max(...counts));
   return { pages: sorted, main: counts[most] > 0.5 ? most : -1 };
 }
@@ -129,7 +129,11 @@ export async function unpacked(files) {
   for (const file of files) {
     if (!/\.zip$/i.test(file.name) && !/zip/.test(file.type)) { take(file); continue; }
     const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: ({ name }) => !/(^|\/)(__MACOSX|\.)/.test(name) && !name.endsWith("/") });
-    if (parts["backup.json"]) throw new Error("This is a backup. It is restored in the settings.");
+    if (parts["backup.json"]) {
+      // A backup of this app: the PDFs and pictures in it
+      for (const [id, { name, type }] of Object.entries(JSON.parse(strFromU8(parts["files.json"] || new Uint8Array([123, 125]))))) if (parts[`files/${id}`] && /pdf|image/.test(type)) take(new File([parts[`files/${id}`]], name || `${id.slice(0, 6)}.${type.includes("pdf") ? "pdf" : "png"}`, { type }));
+      continue;
+    }
     for (const [path, bytes] of Object.entries(parts)) { const name = path.split("/").pop(), end = name.toLowerCase().match(/\.(\w+)$/)?.[1]; take(Object.assign(new File([bytes], name, { type: kinds[end] || "" }), { path })); }
   }
   return { list, skipped };

@@ -243,14 +243,15 @@ input.calc-input { width: 100%; font-size: 20px; text-align: right; flex: none; 
 .catalogue { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; container-type: inline-size; }
 .cat-top { display: flex; gap: 8px; align-items: center; flex: none; flex-wrap: wrap; }
 .cat-top input { flex: 1; min-width: 160px; min-height: 36px; }
+.cat-courses { display: flex; gap: 2px; flex: none; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); margin: -4px 0 0; }
+.cat-courses button { flex: none; border-radius: 0; min-height: 40px; padding: 0 13px; font-weight: 600; color: var(--soft); box-shadow: none; background: none; }
+.cat-courses .on { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+.cat-side[hidden], .cat-tabs[hidden] { display: none; }
 .cat-body { flex: 1; min-height: 0; display: flex; gap: 10px; }
 .cat-side { width: 196px; flex: none; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 1px; }
 .cat-side button { min-height: 34px; justify-content: space-between; padding: 4px 8px; border-radius: var(--rs); font-size: 13.5px; white-space: normal; text-align: left; line-height: 1.2; flex: none; }
 .cat-side .text { min-width: 0; }
-.cat-side .course { min-height: 44px; }
-.cat-side .course b { display: block; font-size: 15px; font-weight: 600; }
-.cat-side .course small { display: block; color: var(--soft); font-size: 11.5px; }
-.cat-side .topic { padding-left: 16px; color: var(--soft); }
+.cat-side .info { margin: 0 8px 6px; font-size: 12.5px; line-height: 1.3; }
 .cat-side .on { background: var(--tint); color: var(--text); }
 .cat-side .count { color: var(--soft); font-size: 12px; }
 .cat-side hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; width: 100%; }
@@ -293,9 +294,10 @@ canvas.big { display: block; margin: 8px auto; background: var(--back); border-r
 .truth td { color: var(--soft); }
 .truth .one { color: var(--text); font-weight: 600; }
 .truth .now td { background: var(--tint); }
-@container (max-width: 560px) { .cat-side { width: 128px; } .cat-side .course small { display: none; } }
+@container (max-width: 560px) { .cat-side { width: 128px; } .cat-tabs, .cat-tabs .segments { width: 100%; } .cat-tabs .segments button { flex: 1; padding: 0 4px; } }
 
 /* Topics to learn, and what can be tried out */
+sub { font-size: .72em; line-height: 0; }
 .lesson h2 { font-size: 20px; margin: 2px 0 6px; }
 .lesson-state { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; color: var(--soft); }
 .lesson-text p, .lesson li, .stepwise p { margin: 5px 0; line-height: 1.5; }
@@ -304,17 +306,17 @@ canvas.big { display: block; margin: 8px auto; background: var(--back); border-r
 .lesson .ask { background: var(--back); border-radius: var(--rs); padding: 6px 12px; }
 .stepwise .detail-actions { margin-top: 8px; }
 .cat-heading .row { display: flex; gap: 6px; }
-.questions { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
-.questions details { background: var(--back); border-radius: var(--rs); padding: 0 12px; }
-.questions summary { padding: 10px 0; cursor: pointer; line-height: 1.35; }
-.questions p { margin: 0 0 10px; color: var(--soft); line-height: 1.45; }
+.check-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.check-list details { background: var(--back); border-radius: var(--rs); padding: 0 12px; }
+.check-list summary { padding: 10px 0; cursor: pointer; line-height: 1.35; }
+.check-list p { margin: 0 0 10px; color: var(--soft); line-height: 1.45; }
 .code { font: 13px/1.5 "Roboto Mono", "Droid Sans Mono", ui-monospace, Consolas, monospace; background: var(--back); border-radius: var(--rs); padding: 9px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; tab-size: 4; }
 .lesson-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .lesson-list .way { justify-content: flex-start; }
 .lesson-list .way .learn-bar { width: 100%; margin-top: auto; }
 .explore { min-width: 0; }
 .explorer { display: block; background: var(--back); border-radius: var(--rs); }
-.explorer.live { touch-action: none; cursor: crosshair; }
+.explorer.tappable { touch-action: none; cursor: crosshair; }
 .explorer-result { padding: 8px 2px; font-variant-numeric: tabular-nums; min-height: 56px; }
 .explorer-result p { margin: 2px 0; line-height: 1.4; }
 .explorer-result.wrong { color: var(--danger); }
@@ -326,6 +328,24 @@ canvas.big { display: block; margin: 8px auto; background: var(--back); border-r
 .explorer-slider { display: grid; grid-template-columns: 74px 1fr 78px; gap: 8px; align-items: center; min-height: 38px; font-size: 14px; }
 .explorer-slider input { width: 100%; min-width: 0; }
 .explorer-slider output { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Course material */
+.material-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); }
+.material-row:last-child { border-bottom: 0; }
+.material-open { flex: 1; min-width: 0; justify-content: flex-start; gap: 12px; padding: 7px 6px; border-radius: var(--rs); text-align: left; white-space: normal; font-weight: 400; }
+.material-open .text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.material-open b { font-weight: 600; overflow-wrap: anywhere; line-height: 1.25; }
+.material-open small { color: var(--soft); font-size: 12.5px; }
+.file-cover { width: 36px; height: 46px; flex: none; display: grid; place-items: center; background: var(--back); border-radius: 3px; overflow: hidden; color: var(--soft); }
+.file-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.page-runs { display: flex; flex-wrap: wrap; gap: 5px; }
+.page-runs .chip { min-height: 32px; font-size: 13px; }
+.material-row .page-runs { max-width: 46%; justify-content: flex-end; }
+.hits { display: flex; flex-direction: column; gap: 5px; }
+.hit { flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 12px; background: var(--back); border-radius: var(--rs); text-align: left; white-space: normal; font-weight: 400; }
+.hit b { font-size: 13px; font-weight: 600; }
+.hit span { color: var(--soft); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+mark { background: #ffd23d; color: #111; border-radius: 2px; padding: 0 1px; }
 
 /* Practice */
 .practice { display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
