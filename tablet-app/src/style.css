@@ -114,7 +114,10 @@ h2 { font-size: 19px; font-weight: 600; margin: 0; }
 .tools, .options { display: flex; align-items: center; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .tools { gap: 1px; }
 .tools > *, .options > * { flex: none; }
-.options { gap: 4px; padding: 1px 5px 2px; min-width: 100%; justify-content: safe center; }
+.options { gap: 4px; padding: 1px 5px 2px; min-width: 100%; }
+/* In the middle if there is room, and otherwise from the start. "safe center" is unknown to older web engines. */
+.toolbar:not(.vertical) .options > :first-child, .options-bar:not(.vertical) .options > :first-child, .design-presets > :first-child { margin-left: auto; }
+.toolbar:not(.vertical) .options > :last-child, .options-bar:not(.vertical) .options > :last-child, .design-presets > :last-child { margin-right: auto; }
 .options hr { width: 1px; height: 22px; border: 0; background: var(--line); margin: 0 4px; }
 .options button { min-height: 34px; }
 .options .chip { min-height: 30px; padding: 0 12px; }
@@ -657,7 +660,7 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .design-panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(660px, calc(100% - 24px)); background: var(--panel); border-radius: var(--r); box-shadow: 0 12px 44px #000c, 0 0 0 1px var(--line); padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; z-index: 2; }
 .design-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: grab; touch-action: none; }
 .design-head strong { font-size: 17px; }
-.design-presets { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
+.design-presets { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .design-presets button { flex-direction: column; gap: 5px; padding: 6px 3px; min-height: 0; border-radius: var(--rs); font-size: 11.5px; color: var(--soft); flex: none; }
 .design-presets .on { background: var(--tint); color: var(--text); }
 .layout-picture { position: relative; display: block; background: var(--back); border-radius: var(--rs); box-shadow: 0 0 0 1px var(--line); overflow: hidden; }
