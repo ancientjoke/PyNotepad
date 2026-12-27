@@ -9,7 +9,7 @@ const add = async (t, name) => { await t.click("Add a Note Beside It"); await t.
 export async function whiteboards_stand_beside_each_other() {
   const t = await launch({ resume: true });
   await t.click("New Whiteboard"); await t.wait(300);
-  await t.pen(line([300, 300], [500, 340]));
+  await t.pen(line(300, 300, 500, 340));
   await add(t, "New Whiteboard"); await add(t, "New Notebook");
   assert.deepEqual(await tabs(t), ["Whiteboard", "Whiteboard 2", "Notebook"]);
   assert.equal((await t.state()).title, "Notebook");
@@ -17,7 +17,7 @@ export async function whiteboards_stand_beside_each_other() {
   await t.click("Switch to Whiteboard"); await t.wait(500);
   assert.deepEqual([(await t.state()).title, (await t.state()).items.length], ["Whiteboard", 1]);
   await t.page.keyboard.press("Control+Tab"); await t.wait(400); assert.equal((await t.state()).title, "Whiteboard 2");
-  await t.pen(line([300, 300], [500, 340])); await t.pen(line([300, 400], [500, 440]));
+  await t.pen(line(300, 300, 500, 340)); await t.pen(line(300, 400, 500, 440));
   await t.page.keyboard.press("Control+Shift+Tab"); await t.wait(400); assert.equal((await t.state()).items.length, 1);
   // Everything is there after starting again
   await t.page.reload(); await t.page.waitForFunction(() => window.npp?.workspace.editor?.doc); await t.wait(500);
@@ -34,7 +34,7 @@ export async function switching_quickly_never_mixes_notes_up() {
   await t.click("New Whiteboard"); await t.wait(300);
   await add(t, "New Whiteboard"); await add(t, "New Whiteboard");
   const names = ["Whiteboard", "Whiteboard 2", "Whiteboard 3"];
-  for (const [i, name] of names.entries()) { if (name !== (await t.state()).title) { await t.click(`Switch to ${name}`); await t.wait(400); } for (let k = 0; k <= i; k++) await t.pen(line([300, 250 + k * 60], [500, 260 + k * 60])); }
+  for (const [i, name] of names.entries()) { if (name !== (await t.state()).title) { await t.click(`Switch to ${name}`); await t.wait(400); } for (let k = 0; k <= i; k++) await t.pen(line(300, 250 + k * 60, 500, 260 + k * 60)); }
   for (let k = 0; k < 9; k++) { await t.page.keyboard.press("Control+Tab"); await t.wait(k % 3 ? 20 : 120); }
   await t.wait(600);
   for (const [i, name] of names.entries()) { if (name !== (await t.state()).title) { await t.click(`Switch to ${name}`); await t.wait(400); } assert.equal((await t.state()).items.length, i + 1, name); }

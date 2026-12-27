@@ -385,6 +385,9 @@ class App {
     workspace.open(doc);
     this.rememberPlace();
     if (settings.motion && group.includes(id)) workspace.editor.host.animate([{ opacity: 0.4, transform: `translateX(${way < 0 ? -26 : 26}px)` }, { opacity: 1, transform: "none" }], { duration: 150, easing: "ease-out" });
+    // It stays loaded, so it is saved now and not only after the next pause in writing
+    const left = this.open_.get(before.meta.id);
+    if (left?.dirty) setTimeout(() => this.save(left), 160);
     this.makeThumb(before).catch(() => {});
   }
 
