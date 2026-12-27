@@ -79,7 +79,12 @@ const painter = {
     try {
       if (typeof OffscreenCanvas !== "function" || !new OffscreenCanvas(1, 1).getContext("2d")) throw new Error("no OffscreenCanvas");
       this.worker = new Worker("pdfpaint.js", { type: "module" });
-      this.worker.onmessage = ({ data }) => { this.answered = true; this.waiting.get(data.id)?.(data); this.waiting.delete(data.id); };
+      this.worker.onmessage = ({ data }) => {
+        if (data.picture) this.answered = true;
+        else if (data.error && !this.answered) return this.stop(); // it does not work on this tablet
+        this.waiting.get(data.id)?.(data);
+        this.waiting.delete(data.id);
+      };
       this.worker.onerror = (e) => { e.preventDefault?.(); this.stop(); };
     } catch { this.worker = null; }
     return this.worker;
@@ -97,7 +102,7 @@ const painter = {
     if (!blob || !this.worker) return null;
     const id = ++this.next, { file, page, crop } = ref;
     // The first answer tells whether it works on this tablet at all
-    const timer = setTimeout(() => { if (!this.answered) this.stop(); }, 25000);
+    const timer = setTimeout(() => { if (!this.answered) this.stop(); }, 6000);
     const { picture } = await new Promise((resolve) => { this.waiting.set(id, resolve); this.worker.postMessage({ id, file, blob, page, crop, width, night }); });
     clearTimeout(timer);
     return picture || null;

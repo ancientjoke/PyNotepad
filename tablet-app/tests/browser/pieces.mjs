@@ -236,3 +236,23 @@ export async function many_pages_can_be_chosen() {
   assert.deepEqual((await t.state()).items.map((i) => i.t), ["clip", "clip", "title"]);
   await done(t);
 }
+
+export async function pdfs_are_drawn_with_and_without_their_own_thread() {
+  const seen = [];
+  for (const shell of [null, () => { delete window.OffscreenCanvas; }, () => { const Real = window.Worker; window.Worker = class { constructor(url, options) { if (!/pdfpaint/.test(url)) return new Real(url, options); } postMessage() {} terminate() {} }; }]) {
+    const t = await launch({ width: 900, height: 700, shell });
+    const threads = [];
+    t.page.on("worker", (w) => threads.push(w.url().split("/").pop()));
+    await t.choose(() => t.click("Import"), `${FILES}lecture.pdf`);
+    await t.page.waitForSelector(".workspace:not([hidden])");
+    const dark = () => t.page.evaluate(() => { const { base } = npp.workspace.editor, d = base.ctx.getImageData(0, 150, base.width, 400).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 90) n++; return n; });
+    let ink = 0;
+    for (let i = 0; i < 60 && ink < 100; i++) { await t.wait(200); ink = await dark(); }
+    seen.push([ink, threads.includes("pdfpaint.js")]);
+    assert.deepEqual(t.errors, []);
+    await t.close();
+  }
+  assert.deepEqual(seen.map(([, thread]) => thread), [true, false, false], "only the first one has the thread");
+  const [first] = seen[0];
+  assert.ok(first > 100 && seen.every(([ink]) => Math.abs(ink - first) < first * 0.06), `the same picture: ${JSON.stringify(seen)}`);
+}
