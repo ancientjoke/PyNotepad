@@ -10,14 +10,13 @@ import "mathjax-full/js/input/tex/boldsymbol/BoldsymbolConfiguration.js";
 import "mathjax-full/js/input/tex/cancel/CancelConfiguration.js";
 import "mathjax-full/js/input/tex/configmacros/ConfigMacrosConfiguration.js";
 import "mathjax-full/js/input/tex/newcommand/NewcommandConfiguration.js";
-import "mathjax-full/js/input/tex/noundefined/NoUndefinedConfiguration.js";
 import { mathjax } from "mathjax-full/js/mathjax.js";
 import { SVG } from "mathjax-full/js/output/svg.js";
 
 const adaptor = liteAdaptor();
 RegisterHTMLHandler(adaptor);
 const paper = mathjax.document("", {
-  InputJax: new TeX({ packages: ["base", "ams", "boldsymbol", "cancel", "newcommand", "configmacros", "noundefined"], macros: { R: "\\mathbb{R}", v: ["\\mathbf{#1}", 1], unit: ["\\,\\mathrm{#1}", 1], dd: "\\,\\mathrm{d}", ddx: ["\\frac{\\mathrm{d}#1}{\\mathrm{d}#2}", 2], pd: ["\\frac{\\partial #1}{\\partial #2}", 2] } }),
+  InputJax: new TeX({ packages: ["base", "ams", "boldsymbol", "cancel", "newcommand", "configmacros"], macros: { R: "\\mathbb{R}", v: ["\\mathbf{#1}", 1], unit: ["\\,\\mathrm{#1}", 1], dd: "\\,\\mathrm{d}", ddx: ["\\frac{\\mathrm{d}#1}{\\mathrm{d}#2}", 2], pd: ["\\frac{\\partial #1}{\\partial #2}", 2] } }),
   OutputJax: new SVG({ fontCache: "none" }),
 });
 
