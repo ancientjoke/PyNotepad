@@ -55,7 +55,9 @@ h2 { font-size: 19px; font-weight: 600; margin: 0; }
 .search { display: flex; align-items: center; background: var(--panel); border-radius: 21px; padding-left: 14px; width: min(420px, 60%); color: var(--soft); box-shadow: 0 0 0 1px var(--line); }
 .bar .search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); outline: none; }
 .side { width: 230px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); padding: 14px 10px; overflow-y: auto; gap: 2px; }
-.brand { font-size: 19px; padding: 4px 12px 14px; }
+.brand { font-size: 20px; padding: 2px 8px 12px; display: flex; align-items: center; gap: 10px; }
+.brand img { width: 52px; height: 52px; }
+.empty .logo { width: 150px; height: 150px; }
 .side > button { justify-content: flex-start; border-radius: 10px; width: 100%; flex: none; }
 .side > button.on { background: var(--tint); color: var(--accent); font-weight: 600; }
 .side .text { overflow: hidden; text-overflow: ellipsis; }
@@ -425,7 +427,8 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 }
 @media (max-width: 760px) {
   .side { width: 64px; padding: 10px 6px; }
-  .side .text, .side .count, .side h3, .brand { display: none; }
+  .side .text, .side .count, .side h3, .brand strong { display: none; }
+  .brand { padding: 0 2px 8px; justify-content: center; } .brand img { width: 44px; height: 44px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); padding: 10px 12px 90px; }
 }
 @keyframes appear { from { opacity: 0; transform: scale(.96) translateY(4px); } }

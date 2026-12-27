@@ -138,13 +138,13 @@ export class Library {
       if (color) Object.assign(element.querySelector(".icon").style, { color, fill: `${color}55` });
       return element;
     });
-    this.side.replaceChildren(
-      h("strong", { class: "brand" }, "Notepad+++"),
+    this.side.replaceChildren(...[
+      h("div", { class: "brand" }, h("img", { src: "logo.png", alt: "", draggable: false }), h("strong", {}, "Notepad+++")),
       entry("all", "All", live.length, 0, "all"), entry("favorites", "Favorites", live.filter((d) => d.fav).length, 0, "star"),
       live.some((d) => d.kind === "exam") && entry("exams", "Exams", live.filter((d) => d.kind === "exam").length, 0, "exam"),
       h("h3", {}, "Collections", button("+", () => this.newFolder(), { "aria-label": "New collection" })), ...folders,
-      h("span", { class: "space" }), entry("trash", "Trash", this.docs.length - live.length, 0, "trash"),
-    );
+      h("span", { class: "space" }), entry("trash", "Trash", this.docs.filter((d) => d.deleted && !(d.exam && this.parent(d)?.deleted === d.deleted)).length, 0, "trash"),
+    ].filter(Boolean));
   }
 
   showGrid() {
@@ -158,7 +158,7 @@ export class Library {
     this.grid.replaceChildren(h("div", { class: "heading" }, h("h1", {}, title), this.folder && iconButton("more", "Collection options", (e) => this.folderMenu(e.currentTarget, this.folder)) || ""), ...cards);
     if (!docs.length) {
       const text = this.query ? "Nothing found." : this.place === "trash" ? "The trash is empty." : "Nothing here yet.";
-      this.grid.append(h("div", { class: "empty" }, h("p", {}, text), !this.query && this.place !== "trash" && h("div", { class: "row" },
+      this.grid.append(h("div", { class: "empty" }, this.place === "all" && !this.query && h("img", { class: "logo", src: "logo.png", alt: "Notepad+++", draggable: false }), h("p", {}, text), !this.query && this.place !== "trash" && h("div", { class: "row" },
         button("New Notebook", () => this.app.create("notebook", this.folder), { class: "main" }),
         button("New Whiteboard", () => this.app.create("board", this.folder)), button("Import PDF", () => this.app.importFiles(this.folder)))));
     }
@@ -166,7 +166,7 @@ export class Library {
 
   card(doc) {
     const chosen = this.chosen?.has(doc.id);
-    const cover = doc.kind === "notebook" && settings.covers && !settings.list, picture = h("div", { class: `thumb ${doc.kind}${cover ? " cover-page" : ""}`, "data-id": doc.id });
+    const cover = doc.kind === "notebook" && settings.covers && !settings.list, picture = h("div", { class: `thumb ${doc.kind === "exam" ? "board" : doc.kind}${cover ? " cover-page" : ""}`, "data-id": doc.id });
     if (cover) {
       picture.style.background = doc.color || COVERS[parseInt(doc.id.slice(0, 6), 16) % COVERS.length];
       picture.append(h("span", { class: "plate" }, doc.title));

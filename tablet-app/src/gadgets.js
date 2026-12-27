@@ -80,7 +80,6 @@ export function calculator(insert, mode) {
         };
         const fill = () => {
           list.replaceChildren(...history.map(line));
-          if (!history.length) list.append(h("p", { class: "info" }, "Try 2.2k || 1.2k, 10\u222030 / (3+4j), or R1 = 4.7k"));
           list.scrollTop = list.scrollHeight;
         };
         body.replaceChildren(top, list, input, hint, h("div", { class: "keys" }, KEYS.flat().map((k) => button(k, () => press(k), { class: k === "=" ? "main" : /^[\d.]$/.test(k) ? "number" : "" }))));

@@ -639,11 +639,14 @@ class App {
       return same.doc;
     }
     const label = name || nextName(cards), content = { ...newContent("board"), items: pieces.map((i) => ({ ...i, lock: true, question: true })) };
-    const meta = await store.create("board", `Question ${label}`, content, { folder: paper.meta.folder, exam: paper.meta.id, state: "" });
+    const id = uid();
+    (this.making ??= new Set()).add(id); // not to be taken for one whose card was removed
+    const meta = await store.create("board", `Question ${label}`, content, { id, folder: paper.meta.folder, exam: paper.meta.id, state: "" });
     await this.load(meta.id);
     const card = { id: uid(), t: "pdf", doc: meta.id, page: 0, x: 0, y: 0, w: 1, h: 1, lock: true, q: { name: label, box: boxes[0] } };
     const placed = placedCards([...cards, card], paperBox(paper), paper.meta.cards);
     paper.apply({ items: [...paper.items.map((i) => placed.get(i.id) || i), ...boxes.map((box) => frameOf(box, label, meta.id)), placed.get(card.id)] });
+    this.making.delete(id);
     if (!quiet) toast(`Question ${label} has its own whiteboard.`, { label: "Open", action: () => this.openQuestion(meta.id) });
     return meta.id;
   }
@@ -730,8 +733,8 @@ class App {
 
   /** Whiteboards whose card was removed go to the trash, and come back if that is undone. */
   async followCards(paper) {
-    const cards = new Set(cardsOf(paper).map((c) => c.doc));
-    for (const meta of await store.docs()) if (meta.exam === paper.meta.id && !paper.meta.deleted && Boolean(meta.deleted) === cards.has(meta.id)) await this.updateMeta(meta.id, { deleted: cards.has(meta.id) ? 0 : Date.now() });
+    const docs = await store.docs(), cards = new Set(cardsOf(paper).map((c) => c.doc));
+    for (const meta of docs) if (meta.exam === paper.meta.id && !this.making?.has(meta.id) && !paper.meta.deleted && Boolean(meta.deleted) === cards.has(meta.id)) await this.updateMeta(meta.id, { deleted: cards.has(meta.id) ? 0 : Date.now() });
   }
 
   /** Practice with an exam paper: a new whiteboard shows one question after the other. */

@@ -37,8 +37,9 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *Circuit* opens a panel at the side with parts and gates, so that one hand chooses and the other one draws (it can move to the right side). Tap to place a part, or drag to draw it with its wires, from one pin to the other. Over a wire, a part turns by itself and cuts the wire.
 - Drag from a pin for a wire: corners that you draw stay, a straight drag finds its own way. Move a part and its wires come along. Dots where wires meet come and go by themselves.
 - Select a figure to turn, mirror or label it (`R1 = 4.7 kΩ`).
-- The calculator has the apps, menus, settings and key layout of the fx-8200AU II, checked against its [manual](https://support.casio.com/global/en/calc/manual/fx-8200AUII_en/): *Calculate* with fractions, roots and powers as on paper and exact results, *Statistics* with regressions, *Distribution*, *Table* for f(x) and g(x), *Complex* and *Vector*. Tap a result to show it as a decimal number, in prime factors, as a recurring decimal, with an engineering exponent or in degrees, minutes and seconds. *Tools > Verify* tells whether an equation is true. Functions that the original does not have are in *Catalog > Extras*.
-- Its *Engineering* app knows `4.7k`, `2.2k || 1.2k`, `10∠30 / (3+4j)` and names such as `R1 = 800`. *Bits* shows a number as hex, binary, signed, unsigned and floating point, from 8 to 64 bits.
+- In the panel are pages for circuits, logic, computer architecture (*CPU*), diagrams (*Flow*) and your own choice (the star). After a part is placed, round *+* buttons at its sides add the next one, already connected and in line. Hold a *+* to choose which part, pull at it to draw a line. Lines of diagrams end in an arrow. Tap a part twice to name it.
+- The calculator looks and works like the fx-8200AU II: its screen, cursor pad and keys are at the same places, with the apps, menus, catalog and editors of its [manual](https://support.casio.com/global/en/calc/manual/fx-8200AUII_en/). Use the keys, a finger on its screen, or a keyboard. Not there: QR codes, and the maker's logos.
+- In the bar above the calculator: history, copy, put the result on the page, more functions (derivative, integral, *Engineering* with `4.7k`, `2.2k || 1.2k` and `10∠30`, and *Bits* for hex and binary), and a button that lays the keys beside the screen. Tap a result to change its format, hold it for all of them.
 
 **Finding your way**
 - Bookmarks at the right side: *+* keeps the page, or the place on a whiteboard.
@@ -52,6 +53,23 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - In an open PDF, the *Snippet* tool copies a part or sends it to a whiteboard, with your notes on it. *Open Its PDF* leads back to the page.
 - Pieces can be cropped, arranged in a grid, row or column, and locked. They stay sharp when you zoom in, and their text can be searched.
 
+**Exams**
+- *New > Exam*: the paper lies on a whiteboard of its own. Drag over a question with the *Snippet* tool, or tap *Find Questions*: each question gets its own whiteboard.
+- The whiteboards are shown at the right of the paper, one below the other or each *Beside the Question*. Tap one to open it; *Back* leads to the paper. The bar at the right goes from question to question. Hold a number to rename it, to mark it as *Done* or *Practice Again*, or to remove it.
+- *Same Question* adds another piece, for questions that go over two pages. The button at the bottom left shows the paper beside your answer.
+- In the library, an exam and its questions are one thing: they are moved, copied, deleted and restored together. Hold the exam for *Whiteboards of the Questions*.
+
+**Whiteboards from whiteboards**
+- *Insert > Whiteboard or notes from my library* shows another whiteboard in pieces. Tap a piece or drag over things to cut them off, or choose *Keep* and drag over what you want. What was cut off is listed at the side, and each piece can be put back on its own. *Check* shows what will be added.
+- *As a Card* puts a small picture there that opens the whiteboard.
+- *More > Removed Pieces* lists what you deleted since the note was opened, to bring back a single piece.
+
+**The screen as you like it**
+- *More > Design Layout*: drag every bar to where you want it. At the sides bars stand, above and below they lie; buttons choose *Horizontal* or *Vertical*, the size, and what is shown. For all notes, or for this whiteboard only. Upright and lying screens have their own places. Ready layouts are there to start from, also in the settings.
+- *More > Choose Tools*: which tools you see, and in which order.
+- *More > Background*: whiteboards are plain; dots, a grid or lines can be chosen for one or for all.
+- *More > Show Hovering Pen* shows where the pen is before it touches the screen. It is off at first. (If your tablet still shows a pointer, switch it off in the settings of Android for the pen.)
+
 **Practice**
 - *New > Practice an exam paper*: choose the paper and, if there is one, the PDF with the solutions. The questions are found by their numbers; drag to correct them.
 - On the whiteboard, write below the question. *Check Solution* shows the solution next to your work, *Got It* or *Again* leads to the next question, below everything you wrote.
@@ -64,7 +82,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 **Everything else**
 - Handwriting to text, and search in handwriting. The language is downloaded once (about 20 MB); after that it works offline.
 - Record sound while you write. Select something you wrote and tap *Play* to hear what was said at that moment.
-- *Saved Pens*, the first button of the second row: one tap changes color and width. They can also stay at the side. Under *More > Choose Tools* you decide which tools you see.
+- *Saved Pens*, the first button of the second row: one tap changes color and width. They can also stay at the side.
 - Graphs of functions, tables, links to other notes, pages and web sites, and your own elements to use again.
 - The contents of a PDF, a slider for long documents, and a zoom that can be locked (tap the percentage).
 - Dark by default; *More > Dark Mode* switches to light. Files that you save or share stay white.
@@ -97,7 +115,9 @@ Android only accepts an update that is signed with the same key as the installed
 | Drawing, erasing, shapes | `src/ink.js`, `src/editor.js` |
 | Painting | `src/render.js`, `src/pdf.js`, `src/atlas.js` |
 | Figures and circuits | `src/figures.js`, `src/circuit.js` |
-| Calculator: numbers, display, screens | `src/scientific.js`, `src/exact.js`, `src/natural.js`, `src/pocket.js`, `src/calc.js`, `src/gadgets.js` |
+| Where the bars are, and designing it | `src/layout.js`, `src/designer.js`, `src/toolchoice.js` |
+| Exams, taking over whiteboards | `src/paper.js`, `src/chunks.js`, `src/boardpicker.js` |
+| Calculator: numbers, display, screens | `src/scientific.js`, `src/exact.js`, `src/natural.js`, `src/answers.js`, `src/pocket.js`, `src/calc.js`, `src/gadgets.js` |
 | Import from Nebo, SVG | `src/nebo.js`, `src/svg.js` |
 | Pieces of PDFs | `src/clips.js`, `src/picker.js` |
 | Exam practice | `src/questions.js`, `src/exampicker.js`, `src/exam.js` |
