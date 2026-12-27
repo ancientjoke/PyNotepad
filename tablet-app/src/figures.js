@@ -9,6 +9,7 @@
 
 import * as extra from "./catalog/circuits.js";
 import * as computer from "./catalog/computer.js";
+import { SYSTEMS } from "./catalog/systems.js";
 import { alu, AND, arrow, axes, back, bar, bits, block, box, coil, diamond, diode, FET, lead, line, logs, mux, OR, oval, pins, PLUS, range, round, table, two, wave, zig } from "./catalog/draw.js";
 import * as fields from "./catalog/fields.js";
 import * as maths from "./catalog/maths.js";
@@ -125,7 +126,7 @@ const DIAGRAMS = [
   ...[["start", "Start or end", "M20 0H100C126 0 126 48 100 48H20C-6 48 -6 0 20 0Z", 120, 48], ["process", "Process", box(0, 0, 120, 48), 120, 48], ["decision", "Decision", "M60 0L120 36L60 72L0 36Z", 120, 72], ["io", "Input or output", "M18 0H120L102 48H0Z", 120, 48]].map(([id, n, d, w, h]) => ({ id, n, w, h, d, t: [] })),
 ].map((f) => ({ ...f, g: "Diagrams", flat: !["thev", "norton", "twoport"].includes(f.id) }));
 
-export const FIGURES = [...LOGIC, ...computer.LOGIC, ...computer.NUMBERS, ...computer.SEQUENTIAL, ...CIRCUIT, ...extra.CIRCUIT, ...COMPUTER, ...computer.COMPUTER, ...fields.FIELDS, ...fields.MACHINES, ...fields.AC, ...maths.SURFACES, ...maths.PLANE, ...DIAGRAMS, ...extra.CURVES];
+export const FIGURES = [...LOGIC, ...computer.LOGIC, ...computer.NUMBERS, ...computer.SEQUENTIAL, ...CIRCUIT, ...extra.CIRCUIT, ...COMPUTER, ...computer.COMPUTER, ...SYSTEMS, ...fields.FIELDS, ...fields.MACHINES, ...fields.AC, ...maths.SURFACES, ...maths.PLANE, ...DIAGRAMS, ...extra.CURVES];
 export const GROUPS = [...new Set(FIGURES.map((f) => f.g))];
 const BY_ID = new Map(FIGURES.map((f) => [f.id, f]));
 export const figure = (id) => BY_ID.get(id);

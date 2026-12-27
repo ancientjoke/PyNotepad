@@ -1,6 +1,7 @@
 // Things to try out: pictures that follow sliders. Everything is drawn from the formulas, so what
 // one sees is what one would calculate. Each picture can be put on the page.
 
+import { replace } from "./catalog/tasks-systems.js";
 import { parseFormula } from "./formula.js";
 import { simplify, uid } from "./geometry.js";
 import { nice } from "./netlist.js";
@@ -13,7 +14,7 @@ const LIGHT = { ink: "#1e1e1e", soft: "#9aa3ad", blue: "#1e66f5", orange: "#f77f
 // On the page the colors have to fit both a white and a black background
 const PAGE = { ...LIGHT, ink: null, soft: "#7d8794", grid: "#9aa1aa" };
 
-class Pen {
+export class Pen {
   /** With `keep` everything is noted down too, for the page. */
   constructor(ctx, dark, keep = false) { Object.assign(this, { ctx, keep, colors: dark ? DARK : LIGHT, record: new Map(), words: [] }); }
 
@@ -58,10 +59,18 @@ class Pen {
     const { ctx } = this;
     ctx.fillStyle = this.colors[c];
     ctx.font = `${bold ? "600 " : ""}${size}px Inter, Roboto, sans-serif`;
-    ctx.textAlign = align;
     ctx.textBaseline = "middle";
-    ctx.fillText(s, x, y);
-    if (this.keep) this.words.push([s, x, y, size, align, bold, PAGE[c]]);
+    const parts = s.split(/_(\w+)/), font = (k) => { ctx.font = `${bold ? "600 " : ""}${size * k}px Inter, Roboto, sans-serif`; }, widths = parts.map((part, i) => { font(i % 2 ? 0.74 : 1); return ctx.measureText(part).width; });
+    let at = parts.length === 1 ? x : x - widths.reduce((a, b) => a + b, 0) * { left: 0, center: 0.5, right: 1 }[align];
+    ctx.textAlign = parts.length === 1 ? align : "left";
+    parts.forEach((part, i) => {
+      if (!part) return;
+      const low = i % 2 ? size * 0.28 : 0;
+      font(i % 2 ? 0.74 : 1);
+      ctx.fillText(part, at, y + low);
+      if (this.keep) this.words.push([part, at, y + low, size * (i % 2 ? 0.74 : 1), parts.length === 1 ? align : "left", bold, PAGE[c]]);
+      at += widths[i];
+    });
   }
 
   /** What was drawn, as one item for the page. */
@@ -74,7 +83,7 @@ class Pen {
 /** Axes for a part of the picture. `at` turns numbers into places. */
 function frame(p, { x, y, w, h: high, from: [x0, y0], to: [x1, y1], names = ["", ""], ticks = [6, 5], units = ["", ""], zero = true, log = false }) {
   const X = (v) => x + ((log ? Math.log10(v / x0) / Math.log10(x1 / x0) : (v - x0) / (x1 - x0)) * w), Y = (v) => y + high - ((v - y0) / (y1 - y0)) * high, step = (a, b, n) => { const raw = (b - a) / n, q = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].find((k) => k * q >= raw * 0.999) * q; }, list = (a, b, n) => { const s = step(a, b, n), out = []; for (let v = Math.ceil(a / s - 1e-9) * s; v <= b + s * 1e-6; v += s) out.push(Math.abs(v) < s * 1e-6 ? 0 : v); return out; };
-  const xs = log ? Array.from({ length: Math.round(Math.log10(x1 / x0)) + 1 }, (_, i) => x0 * 10 ** i) : list(x0, x1, ticks[0]), ys = list(y0, y1, ticks[1]), write = (v, unit) => (unit === null ? "" : unit ? nice(v, unit) : String(Number(v.toPrecision(4)))).replace("-", "\u2212");
+  const xs = log ? Array.from({ length: Math.round(Math.log10(x1 / x0)) + 1 }, (_, i) => x0 * 10 ** i) : list(x0, x1, ticks[0]), ys = list(y0, y1, ticks[1]), write = (v, unit) => (unit === null ? "" : unit ? nice(v, unit) : log && v >= 1000 ? nice(v, "").replace(" ", "") : String(Number(v.toPrecision(4)))).replace("-", "\u2212");
   for (const v of xs) { p.line([[X(v), y], [X(v), y + high]], "grid", 1); p.text(write(v, units[0]), X(v), y + high + 11, "soft", { size: 11 }); }
   for (const v of ys) { p.line([[x, Y(v)], [x + w, Y(v)]], "grid", 1); p.text(write(v, units[1]), x - 5, Y(v), "soft", { size: 11, align: "right" }); }
   if (zero && !log && x0 <= 0 && x1 >= 0) p.line([[X(0), y], [X(0), y + high]], "soft", 1.4);
@@ -88,7 +97,7 @@ const sample = (f, a, b, n = 200) => Array.from({ length: n + 1 }, (_, i) => { c
 const slope = (f, v, d = 1e-5) => (f(v + d) - f(v - d)) / (2 * d);
 /** Two parts beside each other, or below each other if it is narrow. */
 const parts = (w, share = 0.5) => (w > 540 ? { wide: true, a: { x: 0, y: 0, w: w * share, h: 330 }, b: { x: w * share, y: 0, w: w * (1 - share), h: 330 }, h: 330 } : { wide: false, a: { x: 0, y: 0, w, h: 290 }, b: { x: 0, y: 290, w, h: 270 }, h: 560 });
-const inner = (r, left = 46, right = 14, top = 24, bottom = 36) => ({ x: r.x + left, y: r.y + top, w: r.w - left - right, h: r.h - top - bottom });
+const inner = (r, left = 46, right = 20, top = 24, bottom = 36) => ({ x: r.x + left, y: r.y + top, w: r.w - left - right, h: r.h - top - bottom });
 const num = (v, n = 3) => String(Number(v.toPrecision(n))).replace("-", "\u2212");
 /** Runge-Kutta for a list of values. */
 function follow(f, state, from, to, n) {
@@ -168,7 +177,7 @@ export const EXPLORERS = {
     texts: [["f", "f(x, y)", "x^2 - y^2"]], examples: ["x^2 + y^2", "x^2 - y^2", "4 - x^2 - 2y^2", "xy", "x^3 - 3xy + y^3", "sin(x)cos(y)", "x e^(-x^2-y^2)", "sqrt(x^2+y^2)", "xy/(x^2+y^2)"],
     sliders: [["x", "x\u2080", -3, 3, 0.05, 1], ["y", "y\u2080", -3, 3, 0.05, 0.5], ["range", "Range", 1, 6, 0.5, 2]], free: { turn: 0.6, lift: 0.45 },
     draw(p, s, w) {
-      const f = two(s.f), { a, b, h: high } = parts(w), R = s.range, k = Math.min(a.w, a.h) * 0.36, place = { x: a.x + a.w / 2, y: a.y + a.h * 0.5, k }, { lines, look, low, high: top } = net(f, R, s.turn, s.lift, place), z = f(s.x, s.y), g = partial(f, s.x, s.y);
+      const f = two(s.f), { a, b, h: high } = parts(w), R = s.range, k = Math.min(a.w, a.h) * 0.31, place = { x: a.x + a.w * 0.5, y: a.y + a.h * 0.52, k }, { lines, look, low, high: top } = net(f, R, s.turn, s.lift, place), z = f(s.x, s.y), g = partial(f, s.x, s.y);
       for (const l of lines) p.line(l, "blue", 1);
       const floor = low - (top - low) * 0.05;
       for (const [x, y, name] of [[R * 1.25, -R, "x"], [-R, R * 1.25, "y"]]) { const [u, v] = [look(name === "x" ? -R : -R, -R, floor), look(x, y, floor)]; p.arrow(u[0], u[1], v[0], v[1], "soft", 1.4, 6); p.text(name, v[0] + 8, v[1], "soft"); }
@@ -186,9 +195,9 @@ export const EXPLORERS = {
       return high;
     },
     read(s) {
-      const f = two(s.f), z = f(s.x, s.y), g = partial(f, s.x, s.y), l = Math.hypot(g.fx, g.fy), flat = l < 0.02 * (1 + Math.abs(z)), at = (v, name) => (Math.abs(v) < 5e-4 ? name : `(${name} ${v < 0 ? "+" : "\u2212"} ${num(Math.abs(v))})`);
+      const f = two(s.f), z = f(s.x, s.y), g = partial(f, s.x, s.y), l = Math.hypot(g.fx, g.fy), flat = l < 0.02 * (1 + Math.abs(z)), one = (v) => (Math.abs(Math.abs(v) - 1) < 5e-4 ? "" : `${num(Math.abs(v))}`), at = (v, name) => (Math.abs(v) < 5e-4 ? name : `(${name} ${v < 0 ? "+" : "\u2212"} ${num(Math.abs(v))})`);
       if (!Number.isFinite(z)) return ["f is not defined at this point."];
-      return [`f(${num(s.x)}, ${num(s.y)}) = ${num(z, 4)}, \u2207f = \u27e8${num(g.fx)}, ${num(g.fy)}\u27e9, |\u2207f| = ${num(l)}`, flat ? `Critical point: D = ${num(g.D)}${g.D < -1e-3 ? ", a saddle" : g.D > 1e-3 ? `, f\u2093\u2093 = ${num(g.fxx)}: a ${g.fxx > 0 ? "minimum" : "maximum"}` : ", the test says nothing"}` : `Tangent plane: z = ${num(z, 4)} ${g.fx < 0 ? "\u2212" : "+"} ${num(Math.abs(g.fx))}${at(s.x, "x")} ${g.fy < 0 ? "\u2212" : "+"} ${num(Math.abs(g.fy))}${at(s.y, "y")}`];
+      return [`f(${num(s.x)}, ${num(s.y)}) = ${num(z, 4)}, \u2207f = \u27e8${num(g.fx)}, ${num(g.fy)}\u27e9, |\u2207f| = ${num(l)}`, flat ? `Critical point: D = ${num(g.D)}${g.D < -1e-3 ? ", a saddle" : g.D > 1e-3 ? `, f\u2093\u2093 = ${num(g.fxx)}: a ${g.fxx > 0 ? "minimum" : "maximum"}` : ", the test says nothing"}` : `Tangent plane: z = ${num(z, 4)} ${g.fx < 0 ? "\u2212" : "+"} ${one(g.fx)}${at(s.x, "x")} ${g.fy < 0 ? "\u2212" : "+"} ${one(g.fy)}${at(s.y, "y")}`];
     },
     tap(s, x, y) { if (this.map?.has(x, y)) { const [u, v] = this.map.back(x, y); return { x: Math.round(u * 20) / 20, y: Math.round(v * 20) / 20 }; } return null; },
     inTurn(x, y) { return Boolean(this.a && x >= this.a.x && x <= this.a.x + this.a.w && y <= this.a.y + this.a.h); },
@@ -237,7 +246,7 @@ export const EXPLORERS = {
     draw(p, s, w) {
       const high = 340, X = 16, Y = (X * high) / w, at = (x, y) => [w / 2 + (x / X) * (w / 2), high / 2 - (y / Y) * (high / 2)], list = [[-s.d / 2, 0, s.q1], [s.d / 2, 0, s.q2]].filter((c) => c[2]), E = (x, y) => list.reduce(([u, v], [cx, cy, q]) => { const r = Math.max(0.05, Math.hypot(x - cx, y - cy)); return [u + (q * (x - cx)) / r ** 3, v + (q * (y - cy)) / r ** 3]; }, [0, 0]), V = (x, y) => list.reduce((v, [cx, cy, q]) => v + (0.0899 * 1000 * q) / Math.max(0.3, Math.hypot(x - cx, y - cy)), 0);
       if (list.length) { const lv = [15, 30, 60, 120, 240].flatMap((v) => [v, -v]); contours(V, [-X, -Y], [X, Y], [...lv, 1e-6], 70).forEach((set) => set.forEach((l) => p.line(l.map((q) => at(...q)), "green", 1, [4, 4]))); }
-      for (const [cx, cy, q] of list) { const other = list.find((c) => c[0] !== cx), n = Math.min(24, Math.abs(q) * 2 + 2); if (other && other[2] * q < 0 && (Math.abs(other[2]) > Math.abs(q) || (Math.abs(other[2]) === Math.abs(q) && cx > 0))) continue; for (let i = 0; i < n; i++) { const a = ((i + 0.5) * 2 * Math.PI) / n; let [x, y] = [cx + 0.5 * Math.cos(a), cy + 0.5 * Math.sin(a)]; const line = [[x, y]]; for (let k = 0; k < 900; k++) { const [u, v] = E(x, y), l = Math.hypot(u, v); if (!l) break; x += (Math.sign(q) * u * 0.08) / l; y += (Math.sign(q) * v * 0.08) / l; if (k % 3 === 0) line.push([x, y]); if (Math.abs(x) > X * 1.02 || Math.abs(y) > Y * 1.02 || (other && Math.hypot(x - other[0], y - other[1]) < 0.45)) break; } p.line(line.map((q_) => at(...q_)), "blue", 1.3); const m = Math.min(line.length - 2, 18); if (m > 0) { const [f, g] = q > 0 ? [at(...line[m]), at(...line[m + 1])] : [at(...line[m + 1]), at(...line[m])]; p.arrow(...f, ...g, "blue", 1.6, 7); } } }
+      for (const [cx, cy, q] of list) { const other = list.find((c) => c[0] !== cx), n = Math.min(24, Math.abs(q) * 2 + 2); const second = other && other[2] * q < 0 && (Math.abs(other[2]) > Math.abs(q) || (Math.abs(other[2]) === Math.abs(q) && cx > 0)); for (let i = 0; i < n; i++) { const a = ((i + 0.5) * 2 * Math.PI) / n; let [x, y] = [cx + 0.5 * Math.cos(a), cy + 0.5 * Math.sin(a)], met = false; const line = [[x, y]]; for (let k = 0; k < 900; k++) { const [u, v] = E(x, y), l = Math.hypot(u, v); if (!l) break; x += (Math.sign(q) * u * 0.08) / l; y += (Math.sign(q) * v * 0.08) / l; if (k % 3 === 0) line.push([x, y]); if (other && Math.hypot(x - other[0], y - other[1]) < 0.45) { met = true; break; } if (Math.abs(x) > X * 1.02 || Math.abs(y) > Y * 1.02) break; } if (second && met) continue; p.line(line.map((q_) => at(...q_)), "blue", 1.3); const m = Math.min(line.length - 2, 18); if (m > 0) { const [f, g] = q > 0 ? [at(...line[m]), at(...line[m + 1])] : [at(...line[m + 1]), at(...line[m])]; p.arrow(...f, ...g, "blue", 1.6, 7); } } }
       for (const [cx, cy, q] of list) { const [x, y] = at(cx, cy); p.dot(x, y, q > 0 ? "red" : "blue", 11); p.text(q > 0 ? "+" : "\u2212", x, y, "ink", { size: 17, bold: true }); }
       const [ex, ey] = E(s.px, s.py), l = Math.hypot(ex, ey), [x, y] = at(s.px, s.py); if (l) p.arrow(x, y, x + (ex / l) * 42, y - (ey / l) * 42, "orange", 3, 10); p.dot(x, y, "orange", 4);
       this.size = [w, high, X, Y];
@@ -250,7 +259,7 @@ export const EXPLORERS = {
   generator: {
     n: "Coil turning in a field", course: "ELEC2300", about: "The flux (green) is largest when the coil faces the field. The voltage (blue) is its slope: it is largest where the flux goes through zero.",
     sliders: [["N", "Turns", 10, 300, 10, 100], ["B", "B", 0.05, 1, 0.05, 0.4, "T"], ["A", "Area", 10, 400, 10, 100, "cm\u00b2"], ["n", "Speed", 300, 3600, 60, 1500, "rpm"], ["a", "Angle", 0, 360, 5, 40, "\u00b0"]],
-    draw(p, s, w) { const { a, b, h: high } = parts(w, 0.36), cx = a.x + a.w / 2, cy = a.y + a.h / 2, r = Math.min(a.w, a.h) * 0.3, t = (s.a * Math.PI) / 180, W = (2 * Math.PI * s.n) / 60, flux = s.B * s.A * 1e-4, top = s.N * flux * W; for (let i = -2; i <= 2; i++) p.arrow(cx - r * 1.35, cy + i * r * 0.42, cx + r * 1.35, cy + i * r * 0.42, "soft", 1.4, 7); p.text("B", cx + r * 1.5, cy - r * 0.84, "soft", { bold: true }); p.line([[cx + r * Math.sin(t), cy + r * Math.cos(t)], [cx - r * Math.sin(t), cy - r * Math.cos(t)]], "ink", 5); p.dot(cx, cy, "ink", 4); p.arrow(cx, cy, cx + r * 0.95 * Math.cos(t), cy - r * 0.95 * Math.sin(t), "orange", 2.6); p.text("normal", cx + r * 1.2 * Math.cos(t), cy - r * 1.12 * Math.sin(t) - 6, "orange"); const T = (2 * Math.PI) / W, F = waves(p, inner(b, 54), { from: [0, -1.15], to: [2 * T, 1.15], names: ["t", ""], units: ["s", null], ticks: [4, 4] }); F.curve(sample((x) => Math.cos(W * x), 0, 2 * T), "green", 2.4); F.curve(sample((x) => Math.sin(W * x), 0, 2 * T), "blue", 2.4); const now = t / W; p.line([[F.X(now), F.Y(-1.15)], [F.X(now), F.Y(1.15)]], "orange", 1.4, [5, 4]); p.dot(F.X(now), F.Y(Math.cos(t)), "green"); p.dot(F.X(now), F.Y(Math.sin(t)), "blue"); p.text(`\u03a6, up to ${nice(flux, "Wb")}`, F.X(0) + 6, b.y + 12, "green", { align: "left" }); p.text(`e, up to ${nice(top, "V")}`, F.X(2 * T), b.y + 12, "blue", { align: "right" }); return high; },
+    draw(p, s, w) { const { a, b, h: high } = parts(w, 0.36), cx = a.x + a.w / 2, cy = a.y + a.h / 2, r = Math.min(a.w, a.h) * 0.3, t = (s.a * Math.PI) / 180, W = (2 * Math.PI * s.n) / 60, flux = s.B * s.A * 1e-4, top = s.N * flux * W; for (let i = -2; i <= 2; i++) p.arrow(cx - r * 1.35, cy + i * r * 0.42, cx + r * 1.35, cy + i * r * 0.42, "soft", 1.4, 7); p.text("B", cx + r * 1.5, cy + r * 0.84, "soft", { bold: true }); p.line([[cx + r * Math.sin(t), cy + r * Math.cos(t)], [cx - r * Math.sin(t), cy - r * Math.cos(t)]], "ink", 5); p.dot(cx, cy, "ink", 4); p.arrow(cx, cy, cx + r * 0.95 * Math.cos(t), cy - r * 0.95 * Math.sin(t), "orange", 2.6); p.text("normal", cx + r * 1.2 * Math.cos(t), cy - r * 1.12 * Math.sin(t) - 6, "orange"); const T = (2 * Math.PI) / W, F = waves(p, inner(b, 54), { from: [0, -1.15], to: [2 * T, 1.15], names: ["t", ""], units: ["s", null], ticks: [4, 4] }); F.curve(sample((x) => Math.cos(W * x), 0, 2 * T), "green", 2.4); F.curve(sample((x) => Math.sin(W * x), 0, 2 * T), "blue", 2.4); const now = t / W; p.line([[F.X(now), F.Y(-1.15)], [F.X(now), F.Y(1.15)]], "orange", 1.4, [5, 4]); p.dot(F.X(now), F.Y(Math.cos(t)), "green"); p.dot(F.X(now), F.Y(Math.sin(t)), "blue"); p.text(`\u03a6, up to ${nice(flux, "Wb")}`, F.X(0) + 6, b.y + 12, "green", { align: "left" }); p.text(`e, up to ${nice(top, "V")}`, F.X(2 * T), b.y + 12, "blue", { align: "right" }); return high; },
     read(s) { const t = (s.a * Math.PI) / 180, W = (2 * Math.PI * s.n) / 60, flux = s.B * s.A * 1e-4, top = s.N * flux * W; return [`Now: \u03a6 = ${nice(flux * Math.cos(t), "Wb")}, e = NBA\u03c9 sin \u03c9t = ${nice(top * Math.sin(t), "V")}`, `Peak ${nice(top, "V")}, effective ${nice(top / Math.SQRT2, "V")}, ${num(s.n / 60)} Hz. Twice the speed doubles both voltage and frequency.`]; },
   },
 
@@ -289,6 +298,41 @@ export const EXPLORERS = {
     read(s) { const q = point(s, s.Vgs), over = s.Vgs - s.Vt, region = over <= 0 ? "cut off" : q.v >= over ? "saturation" : "triode", gm = over <= 0 ? 0 : region === "saturation" ? s.k * over : s.k * q.v; return [`I_D = ${num(q.i)} mA, V_DS = ${num(q.v)} V. V_GS \u2212 V\u209c = ${num(over)} V: ${region}`, region === "saturation" ? `g\u2098 = k(V_GS \u2212 V\u209c) = ${num(gm)} mS, gain \u2212g\u2098Rd = ${num(-gm * s.Rd)}: the slope of the curve at the right` : region === "triode" ? `It acts like a resistor of about ${nice(1000 / (s.k * over), "\u03a9")}` : "No channel, no current."]; },
   },
 
+  subnet: {
+    n: "Networks and masks", course: "CSSE2310", about: "Blue bits name the network, orange ones the computer in it. Each step of the slider halves the network or doubles it.",
+    texts: [["ip", "Address", "192.168.5.130"], ["other", "Another one", "192.168.5.190"]], examples: [["192.168.5.130", "192.168.5.190"], ["10.20.33.7", "10.20.34.7"], ["172.16.99.200", "172.16.100.1"]], sliders: [["n", "Prefix /n", 1, 31, 1, 26]],
+    draw(p, s, w) {
+      const rows = [["Address", ipOf(s.ip)], ["Mask", maskOf(s.n)], ["Network", (ipOf(s.ip) & maskOf(s.n)) >>> 0], ["Broadcast", (ipOf(s.ip) | ~maskOf(s.n)) >>> 0], ["Another", ipOf(s.other)]], left = 72, k = (w - left - 26) / 32, high = 34 + rows.length * 46;
+      rows.forEach(([name, v], r) => {
+        const y = 40 + r * 46;
+        p.text(name, 10, y, "soft", { align: "left" });
+        for (let i = 0; i < 32; i++) p.text(String((v >>> (31 - i)) & 1), left + (i + 0.5) * k + Math.floor(i / 8) * 6, y, i < s.n ? "blue" : "orange", { size: Math.min(15, k * 1.25), bold: r === 0 || (r === 4 && i < s.n && ((v ^ ipOf(s.ip)) >>> (31 - i)) & 1) });
+        for (let b = 0; b < 4; b++) p.text(String((v >>> (24 - 8 * b)) & 255), left + (b * 8 + 4) * k + b * 6, y + 17, "ink", { size: 12 });
+      });
+      const x = left + s.n * k + Math.floor((s.n - 1) / 8) * 6 + (s.n % 8 ? 0 : 3);
+      p.line([[x, 18], [x, high - 8]], "red", 1.6, [5, 4]);
+      return high;
+    },
+    read(s) { const a = ipOf(s.ip), m = maskOf(s.n), net = (a & m) >>> 0, cast = (a | ~m) >>> 0, same = (ipOf(s.other) & m) >>> 0 === net, hosts = 2 ** (32 - s.n) - 2; return [`Network ${dots(net)}/${s.n}, broadcast ${dots(cast)}, ${hosts > 0 ? `computers ${dots(net + 1)} to ${dots(cast - 1)}: ${hosts}` : "no room for computers"}`, same ? `${s.other} is in the same network.` : `${s.other} is in another network: a router is needed.`]; },
+  },
+
+  paging: {
+    n: "Page replacement", course: "CSSE2310", about: "Each column shows the frames after one access; red marks a page fault. With FIFO, try 3 and then 4 frames with the first example: more memory, more faults.",
+    texts: [["refs", "Pages", "1 2 3 4 1 2 5 1 2 3 4 5"]], examples: ["1 2 3 4 1 2 5 1 2 3 4 5", "7 0 1 2 0 3 0 4 2 3 0 3 2", "1 2 3 1 2 3 1 2 3", "1 2 3 4 1 2 3 4"], choices: [["way", [["lru", "LRU"], ["fifo", "FIFO"], ["best", "Optimal"]]]], sliders: [["n", "Frames", 1, 7, 1, 3]],
+    draw(p, s, w) {
+      const refs = pagesOf(s.refs), { rows } = replace(refs, s.n, s.way), k = Math.min(46, (w - 70) / refs.length), high = 82 + 7 * 30, size = Math.min(15, k * 0.62);
+      p.text("page", 10, 26, "soft", { align: "left" }); p.text("frames", 10, 72, "soft", { align: "left" });
+      rows.forEach(([page, held, fault], i) => {
+        const x = 58 + i * k;
+        p.text(String(page), x + k / 2, 26, fault ? "red" : "green", { size: size * 1.1, bold: true });
+        for (let j = 0; j < s.n; j++) { p.line([[x + 2, 58 + j * 30], [x + k - 2, 58 + j * 30], [x + k - 2, 86 + j * 30], [x + 2, 86 + j * 30], [x + 2, 58 + j * 30]], held[j] === page ? (fault ? "red" : "green") : "grid", held[j] === page ? 2 : 1); if (held[j] !== undefined) p.text(String(held[j]), x + k / 2, 72 + j * 30, held[j] === page ? (fault ? "red" : "green") : "ink", { size }); }
+        if (fault) p.text("fault", x + k / 2, 45, "red", { size: Math.min(10.5, k * 0.3) });
+      });
+      return high;
+    },
+    read(s) { const refs = pagesOf(s.refs), count = (way) => replace(refs, s.n, way).faults, f = count(s.way); return [`${f} faults in ${refs.length} accesses (${num((100 * f) / refs.length)} %), hit rate ${num(100 - (100 * f) / refs.length)} %`, `LRU ${count("lru")}, FIFO ${count("fifo")}, optimal ${count("best")}`]; },
+  },
+
   filter: {
     n: "RC filter: Bode plot", course: "ELEC2400", about: "The corner is where the reactance of the capacitor equals R. Move the frequency along the curve and see amplitude and phase.",
     choices: [["kind", [["low", "Low-pass"], ["high", "High-pass"]]]], sliders: [["R", "R", 0.1, 100, 0.1, 1, "k\u03a9"], ["C", "C", 0.1, 1000, 0.1, 159, "nF"], ["lf", "log f", 0, 7, 0.05, 3]],
@@ -297,6 +341,9 @@ export const EXPLORERS = {
   },
 };
 
+const maskOf = (n) => (n ? (0xffffffff << (32 - n)) >>> 0 : 0), dots = (n) => [24, 16, 8, 0].map((k) => (n >>> k) & 255).join(".");
+function ipOf(text) { const parts = text.trim().split("."); if (parts.length !== 4 || !parts.every((v) => /^\d{1,3}$/.test(v) && Number(v) < 256)) throw new Error(`"${text}" is not an address: four numbers from 0 to 255.`); return parts.reduce((a, v) => a * 256 + Number(v), 0); }
+function pagesOf(text) { const list = text.split(/[\s,]+/).filter(Boolean).slice(0, 24); if (!list.length || !list.every((v) => /^\w{1,3}$/.test(v))) throw new Error("Write the pages with spaces between them, up to 24."); return list; }
 const levels = (low, high, n) => { const raw = (high - low) / n, q = 10 ** Math.floor(Math.log10(raw)), s = [1, 2, 2.5, 5, 10].find((k) => k * q >= raw) * q, out = []; for (let v = Math.ceil(low / s) * s; v <= high; v += s) out.push(Math.abs(v) < s * 1e-6 ? 0 : v); return out; };
 function euler(f, s) { const out = [[s.x, s.y]]; let [x, y] = out[0]; while (x + s.step <= 6 + 1e-9 && Math.abs(y) < 1e6) { y += s.step * f(x, y); x += s.step; if (!Number.isFinite(y)) break; out.push([x, y]); } return out; }
 /** Constant solutions, if the slope does not depend on x: [[y, stable] ...] */
@@ -322,7 +369,7 @@ export function explorer(id, put) {
       ctx.setTransform(k, 0, 0, k, 0, 0);
       ctx.clearRect(0, 0, w, last.high);
       what.draw(new Pen(ctx, dark), state, w);
-      result.replaceChildren(...what.read(state).map((line) => h("p", {}, line)));
+      result.replaceChildren(...what.read(state).map((line) => h("p", {}, line.split(/_([A-Za-z0-9]+)/).map((part, i) => (i % 2 ? h("sub", {}, part) : part)))));
       result.classList.remove("wrong");
     } catch (error) { result.replaceChildren(h("p", {}, error.message)); result.classList.add("wrong"); }
   };

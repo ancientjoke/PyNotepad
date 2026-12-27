@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "../../src/catalog/ready.js";
 import { COURSES, TOPICS } from "../../src/catalog/courses.js";
+import { lessonOf } from "../../src/catalog/lessons.js";
 import { right, TASKS } from "../../src/catalog/tasks.js";
 import { readyCircuit } from "../../src/catalog/ready.js";
 import { figure } from "../../src/figures.js";
@@ -15,13 +16,15 @@ const near = (a, b, tolerance, what) => assert.ok(Math.abs(a - b) <= tolerance *
 const values = (id, change) => build(id).map((i) => { const name = i.cap?.split(" ")[0]; return change[name] ? { ...i, cap: `${name} ${change[name]}` } : i; });
 
 test("everything in the courses exists", () => {
-  assert.deepEqual(COURSES.map((c) => c.id), ["CSSE2010", "ELEC2300", "ELEC2400", "MATH1052"]);
+  assert.deepEqual(COURSES.map((c) => c.id), ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"]);
   for (const { topic } of TOPICS) {
     for (const id of topic.figs) assert.ok(figure(id), id);
     for (const id of topic.ready) assert.ok(readyCircuit(id), id);
     for (const id of topic.tasks) assert.ok(TASKS[id], id);
+    assert.equal(new Set(topic.figs).size, topic.figs.length, topic.n);
     assert.ok(topic.cards.length > 1 && topic.cards.every(([q, a]) => q.length > 5 && a), topic.n);
   }
+  for (const { id, topic } of TOPICS) { const l = lessonOf(id); assert.ok(l && l.idea.length && l.steps.length > 3 && l.ask.length && l.working.length > 1 && l.watch.length > 1, topic.n); if (l.ready) assert.ok(readyCircuit(l.ready), l.ready); for (const line of [...l.idea, ...l.steps, ...l.ask, ...l.working, ...l.watch]) assert.ok(typeof line === "string" || line.tex || line.fig || line.code, id); }
   const used = new Set(TOPICS.flatMap((t) => t.topic.tasks));
   assert.deepEqual(Object.keys(TASKS).filter((id) => !used.has(id)), []);
 });
@@ -31,7 +34,7 @@ test("exercises are complete", () => {
     const lines = [...task.ask, ...(task.steps || [])];
     assert.ok(task.ask.length && (task.steps?.length || id === "kmap"), id);
     assert.ok(task.open || typeof task.answer === "string" || Number.isFinite(task.answer), id);
-    for (const line of lines) { const s = line.tex ?? line; assert.ok(typeof s === "string" && !/NaN|undefined|Infinity|\[object/.test(s), `${id}: ${s}`); }
+    for (const line of lines) { const s = line.tex ?? line.code ?? line; assert.ok(typeof s === "string" && !/NaN|undefined|Infinity|\[object/.test(s), `${id}: ${s}`); }
     if (task.choices) assert.ok(task.choices.includes(task.answer), id);
     if (!task.open) assert.ok(right(task, String(task.answer), (text) => amount(text)) || task.choices, `${id} accepts its own answer ${task.answer}`);
   }
@@ -117,4 +120,36 @@ test("more mathematics", () => {
   for (const t of some("conserv")) { const { a, b, c } = t.data, P = (x, y) => 2 * a * x * y + b, Q = (x, y) => c * x * x + 2 * y; let v = 0; const N = 2000; for (let i = 0; i < N; i++) { const u = (2 * Math.PI * (i + 0.5)) / N; v += ((P(2 + Math.cos(u), Math.sin(u)) * -Math.sin(u) + Q(2 + Math.cos(u), Math.sin(u)) * Math.cos(u)) * 2 * Math.PI) / N; } assert.equal(t.answer === "Conservative", Math.abs(v) < 1e-6); }
   for (const t of some("planept")) { const { a, b, c, A, B, C, D } = t.data; assert.deepEqual([A * a, B * b, C * c], [D, D, D]); }
   for (const t of some("limit")) assert.ok(t.choices.includes(t.answer) && t.steps.length > 1);
+});
+
+test("computer systems, another way", async () => {
+  const { replace } = await import("../../src/catalog/tasks-systems.js"), num = (text) => text.split(".").reduce((a, b) => a * 256 + Number(b), 0);
+  for (const t of some("perms")) { const bits = [...t.data.text].map((c) => (c === "-" ? "0" : "1")).join(""); assert.equal(t.answer, Number(parseInt(bits, 2).toString(8))); }
+  for (const t of some("ptrmath")) { const { start, n, size } = t.data; let a = start; for (let i = 0; i < n; i++) a += size; assert.equal(Number(t.answer), a); assert.equal(new Set(t.choices).size, 4); }
+  // The programs, run with a list of processes
+  for (const t of some("forks")) {
+    const { kind, n } = t.data;
+    let lines = 0;
+    if (kind === "and") { const run = (step) => { if (step === 0) { run(9); run(1); } else if (step === 1) { run(9); run(2); } else if (step === 2) { run(9); run(9); } else lines++; }; run(0); }
+    else { const run = (i) => { if (i === n) { if (kind === "all") lines++; return; } if (kind === "child") { lines++; run(i + 1); return; } for (let k = 0; k < 2; k++) { if (kind === "parent") lines++; run(i + 1); } }; run(0); }
+    assert.equal(t.answer, lines, `${kind} ${n}`);
+  }
+  for (const t of some("amdahl")) { const { p, n } = t.data; near(1 / t.answer, (100 - p) / 100 + p / 100 / n, 1e-9, "speed-up"); }
+  for (const t of some("subnet", 80)) { const { ip, n, wantCast } = t.data, size = 2 ** (32 - n), first = Math.floor(ip / size) * size; assert.equal(num(t.answer), wantCast ? first + size - 1 : first); assert.equal(new Set(t.choices).size, 4); }
+  for (const t of some("hosts", 40)) { const enough = (n) => 2 ** (32 - n) - 2 >= t.data.need; assert.ok(enough(t.answer) && !enough(t.answer + 1)); }
+  for (const t of some("netdelay")) { const { mb, rate, km } = t.data; near(t.answer, (mb * 8) / rate + km / 200000, 1e-9, "time"); }
+  for (const t of some("vtrans", 60)) { const { bits, frames, va } = t.data, low = va.toString(2).padStart(24, "0"); assert.equal(Number(t.answer), parseInt(frames[parseInt(low.slice(0, -bits), 2)].toString(2) + low.slice(-bits), 2)); assert.equal(new Set(t.choices).size, 4); }
+  for (const t of some("ptsize")) { const { bits, kb, size } = t.data; near(t.answer, (2 ** bits / (kb * 1024)) * size / 1024, 1e-9, "table"); }
+  for (const t of some("eat")) { const { h, tlb, m } = t.data; let sum = 0; for (let i = 0; i < 100; i++) sum += tlb + m + (i < h ? 0 : m); near(t.answer, sum / 100, 1e-9, "access"); }
+  // Replacement against a plain model, and the well-known example in which more frames give more faults
+  for (const t of some("lru", 80)) {
+    const { refs, frames, way } = t.data;
+    let held = [], faults = 0;
+    for (const page of refs) { if (held.includes(page)) { if (way === "lru") held = [...held.filter((p) => p !== page), page]; } else { faults++; held = [...held, page].slice(-frames); } }
+    assert.equal(t.answer, faults, JSON.stringify(t.data));
+  }
+  const known = [1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5];
+  assert.deepEqual([replace(known, 3, "fifo").faults, replace(known, 4, "fifo").faults, replace(known, 3, "lru").faults, replace(known, 4, "best").faults], [9, 10, 10, 6]);
+  for (const t of some("inode")) { const { kb, ptr, d } = t.data, n = (kb * 1024) / ptr; near(t.answer * 1024 * 1024, (d + n * (n + 1)) * kb * 1024, 1e-9, "largest file"); }
+  for (const t of some("blocks", 40)) { const { kb, off } = t.data, size = kb * 1024, n = size / 4, end = [12 * size, (12 + n) * size, Infinity]; assert.equal(t.choices.indexOf(t.answer), end.findIndex((e) => off < e)); }
 });

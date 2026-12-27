@@ -6,6 +6,7 @@
 
 import { bin, EPS, frac, groups, hex, kit, MU, q, r, sign, signed, t, term, x } from "./kit.js";
 import { MORE } from "./tasks-more.js";
+import { SYSTEM_TASKS } from "./tasks-systems.js";
 import { nice } from "../netlist.js";
 
 export const TASKS = {
@@ -58,6 +59,7 @@ export const TASKS = {
   potential: { n: "Line integral with a potential", make: (random) => { const k = kit(random), a = k.int(1, 4), b = k.int(1, 4), [p, q0] = [k.int(0, 2), k.int(0, 2)], [m, n] = [k.int(1, 3), k.int(1, 3)], f = (X, Y) => a * X * X * Y + b * Y * Y, v = f(m, n) - f(p, q0); return { ask: ["Show that the field is conservative and find the integral along any path", x(t`\vec{F} = \langle ${2 * a}xy,\ ${term(a, "x^2", true)}${term(2 * b, "y")}\rangle`), `from (${p}, ${q0}) to (${m}, ${n}).`], answer: v, unit: "", fig: "lineint", data: { a, b, p, q: q0, m, n }, steps: [x(t`\frac{\partial P}{\partial y} = ${2 * a}x = \frac{\partial Q}{\partial x} \quad \Rightarrow \text{ conservative}`), x(t`\varphi = \int ${2 * a}xy\,dx = ${term(a, "x^2y", true)}+ g(y)`), x(t`\frac{\partial\varphi}{\partial y} = ${term(a, "x^2", true)}+ g'(y) = ${term(a, "x^2", true)}${term(2 * b, "y")} \ \Rightarrow\ g = ${term(b, "y^2", true)}`), x(t`\varphi(${m}, ${n}) - \varphi(${p}, ${q0}) = ${f(m, n)} - ${f(p, q0)} = ${v}`)] }; } },
 
   ...MORE,
+  ...SYSTEM_TASKS,
 };
 
 /** Whether something typed in is right: numbers within 2 %, texts without looking at spaces. */

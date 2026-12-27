@@ -43,6 +43,16 @@ export function openPdf(file) {
     })();
     loading.catch(() => documents.delete(file));
     documents.set(file, loading);
+    // Those that were not used for long are closed, a while later so that nobody is still reading
+    while (documents.size > 6) {
+      const [[old, first]] = documents;
+      documents.delete(old);
+      setTimeout(() => first.then((pdf) => pdf.destroy(), () => {}), 30000);
+    }
+  } else {
+    const known = documents.get(file);
+    documents.delete(file);
+    documents.set(file, known);
   }
   return documents.get(file);
 }

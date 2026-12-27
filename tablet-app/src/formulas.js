@@ -26,8 +26,8 @@ export function formula(tex, { size = 17, display = true } = {}) {
   return element;
 }
 
-/** Lines of texts and { tex } as elements. */
-export const linesOf = (lines, size = 17) => lines.map((line) => (line.tex ? h("div", { class: "tex-line" }, formula(line.tex, { size })) : h("p", {}, line.text ?? line)));
+/** Lines of texts, { tex } and { code } as elements. */
+export const linesOf = (lines, size = 17) => lines.map((line) => (line.tex ? h("div", { class: "tex-line" }, formula(line.tex, { size })) : line.code !== undefined ? h("pre", { class: "code" }, line.code) : h("p", {}, line.text ?? line)));
 
 /** A formula as something on the page: an outline that stays sharp and can be edited again. */
 export async function formulaItem(tex, { size = 20, color = "#1e1e1e", display = true } = {}) {
@@ -42,7 +42,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
   if (title) write(title, true);
   for (const line of lines) {
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * 0.7) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; continue; }
-    if (!line.tex) { write(line.text ?? line); continue; }
+    if (!line.tex) { write(line.code ?? line.text ?? line); continue; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);
     items.push({ ...item, x: x + 20, y: y + 2, w: item.w * k, h: item.h * k });
     y += item.h * k + 12;

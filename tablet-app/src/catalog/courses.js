@@ -3,6 +3,8 @@
 //
 // formulas: [name, LaTeX, what the letters mean]; cards: [question, answer, LaTeX of the answer]
 
+import { CSSE2310 } from "./csse2310.js";
+
 const t = String.raw;
 const topic = (n, figs, ready, formulas, cards, tasks = "") => ({ n, figs: figs.split(" ").filter(Boolean), ready: ready.split(" ").filter(Boolean), formulas, cards, tasks: tasks.split(" ").filter(Boolean) });
 
@@ -496,5 +498,5 @@ const LIST = [
 
 /** Every topic with its course: { course, topic, index } */
 /** In the order in which they are shown. */
-export const COURSES = ["ELEC2300", "ELEC2400", "MATH1052", "CSSE2010"].map((id) => LIST.find((c) => c.id === id));
+export const COURSES = ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"].map((id) => [...LIST, CSSE2310].find((c) => c.id === id));
 export const TOPICS = COURSES.flatMap((course) => course.topics.map((topic, index) => ({ course, topic, index, id: `${course.id} ${index}` })));

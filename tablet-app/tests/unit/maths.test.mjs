@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOPICS } from "../../src/catalog/courses.js";
 import { TASKS } from "../../src/catalog/tasks.js";
-import { commands } from "../../src/figures.js";
+import { LESSONS } from "../../src/catalog/lessons.js";
+import { commands, figure } from "../../src/figures.js";
 
 const file = join(tmpdir(), `npp-maths-${process.pid}.mjs`);
 await build({ entryPoints: [new URL("../../src/maths.js", import.meta.url).pathname], bundle: true, format: "esm", outfile: file, logLevel: "error" });
@@ -28,6 +29,7 @@ test("every formula in courses and exercises", () => {
   let count = 0;
   const check = (tex, where) => { count++; let f; try { f = typeset(tex); } catch (error) { assert.fail(`${where}: ${error.message} in ${tex}`); } assert.ok(f.d.length > 20 && !f.words.length, `${where}: ${JSON.stringify(f.words)}`); };
   for (const { topic } of TOPICS) for (const [name, tex] of topic.formulas) check(tex, name);
+  for (const [id, l] of Object.entries(LESSONS)) for (const line of [...l.idea, ...l.ask, ...l.working]) { if (line.tex) check(line.tex, id); if (line.fig) assert.ok(figure(line.fig), line.fig); }
   for (const [id, { make }] of Object.entries(TASKS)) for (let i = 0; i < 12; i++) { let seed = 77 * i + 5; const task = make(() => ((seed = (seed * 16807) % 2147483647) / 2147483647)); for (const line of [...task.ask, ...(task.steps || []), ...(task.solution ? [{ tex: task.solution }] : [])]) if (line.tex) check(line.tex, id); }
   assert.ok(count > 1000);
 });

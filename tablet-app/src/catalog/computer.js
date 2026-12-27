@@ -5,10 +5,10 @@ import { AND, arrow, back, bits, block, box, curve, dash, ellipse, figureOf, hea
 const heads = (names, cw, ch) => names.map((name, i) => text(name, i * cw + cw / 2, ch / 2, 12, "center", true));
 const cells = (rows, cw, ch, from = 1) => rows.flatMap((row, r) => row.map((v, i) => text(String(v), i * cw + cw / 2, (r + from) * ch + ch / 2, 12)));
 /** A table with a title in each column. */
-const list = (id, n, names, rows, cw = 54, ch = 22) => { const f = table(id, n, names.length, rows.length + 1, cw, ch, [...heads(names, cw, ch), ...cells(rows, cw, ch)]); return { ...f, d: `${f.d}M0 ${ch + 2}H${names.length * cw}` }; };
+export const list = (id, n, names, rows, cw = 54, ch = 22) => { const f = table(id, n, names.length, rows.length + 1, cw, ch, [...heads(names, cw, ch), ...cells(rows, cw, ch)]); return { ...f, d: `${f.d}M0 ${ch + 2}H${names.length * cw}` }; };
 /** Boxes in a row with something above each of them. */
-const row = (id, n, names, above, w = 40, o = {}) => figureOf(id, n, names.length * w, 62, names.map((_, i) => box(i * w, 20, w, 30)).join(""), [...names.map((name, i) => text(name, (i + 0.5) * w, 35, 13, "center", true)), ...above.map((name, i) => text(name, (i + 0.5) * w, 9, 10.5))], o);
-const boxes = (list_) => [list_.map(([, x, y, w, h]) => box(x, y, w, h)).join(""), list_.flatMap(([name, x, y, w, h]) => name.split("\n").map((part, i, all) => text(part, x + w / 2, y + h / 2 + (i - (all.length - 1) / 2) * 14, 12, "center", i === 0)))];
+export const row = (id, n, names, above, w = 40, o = {}) => figureOf(id, n, names.length * w, 62, names.map((_, i) => box(i * w, 20, w, 30)).join(""), [...names.map((name, i) => text(name, (i + 0.5) * w, 35, 13, "center", true)), ...above.map((name, i) => text(name, (i + 0.5) * w, 9, 10.5))], o);
+export const boxes = (list_) => [list_.map(([, x, y, w, h]) => box(x, y, w, h)).join(""), list_.flatMap(([name, x, y, w, h]) => name.split("\n").map((part, i, all) => text(part, x + w / 2, y + h / 2 + (i - (all.length - 1) / 2) * 14, 12, "center", i === 0)))];
 /** A level that changes at the given places: [[x, 0 or 1] ...] */
 const level = (y, steps, end, high = 20) => { let d = "", last = null; for (const [x, v] of steps) { const at = y + (v ? 0 : high); d += last === null ? `M${x} ${at}` : `H${x}V${at}`; last = v; } return `${d}H${end}`; };
 /** A bus: valid between the given places. */

@@ -1,7 +1,10 @@
-// A page for each topic of ELEC2300, ELEC2400 and MATH1052: the idea, how to go about it, one
+// A page for each topic: the idea, how to go about it, one
 // example with its full working, and what often goes wrong. The texts are written for this app.
 //
-// Lines are texts, { tex } or { fig }. `explore` names something to try out, see explore.js.
+// Lines are texts, { tex }, { fig } or { code }. `explore` names something to try out, see explore.js.
+
+import { CSSE2310 } from "./csse2310.js";
+import { LESSONS_2010 } from "./lessons-2010.js";
 
 const t = String.raw, x = (tex) => ({ tex }), fig = (id) => ({ fig: id });
 
@@ -229,4 +232,6 @@ export const LESSONS = {
     watch: ["Forgetting r\u2032(t).", "Going the path backwards changes the sign.", "Using a potential for a field that is not conservative."], explore: "field",
   },
 };
+CSSE2310.topics.forEach(({ lesson }, i) => { LESSONS[`CSSE2310 ${i}`] = lesson; });
+LESSONS_2010.forEach((lesson, i) => { LESSONS[`CSSE2010 ${i}`] = lesson; });
 export const lessonOf = (topicId) => LESSONS[topicId] || null;

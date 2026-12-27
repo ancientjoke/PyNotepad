@@ -308,6 +308,7 @@ canvas.big { display: block; margin: 8px auto; background: var(--back); border-r
 .questions details { background: var(--back); border-radius: var(--rs); padding: 0 12px; }
 .questions summary { padding: 10px 0; cursor: pointer; line-height: 1.35; }
 .questions p { margin: 0 0 10px; color: var(--soft); line-height: 1.45; }
+.code { font: 13px/1.5 "Roboto Mono", "Droid Sans Mono", ui-monospace, Consolas, monospace; background: var(--back); border-radius: var(--rs); padding: 9px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; tab-size: 4; }
 .lesson-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .lesson-list .way { justify-content: flex-start; }
 .lesson-list .way .learn-bar { width: 100%; margin-top: auto; }

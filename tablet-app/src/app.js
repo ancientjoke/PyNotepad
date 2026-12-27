@@ -232,10 +232,9 @@ class App {
   readTexts(doc) {
     const missing = doc.pages.filter((p) => p.pdf && doc.texts[p.id] === undefined);
     if (!missing.length || doc.readingTexts) return;
-    doc.readingTexts = true;
-    this.inBackground(doc, async () => {
+    doc.readingTexts = this.inBackground(doc, async () => {
       for (const page of missing) doc.texts[page.id] = (await pdfText(page.pdf).catch(() => "")).slice(0, 20000);
-      doc.readingTexts = false;
+      doc.readingTexts = null;
       return true;
     });
   }
