@@ -4,9 +4,14 @@ import { launch, line } from "../helpers.mjs";
 
 const FILES = new URL("../files/", import.meta.url).pathname;
 const done = async (t) => { assert.deepEqual(t.errors, []); await t.close(); };
-const start = async (find) => {
+const start = async (find, layout = null) => {
   const t = await launch({ width: 1366, height: 912, pinned: false });
   t.page.setDefaultTimeout(8000);
+  if (layout) {
+    await t.page.evaluate(() => npp.showSettings());
+    await t.page.locator(".dialog button", { hasText: layout }).click();
+    await t.click("Close");
+  }
   await t.click("New");
   await t.page.locator(".popover button", { hasText: /^Exam\.\.\.$/ }).click();
   await t.choose(() => t.click("From This Tablet..."), `${FILES}exam.pdf`);
@@ -328,4 +333,19 @@ export async function the_panel_of_an_exam() {
   assert.equal(await panel.isVisible(), false);
   assert.equal(await t.page.evaluate(() => getComputedStyle(npp.workspace.root).getPropertyValue("--exam")), "0px");
   await done(t);
+}
+
+export async function the_paper_is_free_of_the_bars() {
+  for (const name of ["Classic", "Tools Left", "Tools Right", "All Around"]) {
+    const t = await start(true, name);
+    await t.wait(500);
+    const seen = await t.page.evaluate(() => {
+      const { editor } = npp.workspace, card = editor.doc.items.find((i) => i.q), sheets = editor.doc.items.filter((i) => i.sheet), at = (x) => x * editor.view.scale + editor.view.x, box = (s) => { const e = document.querySelector(s); return e && e.offsetWidth && !e.hidden ? e.getBoundingClientRect().toJSON() : null; };
+      return { left: at(Math.min(...sheets.map((i) => i.x))), right: at(card.x + card.w), tools: box(".arranged .toolbar.vertical"), panel: box(".exam-panel") };
+    });
+    assert.ok(seen.right <= seen.panel.x, `${name}: cards before the list ${JSON.stringify(seen)}`);
+    if (seen.tools) assert.ok(seen.tools.x < 300 ? seen.left >= seen.tools.x + 40 : seen.right <= seen.tools.right - 40, `${name}: nothing below the tools ${JSON.stringify(seen)}`);
+    assert.deepEqual(t.errors, []);
+    await t.close();
+  }
 }

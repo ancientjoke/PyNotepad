@@ -55,8 +55,10 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - Pieces can be cropped, arranged in a grid, row or column, and locked. They stay sharp when you zoom in, and their text can be searched.
 
 **Exams**
-- *New > Exam*: the paper lies on a whiteboard of its own. Drag over a question with the *Snippet* tool, or tap *Find Questions*: each question gets its own whiteboard.
-- The whiteboards are shown at the right of the paper, one below the other or each *Beside the Question*. Tap one to open it; *Back* leads to the paper. The bar at the right goes from question to question. Hold a number to rename it, to mark it as *Done* or *Practice Again*, or to remove it.
+- *New > Exam*: choose the paper, and on one screen its name, how the questions are found, where they are shown and a time limit. The paper lies on a whiteboard of its own and each question gets another one: found by their numbers, or cut out by dragging over them with the *Snippet* tool.
+- The list at the right edge has all questions with a small picture, their state and the time spent on them. Set the state of the open question there (*To Do*, *Again*, *Done*); the paper and the cards show it in color. The arrow at the top makes the list narrow, with numbers only.
+- *Timer* at the bottom of the list counts down for the whole exam.
+- The whiteboards are shown at the right of the paper, one below the other or each *Beside the Question*. Tap one to open it; *Back* leads to the paper. The arrows beside the name go to the question before and after. Hold a question in the list to rename or remove it, or to see it on the paper.
 - *Same Question* adds another piece, for questions that go over two pages. The button at the bottom left shows the paper beside your answer.
 - In the library, an exam and its questions are one thing: they are moved, copied, deleted and restored together. Hold the exam for *Whiteboards of the Questions*.
 
@@ -118,7 +120,9 @@ Android only accepts an update that is signed with the same key as the installed
 | Painting | `src/render.js`, `src/pdf.js`, `src/atlas.js` |
 | Figures and circuits | `src/figures.js`, `src/circuit.js` |
 | Where the bars are, and designing it | `src/layout.js`, `src/designer.js`, `src/toolchoice.js` |
-| Exams, taking over whiteboards | `src/paper.js`, `src/chunks.js`, `src/boardpicker.js` |
+| Exams, taking over whiteboards | `src/paper.js`, `src/exampanel.js`, `src/chunks.js`, `src/boardpicker.js` |
+| Moving and zooming without painting again | `src/sheet.js` |
+| PDFs in a thread of their own | `src/pdfpaint.js` |
 | Calculator: numbers, display, screens | `src/scientific.js`, `src/exact.js`, `src/natural.js`, `src/answers.js`, `src/pocket.js`, `src/calc.js`, `src/gadgets.js` |
 | Import from Nebo, SVG | `src/nebo.js`, `src/svg.js` |
 | Pieces of PDFs | `src/clips.js`, `src/picker.js` |

@@ -138,7 +138,7 @@ export class Workspace {
       openCard: (item) => this.app.openCard(pane.editor, item),
       snip: (page, box) => this.snipped(pane.editor, page, box),
       arranged: (items, layout) => arranged(grouped(items), layout),
-      sides: () => [0, this.questions.width],
+      sides: () => this.taken,
       room: () => (this.panes.length > 1 || this.root.classList.contains("calm") ? 0 : this.insets ? this.insets[2] : this.tools.childElementCount ? this.top.offsetTop + this.top.offsetHeight : innerWidth > 1180 ? 98 : 152),
       typing: () => this.showTools(),
       ink: (item) => { this.guideSoon(pane.editor, item); return this.recorder.stamp(item); },
@@ -803,6 +803,11 @@ export class Workspace {
     this.arranging ??= requestAnimationFrame(() => { this.arranging = null; if (!this.root.hidden && this.doc) this.arrange(); });
   }
 
+  /** What bars and the questions of an exam take of the note at the left and at the right. */
+  get taken() {
+    return this.panes.length > 1 ? [0, 0] : this.insets ? this.insets.slice(0, 2) : [0, this.questions.width];
+  }
+
   /** Puts all bars to their places. */
   arrange() {
     const { layout, root, bars } = this, was = root.classList.contains("arranged");
@@ -848,7 +853,8 @@ export class Workspace {
     for (const { id, bar, element } of items) { const r = this.rects[id]; element.classList.toggle("roofed", r.y + r.h <= roof); element.style.transform = `translate(${Math.round(r.x)}px, ${Math.round(r.y)}px)${bar.s === 1 ? "" : ` scale(${bar.s})`}`; }
     // Windows and pages side by side get what the bars leave free
     const slim = (id, bar) => (id === "tools" && bar.v ? { ...this.rects.tools, w: this.tools.offsetWidth * bar.s, x: this.rects.tools.x + (bar.a[0] === "r" ? this.rects.tools.w - this.tools.offsetWidth * bar.s : 0) } : this.rects[id]), counted = items.filter(({ id, bar }) => !bar.off && id !== "map").map(({ id, bar }) => slim(id, bar)), before = String(this.insets);
-    this.insets = insets([...counted, ...(this.panel.hidden ? [] : blocked.slice(0, 1))], area);
+    const list = this.questions.width, sides = insets([...counted, ...(this.panel.hidden ? [] : blocked.slice(0, 1))], { w: area.w - list, h: area.h });
+    this.insets = [sides[0], sides[1] + list, sides[2], sides[3]];
     const [left, right, above, below] = this.insets;
     root.style.setProperty("--below", `${Math.max(above, roof) + 8}px`);
     Object.assign(this.area.style, this.panes.length > 1 ? { paddingLeft: `${left}px`, paddingRight: `${right}px`, paddingBottom: `${below}px` } : { padding: "" });

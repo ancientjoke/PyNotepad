@@ -641,8 +641,9 @@ class App {
       await this.open(meta.id);
       const { workspace } = this;
       workspace.editor.setTool("snip");
-      this.lookAtPaper();
       workspace.showTools();
+      workspace.arrange();
+      this.lookAtPaper();
       if (plan.find) await this.findQuestions();
     } catch (error) {
       this.failed("The exam could not be made", error);
@@ -680,8 +681,8 @@ class App {
 
   /** The first page at the top, as wide as it is easy to read, with room for the cards. */
   lookAtPaper(box = null) {
-    const { editor } = this.workspace, width = editor.width - this.workspace.questions.width, paper = paperBox(editor.doc), at = box || { x: paper.x, y: paper.y, w: paper.w, h: 1 }, scale = Math.min(1.5, (width - (box ? 80 : 40)) / (paper.w + (box ? 60 : 400)));
-    const view = { scale, x: (box ? (width - paper.w * scale) / 2 : Math.max(20, (width - (paper.w + 400) * scale) / 2)) - paper.x * scale, y: editor.top + 10 - at.y * scale };
+    const { editor, taken: [left, right] } = this.workspace, width = editor.width - left - right, paper = paperBox(editor.doc), at = box || { x: paper.x, y: paper.y, w: paper.w, h: 1 }, scale = Math.min(1.5, (width - (box ? 80 : 40)) / (paper.w + (box ? 60 : 400)));
+    const view = { scale, x: left + (box ? (width - paper.w * scale) / 2 : Math.max(20, (width - (paper.w + 400) * scale) / 2)) - paper.x * scale, y: editor.top + 10 - at.y * scale };
     editor.glide(view, 320);
   }
 
@@ -730,8 +731,8 @@ class App {
   }
 
   cardView(editor, card) {
-    const width = editor.width - this.workspace.questions.width, scale = Math.min((width - 80) / card.w, (editor.height - 80) / card.h);
-    return { scale, x: width / 2 - (card.x + card.w / 2) * scale, y: editor.height / 2 - (card.y + card.h / 2) * scale };
+    const [left, right] = this.workspace.taken, width = editor.width - left - right, scale = Math.min((width - 80) / card.w, (editor.height - 80) / card.h);
+    return { scale, x: left + width / 2 - (card.x + card.w / 2) * scale, y: editor.height / 2 - (card.y + card.h / 2) * scale };
   }
 
   /** From the paper, or from another question, to the whiteboard of a question. */
@@ -754,8 +755,8 @@ class App {
 
   /** The question at the top, with all the room below it for the answer. */
   questionView(editor, doc) {
-    const box = doc.items.filter((i) => i.question).reduce((b, i) => union(b, boundsOf(i)), null) || { x: 0, y: 0, w: 595, h: 300 }, width = editor.width - this.workspace.questions.width, scale = Math.min(1.5, (width - 60) / box.w, (editor.height * 0.6) / box.h);
-    return { scale, x: width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 14 - box.y * scale, fresh: true };
+    const box = doc.items.filter((i) => i.question).reduce((b, i) => union(b, boundsOf(i)), null) || { x: 0, y: 0, w: 595, h: 300 }, [left, right] = this.workspace.taken, width = editor.width - left - right, scale = Math.min(1.5, (width - 60) / box.w, (editor.height * 0.6) / box.h);
+    return { scale, x: left + width / 2 - (box.x + box.w / 2) * scale, y: editor.top + 14 - box.y * scale, fresh: true };
   }
 
   /** To the paper, at the place of the question that is open. */

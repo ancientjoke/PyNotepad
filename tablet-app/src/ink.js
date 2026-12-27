@@ -320,7 +320,7 @@ export function boundsOf(item) {
 /** Bounds with everything that is painted: names of parts stand beside or above them. */
 export function paintedBounds(item) {
   const b = boundsOf(item);
-  if (item.of) { const tag = 9 * String(item.label || "").length + 24; return { ...b, x: b.x - tag, w: b.w + tag }; }
+  if (item.of || item.mark) { const tag = 9 * String(item.label || "").length + 24; return { ...b, x: b.x - tag, w: b.w + tag }; }
   if (!item.cap) return b;
   const wide = 9 * 1.6 * item.cap.length + 8, more = Math.max(0, (wide - b.w) / 2);
   return b.w >= b.h ? { x: b.x - more, y: b.y - 26, w: b.w + 2 * more, h: b.h + 26 } : { x: b.x, y: b.y, w: b.w + wide + 6, h: b.h };

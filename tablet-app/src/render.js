@@ -344,11 +344,11 @@ function drawPlot(ctx, item, env) {
 }
 
 /** The number of a question that is marked in a paper. */
-function drawLabel(ctx, { x, y, label, c, of }) {
+function drawLabel(ctx, { x, y, label, c, of, mark }) {
   ctx.setLineDash([]);
   ctx.font = `bold 13px ${FONT}`;
   const w = Math.max(22, ctx.measureText(label).width + 12);
-  if (of) x -= w; // beside the question, so that nothing of it is covered
+  if (of || mark) x = mark ? Math.max(1, x - w) : x - w; // beside the question, so that nothing of it is covered
   ctx.fillStyle = c;
   ctx.beginPath();
   ctx.roundRect(x, y, w, 20, 3);
@@ -479,7 +479,7 @@ export function boardPicture(doc, w, h, env) {
   const canvas = known || document.createElement("canvas"), k = size / w, box = grow(all, 14), scale = Math.min(w / box.w, h / box.h, 1.1) * k;
   [canvas.width, canvas.height] = [size, high]; // also makes it empty
   const ctx = canvas.getContext("2d");
-  ctx.translate(-box.x * scale + Math.max(0, (canvas.width - box.w * scale) / 2), -box.y * scale);
+  ctx.translate(-box.x * scale + Math.max(0, (canvas.width - box.w * scale) / 2), -box.y * scale + Math.max(0, (canvas.height - box.h * scale) / 2));
   ctx.scale(scale, scale);
   for (const item of doc.items) if (item.t !== "pdf") drawItem(ctx, item, { ...env, frames: false, onPaper: false, pixels: scale, linked: null });
   canvas.items = doc.items;
