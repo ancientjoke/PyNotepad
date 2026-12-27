@@ -1,7 +1,7 @@
 // Paints documents. The same code draws the screen, thumbnails and exports.
 
 import { grow, intersects } from "./geometry.js";
-import { boundsOf, pathOf } from "./ink.js";
+import { boundsOf, opacityOf, pathOf } from "./ink.js";
 import { pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
 import { goodRange, parseFormula, tick } from "./formula.js";
 import { placeIn, shapeOf } from "./figures.js";
@@ -158,14 +158,14 @@ export function drawItem(ctx, item, env = {}) {
   ctx.save();
   if (item.t === "pen") {
     ctx.fillStyle = shown(item.c, env);
-    if (item.k === "pencil") ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = opacityOf(item);
     ctx.fill(pathOf(item));
   } else if (item.t === "marker") {
     if (env.onPaper !== false && !env.dark) ctx.globalCompositeOperation = "multiply";
     ctx.globalAlpha = 0.5;
     ctx.strokeStyle = item.c;
     ctx.lineWidth = item.w;
-    ctx.lineCap = "butt";
+    ctx.lineCap = item.tip === "round" ? "round" : "butt";
     ctx.lineJoin = "round";
     ctx.stroke(pathOf(item));
   } else if (item.t === "tape") {
@@ -399,12 +399,12 @@ class ThinLines {
   }
 
   add(item, color) {
-    const { ctx, pixels } = this, { pts } = item, width = Math.max(0.55, item.w * pixels * (item.k === "brush" ? 0.9 : 1)), key = `${color} ${width.toFixed(2)} ${item.k === "pencil"}`;
+    const { ctx, pixels } = this, { pts } = item, width = Math.max(0.55, item.w * pixels * (item.k === "brush" ? 0.9 : 1)), alpha = opacityOf(item), key = `${color} ${width.toFixed(2)} ${alpha}`;
     if (key !== this.key || this.count > 400) {
       this.flush();
       this.key = key;
       ctx.beginPath();
-      Object.assign(this, { color, width, alpha: item.k === "pencil" ? 0.72 : 1 });
+      Object.assign(this, { color, width, alpha });
     }
     this.count++;
     const step = 0.8 / pixels, last = pts.length - 3;

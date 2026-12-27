@@ -66,6 +66,10 @@ export async function palm_is_ignored() {
 
 export async function holding_makes_shapes() {
   const t = await start();
+  const [hx, hy] = await t.at(330, 300);
+  await t.pen(line(hx, hy, hx + 60, hy + 2), { hold: 750 });
+  assert.equal((await t.state()).items.at(-1).t, "pen", "nothing changes what was drawn, unless one chooses it");
+  await t.page.evaluate(() => { npp.settings.holdShapes = true; });
   const cases = [
     ["ellipse", circle(0, 0, 60, 58)], ["rect", [...line(-60, -40, 60, -38), ...line(60, -38, 59, 40), ...line(59, 40, -60, 41), ...line(-60, 41, -58, -38)]],
     ["polygon", [...line(-60, 40, 0, -50), ...line(0, -50, 60, 40), ...line(60, 40, -58, 41)]], ["line", line(-60, 0, 60, 2)],
@@ -133,7 +137,7 @@ export async function lasso_moves_scales_and_copies() {
   const [x, y] = await t.at(120, 150);
   await t.pen(line(x, y, x + 60, y + 30));
   await t.pen(line(x + 300, y, x + 360, y + 30));
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.pen([[x - 20, y - 20], [x + 90, y - 20], [x + 90, y + 60], [x - 20, y + 60], [x - 20, y - 15]]);
   let s = await t.state();
   assert.equal(s.selected.length, 1);
@@ -185,7 +189,7 @@ export async function text_and_notes() {
   await t.click("Note");
   await t.pen([[x + 100, y + 200], [x + 100, y + 200]]);
   await t.page.keyboard.type("Remember: \u0142\u00f3d\u017a \u03b1\u03b2");
-  await t.click("Select");
+  await t.click("Lasso Select");
   let s = await t.state();
   assert.deepEqual(s.items.map((i) => [i.t, i.text]), [["text", "Hello tablet"], ["note", "Remember: \u0142\u00f3d\u017a \u03b1\u03b2"]]);
   // Two taps edit it again
@@ -195,7 +199,7 @@ export async function text_and_notes() {
   await t.pen([[nx, ny], [nx, ny]]);
   await t.page.keyboard.press("End");
   await t.page.keyboard.type("!");
-  await t.click("Select");
+  await t.click("Lasso Select");
   assert.ok((await t.state()).items[1].text.endsWith("!"));
   await done(t);
 }
@@ -286,6 +290,7 @@ export async function kinds_of_pens_and_straight_marker() {
   await t.pen([[x, y + 260], [x + 60, y + 268], [x + 120, y + 252], [x + 200, y + 262]]);
   assert.equal((await t.state()).items.at(-1).pts.length, 6, "straight");
   await t.click("Straight");
+  await t.page.evaluate(() => { npp.settings.holdShapes = true; });
   await t.pen([[x, y + 300], [x + 60, y + 308], [x + 120, y + 292], [x + 200, y + 302]], { hold: 750 });
   assert.equal((await t.state()).items.at(-1).pts.length, 6, "held still");
   await done(t);
@@ -325,7 +330,7 @@ export async function checklists() {
   await t.page.keyboard.type("Exercises");
   await t.click("Title");
   await t.click("Bold");
-  await t.click("Select");
+  await t.click("Lasso Select");
   let [item] = (await t.state()).items;
   assert.equal(item.text, "\u2610 Read chapter 3\n\u2610 Exercises");
   assert.ok(item.b && item.size === 24);
@@ -340,13 +345,13 @@ export async function checklists() {
 export async function locked_things_stay() {
   const t = await start({}, "New Whiteboard");
   await t.pen(line(400, 400, 600, 420));
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.click("Select All");
   await t.click("More for Selection");
   await t.click("Lock");
   await t.click("Eraser");
   await t.pen(line(500, 350, 500, 470));
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.pen([[350, 350], [650, 350], [650, 480], [350, 480], [350, 355]]);
   let s = await t.state();
   assert.equal(s.items.length, 1, "cannot be erased");

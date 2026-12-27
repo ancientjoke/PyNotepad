@@ -2,7 +2,7 @@
 // thousands of lines. The atlas follows the list of items from one change to the next.
 
 import { intersects, union } from "./geometry.js";
-import { boundsOf } from "./ink.js";
+import { paintedBounds } from "./ink.js";
 
 const CELL = 256, MANY = 60; // items that cover more cells than this are always looked at
 const SPECIAL = ["tape", "alt", "title", "image", "clip"];
@@ -54,7 +54,7 @@ export class Atlas {
   }
 
   enter(item, key) {
-    const id = item.p || null, b = boundsOf(item);
+    const id = item.p || null, b = paintedBounds(item);
     let page = this.pages.get(id);
     if (!page) this.pages.set(id, (page = { cells: new Map(), all: new Set(), wide: new Set() }));
     const entry = { item, key, page, box: b, cells: [] }, [x0, y0, x1, y1] = [cellOf(b.x), cellOf(b.y), cellOf(b.x + b.w), cellOf(b.y + b.h)];

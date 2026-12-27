@@ -2,8 +2,9 @@
 
 import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, segmentDistance, uid, union } from "./geometry.js";
 import {
-  boundsOf, CALM, eraseFrom, hits, isScratch, isStroke, moved, penPath, pointsOf, recognizeShape, snapped, scaled, straightened, StrokeBuilder,
+  boundsOf, CALM, paintedBounds, centerPath, connections, eraseFrom, hits, isStroke, moved, opacityOf, penPath, pointsOf, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
 } from "./ink.js";
+import { connect, dots, follow, inline, isPart, isWire, jointNear, nextName, route, segmentAt, slid, tidy, twoPins, wireOf, within } from "./circuit.js";
 import { knownLines, onPdfPicture } from "./pdf.js";
 import { figure, GRID, newFigure } from "./figures.js";
 import { nativePen } from "./shell.js";
@@ -15,6 +16,11 @@ import { settings } from "./settings.js";
 const PALM_PAUSE = 500; // ms after the pen in which touches are ignored
 const HOLD_MS = 600;
 const SMALLEST_SHAPE = 64; // pixels: smaller than that it is a letter, not a shape
+/** Shapes with corners, in a box of size 1. */
+const FORMS = {
+  right: [[0, 0], [1, 1], [0, 1]], diamond: [[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]], slanted: [[0.25, 0], [1, 0], [0.75, 1], [0, 1]], hexagon: [[0.25, 0], [0.75, 0], [1, 0.5], [0.75, 1], [0.25, 1], [0, 0.5]],
+  star: Array.from({ length: 10 }, (_, i) => { const r = i % 2 ? 0.2 : 0.5, a = (i * Math.PI) / 5 - Math.PI / 2; return [0.5 + r * Math.cos(a), 0.5 + r * Math.sin(a)]; }),
+};
 const SETTLE = 24; // points of a line that are painted once and left alone
 const MIN_SCALE = 0.08, MAX_SCALE = 10, SMALLEST_BOARD = 0.015;
 const HANDLE = 24;
@@ -99,6 +105,14 @@ export class Editor {
     return {
       linked: (id) => this.links?.(id, () => this.redraw()), hidden: this.hidden, ratio: this.ratio, dark: settings.darkPages, darkPdf: settings.darkPdf, frames: true, revealed: this.doc?.revealed,
     };
+  }
+
+  /** Makes pages as wide as the space there is and stays at the same place of the text. */
+  fillWidth() {
+    if (!this.doc || this.doc.isBoard || !this.width) return;
+    const widest = this.doc.extent().w, scale = clamp((this.span.w - 24) / widest, this.least, 2.2), from = (this.top - this.view.y) / this.view.scale;
+    this.view = this.limited({ scale, x: this.span.middle - (widest / 2) * scale, y: this.top - from * scale });
+    this.redraw();
   }
 
   resize() {
@@ -438,7 +452,7 @@ export class Editor {
     const changed = changedItems(items, doc.items);
     // Everything, if only the order changed, a lot did, or a title that is larger than its place
     if (!changed.length || changed.length > DIFFERENT || changed.some((i) => i.t === "title")) return this.redraw();
-    this.repaint(changed.map((i) => doc.worldBounds(i)));
+    this.repaint(changed.map((i) => { const b = paintedBounds(i), o = doc.origin(i.p); return { ...b, x: b.x + o.x, y: b.y + o.y }; }));
   }
 
   // Selection --------------------------------------------------------------------------
@@ -462,8 +476,21 @@ export class Editor {
   drawOverlay() {
     if (this.action?.live) return;
     this.clearLive();
+    if (this.chain && this.doc) {
+      const ctx = this.liveContext(this.chain.page);
+      ctx.beginPath();
+      ctx.arc(...this.chain.at, 8 / this.view.scale, 0, Math.PI * 2);
+      ctx.strokeStyle = "#2ea043";
+      ctx.lineWidth = 2.5 / this.view.scale;
+      ctx.stroke();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
     const box = this.doc && this.selectionBox();
     if (!box) return;
+    this.drawBox(box);
+  }
+
+  drawBox(box) {
     const ctx = this.live.ctx, view = this.pixelView(), r = this.ratio;
     const [x, y, w, h] = [box.x * view.scale + view.x, box.y * view.scale + view.y, box.w * view.scale, box.h * view.scale];
     this.used = true;
@@ -505,16 +532,16 @@ export class Editor {
   }
 
   penStyle() {
-    const free = settings.directInk && this.doc && this.tool === "pen" && !this.typing && !this.temporary && this.width && !document.querySelector(".cover, .picker");
+    const free = settings.directInk && this.doc && (this.tool === "pen" || (this.tool === "marker" && !settings.marker.straight)) && !this.typing && !this.temporary && this.width && !document.querySelector(".cover, .picker");
     if (!free) return { on: false };
-    const k = window.devicePixelRatio || 1, s = this.view.scale * k, host = this.host.getBoundingClientRect(), { c, w, k: kind } = settings.pen, dark = settings.darkPages, [rest, gain] = CALM[settings.calm] || CALM.normal;
+    const k = window.devicePixelRatio || 1, s = this.view.scale * k, host = this.host.getBoundingClientRect(), marks = this.tool === "marker", { c, w, k: kind = "marker", s: sense = 1, tip = "" } = marks ? settings.marker : settings.pen, dark = settings.darkPages, [rest, gain] = CALM[settings.calm] || CALM.normal;
     const pixels = (r) => [r.left * k, r.top * k, r.right * k, r.bottom * k].map(Math.round);
     const onScreen = ({ x, y, w: width, h }) => { const [px, py] = this.toScreen(x, y); return pixels({ left: host.left + px, top: host.top + py, right: host.left + px + width * this.view.scale, bottom: host.top + py + h * this.view.scale }); };
     const seen = { x: -this.view.x / this.view.scale, y: -this.view.y / this.view.scale, w: this.width / this.view.scale, h: this.height / this.view.scale };
     const papers = !dark || settings.darkPdf ? [] : this.doc.isBoard ? this.doc.atlas.papers.filter((i) => intersects(i, seen)) : this.doc.pages.filter((p) => p.pdf).map((p) => this.doc.rects.get(p.id)).filter((r) => intersects(r, seen));
     return {
-      on: true, kind, touch: settings.touch, width: w * s, rest, gain: gain / s, spacing: 0.35 * s, alpha: kind === "pencil" ? 0.72 : 1,
-      color: shown(c, { dark }), paperColor: c, papers: papers.slice(0, 80).map(onScreen), region: pixels(host), holes: this.events.overlays().map(pixels),
+      on: true, kind, touch: settings.touch, width: w * s, rest, gain: gain / s, spacing: 0.35 * s, sense, tip, ahead: settings.ahead,
+      alpha: marks ? 0.5 : opacityOf(settings.pen), color: marks ? c : shown(c, { dark }), paperColor: c, papers: papers.slice(0, 80).map(onScreen), region: pixels(host), holes: this.events.overlays().map(pixels),
     };
   }
 
@@ -522,6 +549,8 @@ export class Editor {
     this.finishText();
     if (tool !== "lasso" && this.selection.size) this.select([]);
     this.tool = tool;
+    this.adding = false;
+    this.chain = null;
     if (tool === "pen" || tool === "marker") this.drawnWith = tool;
     if ((tool === "marker" || tool === "tape") && this.doc) this.doc.pages.slice(Math.max(0, this.currentPage - 1), this.currentPage + 3).forEach((p) => p.pdf && knownLines(p.pdf));
     if (!this.temporary && tool !== "stamp") settings.tool = tool;
@@ -820,13 +849,7 @@ export class Editor {
       this.action.builder.add(place.x, place.y);
       return;
     }
-    if (tool === "wire" || tool === "stamp") {
-      if (!place) return;
-      const items = this.doc.itemsOn(place.page);
-      this.action = { type: tool, id, live: true, page: place.page, from: tool === "wire" ? snapped(items, place.x, place.y) : null, items };
-      if (tool === "stamp") this.drawPart(x, y);
-      return;
-    }
+    if (tool === "wire" || tool === "stamp") return place && this.startPart(tool, id, x, y, place);
     if (tool === "laser") {
       this.laser(x, y, true);
       this.action = { type: "laser", id, live: true };
@@ -843,14 +866,19 @@ export class Editor {
     }
     const style = settings[tool], paper = this.doc.pages.find((p) => p.id === place.page);
     if (tool === "marker" && paper?.pdf) knownLines(paper.pdf); // looked up while the line is drawn
-    const builder = new StrokeBuilder(tool, style.c, style.w, { ...(style.k ? { k: style.k } : {}), ...(place.page ? { p: place.page } : {}) }, settings.calm);
-    this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), fixed: 0, dark: this.darkAt(place.page, place.x, place.y), native: tool === "pen" && event.pointerType === "pen" && Editor.told === this && nativePen.there };
+    const builder = new StrokeBuilder(tool, style.c, style.w, { ...(style.k ? { k: style.k } : {}), ...(style.o < 1 ? { o: style.o } : {}), ...(style.tip === "round" ? { tip: "round" } : {}), ...(place.page ? { p: place.page } : {}) }, settings.calm);
+    this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), fixed: 0, dark: this.darkAt(place.page, place.x, place.y), native: (tool === "pen" || (tool === "marker" && !settings.marker.straight)) && event.pointerType === "pen" && Editor.told === this && nativePen.there };
     this.clearLive();
     this.addSamples([event]);
   }
 
   /** How firmly one presses, adjusted to the hand of the user. */
   pressure(event) {
+    const { s = 1 } = this.action?.builder?.item.t === "marker" ? {} : settings.pen;
+    return 0.5 + (this.pressed(event) - 0.5) * s;
+  }
+
+  pressed(event) {
     if (settings.touch === "off") return 0.5;
     if (event.pointerType === "pen" && event.pressure > 0) return event.pressure ** ({ soft: 0.62, firm: 1.55 }[settings.touch] || 1);
     // Fingers and simple pens tell no pressure: quick lines get a little thinner, as with ink
@@ -893,9 +921,9 @@ export class Editor {
     const place = (ctx) => { ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale); ctx.fillStyle = shown(line.c, env); };
     let end = line;
     if (line.t === "pen") {
-      live.style.opacity = tip.style.opacity = line.k === "pencil" ? 0.72 : ""; // of the whole line, so that pieces may overlap
+      live.style.opacity = tip.style.opacity = opacityOf(line) < 1 ? opacityOf(line) : ""; // of the whole line, so that pieces may overlap
       place(live.ctx);
-      while (pts.length / 3 - action.fixed > SETTLE * 2) {
+      while (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) {
         live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k));
         action.fixed += SETTLE;
       }
@@ -914,7 +942,7 @@ export class Editor {
   /** Where the system expects the pen in a moment. Showing that hides the delay of the screen. */
   expected(event) {
     const { action } = this, { raw } = action.builder, next = event.getPredictedEvents?.() || [];
-    if (!raw || action.builder.item.t !== "pen") return [];
+    if (!raw || !settings.ahead || action.builder.item.t !== "pen") return [];
     const reach = 14 / this.view.scale, points = [];
     for (const e of next.slice(0, 2)) {
       const { x, y } = this.place(...this.position(e), action.page);
@@ -941,7 +969,7 @@ export class Editor {
         // Twice, because after a stutter of the tablet movements may still be waiting in line
         if (settings.holdShapes) this.holding = setTimeout(() => { this.holding = setTimeout(() => this.hold(), 60); }, HOLD_MS - 60);
       }
-    } else if (action.type === "wire" || action.type === "stamp") this.drawPart(x, y);
+    } else if (action.type === "wire" || action.type === "stamp" || action.type === "shift") this.drawPart(x, y);
     else if (action.type === "room") this.drawRoom(y);
     else if (action.type === "tape") this.drawTape(x, y);
     else if (action.type === "laser") this.laser(x, y);
@@ -957,7 +985,7 @@ export class Editor {
     clearTimeout(this.holding);
     this.action = null;
     if (action.type === "draw") this.finishStroke(action, x, y);
-    else if (action.type === "wire" || action.type === "stamp") this.finishPart(action);
+    else if (action.type === "wire" || action.type === "stamp" || action.type === "shift") this.finishPart(action, x, y);
     else if (action.type === "room") this.finishRoom(action);
     else if (action.type === "tape") this.finishTape(action, x, y);
     else if (action.type === "snip") this.finishSnip(action);
@@ -1012,14 +1040,10 @@ export class Editor {
     let stroke = action.builder.finish(place.x, place.y);
     if (stroke.t === "marker") stroke = this.alongText(stroke) || (settings.marker.straight && straightened(stroke)) || stroke;
     this.clearLive();
-    if (settings.scratch && stroke.t === "pen" && isScratch(stroke)) {
-      const area = grow(boundsOf(stroke), 2);
-      const under = this.doc.itemsOn(action.page).filter((item) => {
-        const b = boundsOf(item);
-        return isStroke(item) && !item.lock && encloses(grow(area, Math.max(b.w, b.h) * 0.35), b);
-      });
+    if (settings.scratch && stroke.t === "pen") {
+      const under = scribbledOver(stroke, this.doc.atlas.near(action.page, grow(boundsOf(stroke), 20)));
       if (under.length) {
-        this.doc.remove(new Set(under.map((i) => i.id)));
+        this.doc.apply({ items: this.without(new Set(under.map((i) => i.id))) });
         this.events.gesture?.("scratch", stroke);
         return;
       }
@@ -1089,6 +1113,7 @@ export class Editor {
     if (style.d) base.d = true;
     if (page) base.p = page;
     const box = { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
+    if (FORMS[s]) return { ...base, s: "polygon", ...box, poly: FORMS[s].map(([u, v]) => [box.x + box.w * u, box.y + box.h * (by < ay ? 1 - v : v)]) };
     if (s === "triangle") return { ...base, s: "polygon", ...box, poly: [[box.x + box.w / 2, by < ay ? by : ay], [box.x + box.w, box.y + box.h], [box.x, box.y + box.h]] };
     return s === "line" || s === "arrow" ? { ...base, ...box, poly: [[ax, ay], [bx, by]] } : { ...base, ...box };
   }
@@ -1113,36 +1138,190 @@ export class Editor {
 
   // Circuits: figures and wires on a grid
 
-  drawPart(x, y) {
-    const { action } = this, place = this.place(x, y, action.page), p = action.page ? { p: action.page } : {};
-    if (action.type === "stamp") {
-      const { stamp } = this, item = { ...stamp, ...p, x: Math.round((place.x - stamp.w / 2) / GRID) * GRID, y: Math.round((place.y - stamp.h / 2) / GRID) * GRID };
-      action.item = { ...item, id: uid() };
-    } else {
-      const [ax, ay] = action.from, [bx, by] = snapped(action.items, place.x, place.y);
-      // The first movement decides whether the wire leaves sideways or up and down
-      if (action.level === undefined && Math.max(Math.abs(bx - ax), Math.abs(by - ay)) >= GRID / 2) action.level = Math.abs(bx - ax) >= Math.abs(by - ay);
-      const corner = action.level ? [bx, ay] : [ax, by], poly = [[ax, ay], corner, [bx, by]].filter(([px, py], i, all) => !i || px !== all[i - 1][0] || py !== all[i - 1][1]);
-      const xs = poly.map((q) => q[0]), ys = poly.map((q) => q[1]), [left, top] = [Math.min(...xs), Math.min(...ys)];
-      action.item = poly.length < 2 ? null : { id: uid(), t: "shape", s: "wire", c: settings.shape.c, w0: 1.6, f: null, poly, x: left, y: top, w: Math.max(...xs) - left, h: Math.max(...ys) - top, ...p };
-    }
-    this.clearLive();
-    if (action.item) drawItem(this.liveContext(action.page), action.item, { ...this.env, dark: this.darkAt(action.page, place.x, place.y) });
+  /** How far beside a pin the pen may be, in the units of the page. */
+  get grasp() {
+    return clamp(18 / this.view.scale, 8, 24);
   }
 
-  finishPart({ type, item, items, page }) {
-    this.clearLive();
-    if (!item) return;
-    const added = [item];
-    if (type === "wire") {
-      // A dot where a wire meets the middle of another one
-      for (const [x, y] of [item.poly[0], item.poly[item.poly.length - 1]]) {
-        const meets = items.some((o) => o.s === "wire" && o.poly.slice(1).some(([bx, by], i) => { const [ax, ay] = o.poly[i]; return segmentDistance(x, y, ax, ay, bx, by) < 0.5 && Math.hypot(x - ax, y - ay) > 1 && Math.hypot(x - bx, y - by) > 1; }));
-        const corner = items.filter((o) => o.s === "wire" && o.poly.some(([px, py]) => Math.hypot(px - x, py - y) < 1)).length > 1;
-        if (meets || corner) added.push({ ...newFigure("node", item.c), id: uid(), x: x - 12, y: y - 12, ...(page ? { p: page } : {}) });
-      }
+  /**
+   * One tool for everything: from a pin or wire one draws a wire, a part is moved by its body,
+   * and on empty paper it is a wire again, or the chosen part.
+   */
+  startPart(tool, id, x, y, place) {
+    const items = this.doc.itemsOn(place.page), joint = jointNear(items, place.x, place.y, tool === "stamp" ? this.grasp * 0.6 : this.grasp), base = { id, live: true, page: place.page, items, start: [x, y] };
+    const chosen = this.selected();
+    const through = tool === "stamp" && twoPins(this.stamp);
+    if (tool === "stamp" && (through || joint?.kind !== "pin")) {
+      if (chosen.length) this.select([]);
+      const near = through && (jointNear(items, place.x, place.y, this.grasp) || { x: Math.round(place.x / GRID) * GRID, y: Math.round(place.y / GRID) * GRID });
+      this.action = { ...base, type: "stamp", path: [[place.x, place.y]], from: near && [near.x, near.y], joint: near?.kind };
+      return this.drawPart(x, y);
     }
-    if (!this.join(added)) this.doc.add(added);
+    const below = joint?.kind === "pin" || joint?.kind === "end" ? null : this.itemAt(x, y);
+    if (below && !below.lock && (isPart(below) || (chosen.includes(below) && isWire(below)))) {
+      this.action = { ...base, type: "shift", item: below, at: [place.x, place.y], piece: isWire(below) ? segmentAt(below, place.x, place.y) : 0 };
+      return;
+    }
+    const from = joint ? [joint.x, joint.y] : [Math.round(place.x / GRID) * GRID, Math.round(place.y / GRID) * GRID];
+    this.action = { ...base, type: "wire", from, joint, below, path: [[place.x, place.y]] };
+    this.drawPart(x, y);
+  }
+
+  /** Where the pen is: on a pin or wire nearby, or on the grid. */
+  jointAt(items, place) {
+    const joint = jointNear(items, place.x, place.y, this.grasp);
+    return joint || { x: Math.round(place.x / GRID) * GRID, y: Math.round(place.y / GRID) * GRID, kind: null };
+  }
+
+  drawPart(x, y) {
+    const { action } = this, place = this.place(x, y, action.page), p = action.page ? { p: action.page } : {}, far = distance(...action.start, x, y) > 7;
+    action.far ||= far;
+    let shown = [], rings = [], hide = null;
+    if (action.type === "stamp" && action.from && Math.max(Math.abs(place.x - action.from[0]), Math.abs(place.y - action.from[1])) >= Math.max(this.stamp.w, this.stamp.h) + GRID && this.drawThrough(action, place, p)) {
+      shown = [action.item, ...action.wires];
+      rings = [[...action.from, Boolean(action.joint)], [action.to.x, action.to.y, Boolean(action.to.kind)]];
+    } else if (action.type === "stamp") {
+      action.wires = null;
+      Object.assign(action, this.stampAt(place, action.items));
+      shown = [action.item, ...(action.cut?.pieces || [])];
+      hide = action.cut && [action.cut.wire.id];
+      rings = connections(action.item).filter(([a, b]) => jointNear(action.items, a, b, 1)).map(([a, b]) => [a, b, true]);
+    } else if (action.type === "shift") {
+      if (!action.far) return;
+      const { item } = action, dx = place.x - action.at[0], dy = place.y - action.at[1];
+      if (isWire(item)) action.changes = new Map([[item.id, slid(item, action.piece, dx, dy)]]);
+      else {
+        // Pins of the part click onto pins and wires of others
+        let next = moved(item, Math.round((item.x + dx) / GRID) * GRID - item.x, Math.round((item.y + dy) / GRID) * GRID - item.y);
+        if (item.x % GRID || item.y % GRID) next = moved(item, Math.round(dx / GRID) * GRID, Math.round(dy / GRID) * GRID);
+        action.changes = follow(action.items, new Map([[item.id, next]]));
+        const own = new Set(action.changes.keys()), others = action.items.filter((i) => !own.has(i.id));
+        rings = connections(next).filter(([a, b]) => jointNear(others, a, b, 1)).map(([a, b]) => [a, b, true]);
+      }
+      shown = [...action.changes.values()];
+      hide = [...action.changes.keys()];
+    } else {
+      const [lx, ly] = action.path[action.path.length - 1];
+      if (distance(lx, ly, place.x, place.y) > 1.5) action.path.push([place.x, place.y]);
+      const to = this.jointAt(action.items, place), near = action.items.filter((i) => isWire(i) || isPart(i)), poly = action.far ? route(near, action.path, action.from, [to.x, to.y]) : [];
+      action.item = poly.length > 1 ? wireOf(poly, { c: settings.shape.c, id: uid(), ...p }) : null;
+      action.to = to;
+      shown = [action.item];
+      rings = [[...action.from, Boolean(action.joint)]];
+      if (action.far) rings.push([to.x, to.y, Boolean(to.kind)]);
+      // Pins nearby show where a wire can go
+      for (const item of near) if (isPart(item)) for (const [a, b] of connections(item)) if (distance(a, b, place.x, place.y) < 90 / this.view.scale) rings.push([a, b, null]);
+    }
+    this.showParts(action.page, shown.filter(Boolean), rings, hide, this.darkAt(action.page, place.x, place.y));
+  }
+
+  /** A long drag with a resistor draws wire, resistor, wire: from one pin to the other in one line. */
+  drawThrough(action, place, p) {
+    const [lx, ly] = action.path[action.path.length - 1];
+    if (distance(lx, ly, place.x, place.y) > 1.5) action.path.push([place.x, place.y]);
+    const near = action.items.filter((i) => isWire(i) || isPart(i)), to = this.jointAt(action.items, place), poly = route(near, action.path, action.from, [to.x, to.y]);
+    const placed = poly.length > 1 && within(poly, { ...this.stamp, id: uid(), ...p }, { c: this.stamp.c, ...p });
+    if (!placed) return false;
+    Object.assign(action, { to, item: placed.part, wires: placed.pieces, cut: null });
+    return true;
+  }
+
+  /** The chosen part at a place: on the grid, or within a wire that is below it. */
+  stampAt(place, items) {
+    const { stamp } = this, snap = (v) => Math.round(v / GRID) * GRID, item = { ...stamp, id: uid(), ...(place.page ? { p: place.page } : {}), x: snap(place.x - stamp.w / 2), y: snap(place.y - stamp.h / 2) };
+    if (!isPart(item)) return { item, cut: null };
+    const loose = inline(items, { ...item, x: place.x - stamp.w / 2, y: place.y - stamp.h / 2 }, this.grasp);
+    if (!loose) return { item, cut: null };
+    // Along the wire it keeps to the grid as well
+    const level = Math.abs(connections(loose.part)[0][1] - connections(loose.part)[1][1]) < 1, part = { ...loose.part, ...(level ? { x: snap(loose.part.x) } : { y: snap(loose.part.y) }) }, cut = inline(items, part, 1);
+    return cut ? { item: { ...cut.part, id: item.id }, cut } : { item: { ...loose.part, id: item.id }, cut: loose };
+  }
+
+  showParts(page, items, rings, hide, dark) {
+    const hidden = new Set(hide || []), known = [...this.hidden].filter((id) => this.partsHidden?.has(id));
+    if (known.length !== hidden.size || known.some((id) => !hidden.has(id))) {
+      known.forEach((id) => this.hidden.delete(id));
+      hidden.forEach((id) => this.hidden.add(id));
+      this.partsHidden = hidden;
+      this.redraw();
+    }
+    this.clearLive();
+    const ctx = this.liveContext(page), s = this.view.scale;
+    for (const item of items) drawItem(ctx, item, { ...this.env, hidden: null, dark });
+    for (const [x, y, on] of rings) {
+      ctx.beginPath();
+      ctx.arc(x, y, (on ? 7 : on === null ? 3.5 : 4) / s, 0, Math.PI * 2);
+      ctx.strokeStyle = on ? "#2ea043" : "#4a90ff";
+      ctx.fillStyle = on ? "#2ea04355" : "#4a90ff22";
+      ctx.lineWidth = (on ? 2 : 1.3) / s;
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  finishPart(action, x, y) {
+    const { type, item, page, far } = action;
+    this.showParts(page, [], [], null, false);
+    this.clearLive();
+    if (type === "shift") {
+      if (action.changes) return this.changeParts(page, action.changes);
+      return this.select([item.id]);
+    }
+    if (type === "stamp") {
+      const name = settings.numbered && !item.cap ? nextName(action.items, item.fig) : "";
+      const placed = name ? { ...item, cap: name } : item;
+      if (!isPart(item) && this.join([placed])) return;
+      return this.changeParts(page, new Map(), [placed, ...(action.wires || action.cut?.pieces || [])], action.cut ? new Set([action.cut.wire.id]) : undefined);
+    }
+    if (!far) return this.tapPart(action, x, y);
+    this.chain = null;
+    if (item) this.changeParts(page, new Map(), [item]);
+  }
+
+  /** Tapping from pin to pin draws wires as well. */
+  tapPart({ page, from, joint, below, items }) {
+    const { chain } = this;
+    if (this.selection.size && !chain) return this.select([]);
+    if (chain && (chain.page || null) === (page || null)) {
+      if (distance(...chain.at, ...from) < 1) { this.chain = null; return this.drawOverlay(); }
+      const poly = connect(items.filter((i) => isWire(i) || isPart(i)), chain.at, from), last = chain.wire && this.doc.items.find((i) => i.id === chain.wire);
+      const wire = last ? wireOf(tidy([...last.poly, ...poly]), last) : wireOf(poly, { c: settings.shape.c, id: uid(), ...(page ? { p: page } : {}) });
+      this.chain = joint ? null : { page, at: from, wire: wire.id }; // at a pin it ends, elsewhere it goes on
+      this.changeParts(page, last ? new Map([[last.id, wire]]) : new Map(), last ? [] : [wire]);
+      return this.drawOverlay();
+    }
+    if (joint && joint.kind !== "wire") { this.chain = { page, at: from }; return this.drawOverlay(); }
+    this.chain = null;
+    if (below) this.select([below.id]);
+  }
+
+  /** Parts changed, came or went: one step to undo, with the dots where wires meet. */
+  changeParts(page, changes, added = [], removed = new Set()) {
+    const on = (i) => (i.p || null) === (page || null), before = this.doc.items, next = [...before.filter((i) => !removed.has(i.id)).map((i) => changes.get(i.id) || i), ...added];
+    const dot = dots(before.filter(on), next.filter(on), added.find(isWire)?.c || [...changes.values()].find((i) => i.c)?.c);
+    this.doc.apply({ items: [...next.filter((i) => !dot.removed.has(i.id)), ...dot.added] });
+    this.events.selection?.();
+  }
+
+  /** Without these items, and without dots that only they needed. */
+  without(ids) {
+    const before = this.doc.items, next = before.filter((i) => !ids.has(i.id));
+    if (!before.some((i) => ids.has(i.id) && (isWire(i) || isPart(i)))) return next;
+    const gone = new Set();
+    for (const page of new Set(before.filter((i) => ids.has(i.id)).map((i) => i.p || null))) { const on = (i) => (i.p || null) === page; dots(before.filter(on), next.filter(on)).removed.forEach((id) => gone.add(id)); }
+    return next.filter((i) => !gone.has(i.id));
+  }
+
+  /** For parts that are dragged from the bar or the library onto the page. */
+  previewPart(clientX, clientY, drop = false) {
+    const box = this.host.getBoundingClientRect(), [x, y] = [clientX - box.left, clientY - box.top], place = x >= 0 && y >= 0 && x <= box.width && y <= box.height ? this.place(x, y) : null;
+    if (!place) { this.showParts(null, [], [], null, false); this.clearLive(); return false; }
+    this.action = { type: "stamp", live: true, page: place.page, items: this.doc.itemsOn(place.page), start: [x, y] };
+    this.drawPart(x, y);
+    const { action } = this;
+    this.action = null;
+    if (drop) this.finishPart(action, x, y);
+    return true;
   }
 
   // Making room between lines
@@ -1320,8 +1499,9 @@ export class Editor {
   }
 
   finishErasing({ before }) {
-    const after = this.doc.items;
+    let after = this.doc.items;
     this.doc.items = before;
+    if (after !== before) { const left = new Set(after.map((i) => i.id)), gone = before.filter((i) => !left.has(i.id)); if (gone.some((i) => isWire(i) || isPart(i))) { const kept = new Set(this.without(new Set(gone.map((i) => i.id))).map((i) => i.id)), old = new Set(before.map((i) => i.id)); after = after.filter((i) => kept.has(i.id) || !old.has(i.id)); } }
     if (after !== before) this.doc.apply({ items: after });
     if (settings.eraser.back && after !== before && this.tool === "eraser") this.setTool(this.drawnWith || "pen");
   }
@@ -1329,7 +1509,7 @@ export class Editor {
   // Lasso
 
   startLasso(id, x, y) {
-    const box = this.selectionBox();
+    const box = this.adding ? null : this.selectionBox();
     if (box) {
       const [wx, wy] = this.toWorld(x, y);
       const [cx, cy] = this.toScreen(box.x + box.w, box.y + box.h);
@@ -1360,38 +1540,67 @@ export class Editor {
   }
 
   extendLasso(x, y) {
-    const { path, start: [ax, ay] } = this.action, ctx = this.live.ctx, r = this.ratio;
-    if (settings.lasso === "box") path.splice(0, path.length, [ax, ay], [x, ay], [x, y], [ax, y], [ax, ay]);
-    else path.push([x, y]);
+    const { action } = this, { path } = action, [lx, ly] = path[path.length - 1];
+    if (settings.lasso === "box") {
+      const [ax, ay] = path[0];
+      action.path = [[ax, ay], [x, ay], [x, y], [ax, y]];
+    } else if (distance(lx, ly, x, y) > 2) path.push([x, y]);
+    this.lassoFrame ??= requestAnimationFrame(() => { this.lassoFrame = null; if (this.action?.type === "lasso") this.drawLasso(this.action); });
+  }
+
+  /** The loop as it is drawn, and what it would select if the pen were lifted now. */
+  drawLasso(action) {
+    const { path } = action, { live: { ctx }, ratio: r } = this, view = this.pixelView(), found = this.within(path);
     this.clearLive();
-    ctx.beginPath();
-    path.forEach(([px, py], i) => (i ? ctx.lineTo(px * r, py * r) : ctx.moveTo(px * r, py * r)));
     this.used = true;
-    ctx.fillStyle = "rgba(31,111,235,.12)";
+    ctx.save();
+    for (const item of found) {
+      const b = this.doc.worldBounds(item), o = this.doc.origin(item.p);
+      ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale);
+      if (isStroke(item)) {
+        ctx.strokeStyle = "#4a90ff99";
+        ctx.lineWidth = item.w + 5 / this.view.scale;
+        ctx.lineCap = ctx.lineJoin = "round";
+        ctx.stroke(centerPath(item.pts));
+      } else {
+        ctx.fillStyle = "#4a90ff33";
+        ctx.fillRect(b.x - o.x, b.y - o.y, b.w, b.h);
+      }
+    }
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+    ctx.beginPath();
+    path.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.closePath();
+    ctx.fillStyle = "#4a90ff1c";
     ctx.fill();
-    ctx.strokeStyle = "#1f6feb";
-    ctx.lineWidth = 1.8 * r;
-    ctx.setLineDash([8 * r, 6 * r]);
+    ctx.strokeStyle = "#4a90ff";
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([6, 5]);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  /** Everything that lies in a loop on the screen. Half of an item is enough, nobody draws exact loops. */
+  within(path) {
+    const polygon = path.map(([px, py]) => this.toWorld(px, py)), xs = polygon.map((p) => p[0]), ys = polygon.map((p) => p[1]), found = [];
+    const area = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    const places = this.doc.isBoard ? [[null, { x: 0, y: 0 }]] : this.doc.pages.map((p) => [p.id, this.doc.rects.get(p.id)]).filter(([, rect]) => intersects(rect, area));
+    for (const [id, o] of places) {
+      for (const item of this.doc.atlas.near(id, { ...area, x: area.x - o.x, y: area.y - o.y })) {
+        if (item.lock || item.t === "alt") continue;
+        const b = boundsOf(item), points = isStroke(item) ? pointsOf(item) : [0.1, 0.5, 0.9].flatMap((u) => [0.1, 0.5, 0.9].map((v) => [b.x + b.w * u, b.y + b.h * v]));
+        const step = Math.max(1, Math.floor(points.length / 40)), sample = points.filter((_, i) => i % step === 0);
+        if (sample.filter(([px, py]) => insidePolygon(polygon, px + o.x, py + o.y)).length >= sample.length * 0.5) found.push(item);
+      }
+    }
+    return found;
   }
 
   finishLasso({ path }, x, y) {
     this.clearLive();
     const size = path.reduce((most, [px, py]) => Math.max(most, distance(px, py, path[0][0], path[0][1])), 0);
     if (size < 10) return this.tap(x, y);
-    const polygon = path.map(([px, py]) => this.toWorld(px, py));
-    const inside = this.doc.items.filter((item) => {
-      if (item.lock || item.t === "alt") return false;
-      const o = this.doc.origin(item.p), b = this.doc.worldBounds(item);
-      const points = isStroke(item)
-        ? pointsOf(item).map(([px, py]) => [px + o.x, py + o.y])
-        : [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h], [b.x + b.w / 2, b.y + b.h / 2]];
-      const step = Math.max(1, Math.floor(points.length / 40));
-      const sample = points.filter((_, i) => i % step === 0);
-      return sample.filter(([px, py]) => insidePolygon(polygon, px, py)).length > sample.length * 0.6;
-    });
-    this.select(inside.map((i) => i.id));
+    this.select([...(this.adding ? this.selection : []), ...this.within(path).map((i) => i.id)]);
   }
 
   transformSelection(x, y) {
@@ -1404,7 +1613,14 @@ export class Editor {
       this.redraw();
     }
     const s = this.view.scale;
-    if (action.type === "move") [action.dx, action.dy] = [(x - action.x) / s, (y - action.y) / s];
+    if (action.type === "move") {
+      [action.dx, action.dy] = [(x - action.x) / s, (y - action.y) / s];
+      if (items.some(isPart) && items.every((i) => (i.p || null) === (items[0].p || null))) {
+        // Wires that are attached come along
+        const [dx, dy] = [action.dx, action.dy].map((v) => Math.round(v / GRID) * GRID), changes = follow(this.doc.itemsOn(items[0].p), new Map(items.map((i) => [i.id, moved(i, dx, dy)])));
+        return this.showParts(items[0].p, [...changes.values()], [], [...changes.keys()], false);
+      }
+    }
     else {
       const [sx, sy] = this.toScreen(box.x, box.y);
       action.factor = clamp(Math.max((x - sx) / (box.w * s), (y - sy) / (box.h * s)), 0.1, 12);
@@ -1427,7 +1643,7 @@ export class Editor {
     this.clearLive();
     if (!wasMoved) return this.tap(x, y);
     // Parts of circuits stay on their grid
-    if (type === "move" && items.every((i) => i.fig || i.s === "wire")) [dx, dy] = [Math.round(dx / GRID) * GRID, Math.round(dy / GRID) * GRID];
+    if (type === "move" && items.some((i) => isPart(i) || isWire(i))) [dx, dy] = [Math.round(dx / GRID) * GRID, Math.round(dy / GRID) * GRID];
     // Dropped on another page: everything goes there together
     const target = type === "move" && !this.doc.isBoard ? this.doc.nearestPage(box.y + box.h / 2 + dy, box.x + box.w / 2 + dx) : null;
     const changes = new Map(items.map((item) => {
@@ -1438,7 +1654,9 @@ export class Editor {
       const on = (i) => ({ ...i, p: target.id, ...(i.v ? { v: i.v.map((version) => version && version.map(on)) } : {}) });
       return [item.id, target ? on(next) : next];
     }));
-    this.doc.replace(changes);
+    const page = items[0]?.p || null;
+    if (type === "move" && (!target || target.id === page) && items.some(isPart) && items.every((i) => (i.p || null) === page)) this.changeParts(page, follow(this.doc.itemsOn(page), changes));
+    else this.doc.replace(changes);
     this.events.selection?.();
   }
 
@@ -1480,7 +1698,10 @@ export class Editor {
     }
     if (again && item?.t === "pen" && this.events.convert?.(item)) return;
     if (item?.text !== undefined && (again || this.tool === "text" || this.tool === "note")) return this.editText(item);
-    if (this.tool === "lasso" || ["pdf", "image", "clip", "plot"].includes(item?.t)) this.select(item ? [item.id] : []);
+    if (this.tool === "lasso" && this.adding) {
+      // Tapping takes one more, or puts it back
+      if (item) this.select(this.selection.has(item.id) ? [...this.selection].filter((i) => i !== item.id) : [...this.selection, item.id]);
+    } else if (this.tool === "lasso" || ["pdf", "image", "clip", "plot"].includes(item?.t)) this.select(item ? [item.id] : []);
     else if (this.selection.size) this.select([]);
     if (!item && again && !settings.lockZoom) this.glide(this.zoomedOut());
   }
@@ -1628,13 +1849,15 @@ export class Editor {
   // Commands on the selection --------------------------------------------------------------------------------
 
   deleteSelection() {
-    this.doc.remove(new Set(this.selection));
+    this.doc.apply({ items: this.without(new Set(this.selection)) });
     this.select([]);
   }
 
   /** Change every selected item with a function. */
   alter(change) {
-    this.doc.replace(new Map(this.selected().map((i) => [i.id, change(i)])));
+    const changes = new Map(this.selected().map((i) => [i.id, change(i)])), page = this.selected()[0]?.p;
+    if (this.selected().every((i) => i.t === "fig" && (i.p || null) === (page || null))) this.changeParts(page, follow(this.doc.itemsOn(page), changes));
+    else this.doc.replace(changes);
     this.events.selection?.();
   }
 

@@ -66,9 +66,16 @@ class InkLine {
         if (Math.hypot(points[3 * count - 3] - x, points[3 * count - 2] - y) >= spacing) push(x, y, pressure);
     }
 
-    static double radius(double width, double p, String kind) {
-        double factor = kind.equals("ball") ? 0.82 + 0.36 * p : kind.equals("pencil") ? 0.7 + 0.5 * p
-                : kind.equals("brush") ? 0.12 + 2.3 * Math.pow(p, 1.4) : 0.35 + 1.15 * Math.pow(p, 0.8);
+    static double radius(double width, double p, String kind, double dx, double dy) {
+        double factor;
+        switch (kind) {
+            case "liner": factor = 1; break;
+            case "quill": factor = (0.24 + 1.06 * Math.abs(dx + dy) * Math.sqrt(0.5)) * (0.8 + 0.4 * p); break;
+            case "ball": factor = 0.82 + 0.36 * p; break;
+            case "pencil": factor = 0.7 + 0.5 * p; break;
+            case "brush": factor = 0.12 + 2.3 * Math.pow(p, 1.4); break;
+            default: factor = 0.35 + 1.15 * Math.pow(p, 0.8);
+        }
         return Math.max(0.15, (width / 2) * factor);
     }
 
@@ -124,22 +131,59 @@ class InkLine {
         return java.util.Arrays.copyOf(out, size);
     }
 
+    /** The pieces of a dashed line, see dashes() in src/ink.js. */
+    java.util.List<double[]> dashes(double[] samples) {
+        double[] p = dense(samples), piece = new double[p.length + 6];
+        double on = 4 * width, off = 3 * width, left = on;
+        java.util.List<double[]> pieces = new java.util.ArrayList<>();
+        int size = 0;
+        boolean drawing = true;
+        if (p.length > 0) { System.arraycopy(p, 0, piece, 0, 3); size = 3; }
+        for (int i = 3; i < p.length; i += 3) {
+            double ax = p[i - 3], ay = p[i - 2], ap = p[i - 1], length = Math.hypot(p[i] - ax, p[i + 1] - ay);
+            while (length > left) {
+                double t = left / length;
+                ax += (p[i] - ax) * t;
+                ay += (p[i + 1] - ay) * t;
+                ap += (p[i + 2] - ap) * t;
+                length -= left;
+                if (!drawing) size = 0;
+                piece[size++] = ax;
+                piece[size++] = ay;
+                piece[size++] = ap;
+                if (drawing) { pieces.add(java.util.Arrays.copyOf(piece, size)); size = 0; }
+                drawing = !drawing;
+                left = drawing ? on : off;
+            }
+            left -= length;
+            if (drawing) { System.arraycopy(p, i, piece, size, 3); size += 3; }
+        }
+        if (drawing && size > 0) pieces.add(java.util.Arrays.copyOf(piece, size));
+        return pieces;
+    }
+
     void outline(double[] samples, Outline out) {
+        if (!kind.equals("dash")) { outline(samples, kind, out); return; }
+        for (double[] piece : dashes(samples)) outline(piece, "liner", out);
+    }
+
+    private void outline(double[] samples, String kind, Outline out) {
         double[] p = dense(samples);
         int n = p.length / 3;
         if (n == 0) return;
         if (n == 1) {
-            out.circle(p[0], p[1], radius(width, p[2], kind));
+            out.circle(p[0], p[1], radius(width, p[2], kind, 1, 0));
             return;
         }
         double[][] left = new double[n][], right = new double[n][];
+        double[] radii = new double[n];
         for (int i = 0; i < n; i++) {
             int a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
             double dx = p[3 * b] - p[3 * a], dy = p[3 * b + 1] - p[3 * a + 1], length = Math.hypot(dx, dy);
             if (length == 0) length = 1;
             dx /= length;
             dy /= length;
-            double px = p[3 * i], py = p[3 * i + 1], r = radius(width, p[3 * i + 2], kind);
+            double px = p[3 * i], py = p[3 * i + 1], r = radii[i] = radius(width, p[3 * i + 2], kind, dx, dy);
             left[i] = new double[]{px + dy * r, py - dx * r};
             right[n - 1 - i] = new double[]{px - dy * r, py + dx * r}; // already from the end to the start
             if (i > 0 && i < n - 1) {
@@ -150,10 +194,30 @@ class InkLine {
         double ex = p[3 * n - 3], ey = p[3 * n - 2];
         out.moveTo(left[0][0], left[0][1]);
         side(left, out);
-        out.halfCircle(ex, ey, radius(width, p[3 * n - 1], kind), Math.atan2(left[n - 1][1] - ey, left[n - 1][0] - ex));
+        out.halfCircle(ex, ey, radii[n - 1], Math.atan2(left[n - 1][1] - ey, left[n - 1][0] - ex));
         side(right, out);
-        out.halfCircle(p[0], p[1], radius(width, p[2], kind), Math.atan2(right[n - 1][1] - p[1], right[n - 1][0] - p[0]));
+        out.halfCircle(p[0], p[1], radii[0], Math.atan2(right[n - 1][1] - p[1], right[n - 1][0] - p[0]));
         out.close();
+    }
+
+    /** The middle of the line, for the marker: see steadyEnds() and centerPath() in src/ink.js. */
+    void center(double[] p, Outline out) {
+        int n = p.length / 3, first = 1, last = n - 2;
+        if (n == 0) return;
+        double reach = width * 0.4;
+        while (first < n && Math.hypot(p[3 * first] - p[0], p[3 * first + 1] - p[1]) < reach) first++;
+        while (last > 0 && Math.hypot(p[3 * last] - p[3 * n - 3], p[3 * last + 1] - p[3 * n - 2]) < reach) last--;
+        if (first <= last && (first != 1 || last != n - 2)) {
+            double[] calm = new double[3 * (last - first + 3)];
+            System.arraycopy(p, 0, calm, 0, 3);
+            System.arraycopy(p, 3 * first, calm, 3, 3 * (last - first + 1));
+            System.arraycopy(p, 3 * n - 3, calm, calm.length - 3, 3);
+            p = calm;
+            n = p.length / 3;
+        }
+        out.moveTo(p[0], p[1]);
+        for (int i = 1; i < n - 1; i++) out.quadTo(p[3 * i], p[3 * i + 1], (p[3 * i] + p[3 * i + 3]) / 2, (p[3 * i + 1] + p[3 * i + 4]) / 2);
+        out.lineTo(p[3 * n - 3] + (n == 1 ? 0.01 : 0), p[3 * n - 2]);
     }
 
     private static void side(double[][] s, Outline out) {

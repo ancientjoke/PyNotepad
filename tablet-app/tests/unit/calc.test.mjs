@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { calculate, floatBits, format, fraction, integer, views } from "../../src/calc.js";
 import { commands, figure, FIGURES, newFigure, traceFigure, turned } from "../../src/figures.js";
-import { connections, snapped } from "../../src/ink.js";
+import { connections } from "../../src/ink.js";
 
 const near = (a, re, im = 0) => assert.ok(Math.hypot(a.re - re, a.im - im) < 1e-9 * Math.max(1, Math.hypot(re, im)), `${a.re} + ${a.im}j instead of ${re} + ${im}j`);
 
@@ -77,6 +77,4 @@ test("pins of figures meet the grid, so that wires fit", () => {
   for (const f of FIGURES) for (const [x, y] of connections(newFigure(f.id))) { count++; assert.ok(x % 12 === 0 && y % 12 === 0, `${f.id} at ${x}, ${y}`); }
   assert.ok(count > 200, String(count));
   assert.deepEqual(connections(newFigure("and2")).map(String).sort(), ["0,12", "0,36", "108,24"]);
-  assert.deepEqual(snapped([{ ...newFigure("res"), x: 120, y: 60 }], 194, 75), [192, 72]);
-  assert.deepEqual(snapped([], 35, 50), [36, 48]);
 });

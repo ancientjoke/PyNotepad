@@ -14,7 +14,7 @@ const python = async (code, ...args) => (await promisify(execFile)("python3", ["
 const put = async (t, name, x, y) => {
   if (!(await t.page.locator(".figures").count())) await t.click("Figures");
   await t.page.getByPlaceholder("Search symbols and diagrams").fill(name);
-  await t.page.getByRole("button", { name, exact: true }).first().click();
+  await t.page.locator(".window").getByRole("button", { name, exact: true }).first().click();
   const [sx, sy] = await t.at(x, y);
   await t.pen([[sx, sy], [sx, sy]]);
 };
@@ -30,7 +30,7 @@ export async function figures_and_wires_make_a_circuit() {
   await t.click("Close Figures");
   assert.equal(await t.page.locator(".window").count(), 0);
   // Turn the capacitor and give the resistor a value
-  await t.click("Select");
+  await t.click("Lasso Select");
   let [x, y] = await t.at(capacitor.x + 36, capacitor.y + 12);
   await t.pen([[x, y], [x, y]]);
   await t.click("Turn");
@@ -42,7 +42,7 @@ export async function figures_and_wires_make_a_circuit() {
   await t.page.locator(".dialog input").fill("R1 = 4.7 k\u03a9");
   await t.click("OK");
   // From the source over the resistor to the capacitor; the pen is a little beside the pins
-  await t.click("Wire");
+  await t.click("Circuit");
   const wire = async (from, to) => { const [ax, ay] = await t.at(...from), [bx, by] = await t.at(...to); await t.pen(line(ax, ay, bx, by, 12)); };
   await wire([source.x + 24 + 3, source.y + 2], [resistor.x - 3, resistor.y + 12 + 4]);
   await wire([resistor.x + 72 + 4, resistor.y + 12], [capacitor.x + 12, capacitor.y + 4]);
@@ -98,6 +98,8 @@ export async function favorites_and_recent_figures_stay() {
 export async function calculator_works_and_writes_on_the_page() {
   const t = await board(), field = t.page.getByRole("textbox", { name: "Calculation" });
   await t.click("Calculator");
+  await t.click("Calculator Home");
+  await t.click("Engineering");
   for (const key of ["2", ".", "2", "k", "||", "1", ".", "2", "k"]) await t.page.locator(".keys").getByRole("button", { name: key, exact: true }).click();
   assert.equal(await t.page.locator(".calc-hint").textContent(), "= 776.47", "the result shows up while typing");
   await t.page.locator(".keys").getByRole("button", { name: "=", exact: true }).click();
@@ -111,6 +113,7 @@ export async function calculator_works_and_writes_on_the_page() {
   await field.press("Enter");
   assert.match(await t.page.locator(".calc-hint.wrong").textContent(), /zero/);
   // Bits
+  await t.click("Calculator Home");
   await t.click("Bits");
   await field.fill("F0 + 0b1111");
   const view = () => t.page.locator(".calc-view").allTextContents();
@@ -281,10 +284,14 @@ export async function android_draws_under_the_pen() {
   style = (await told()).at(-1);
   assert.equal(style.width, 12);
   // Holding makes a shape: the line of Android has to go
+  await t.page.evaluate(() => { npp.settings.holdShapes = true; });
   await t.pen(line(x, y + 100, x + 200, y + 104), { hold: 900 });
   await t.wait(100);
   assert.ok((await told()).includes("stop"));
   await t.click("Marker");
+  await t.wait(100);
+  assert.deepEqual([(style = (await told()).at(-1)).kind, style.alpha, style.on], ["marker", 0.5, true], "Android draws the marker as well");
+  await t.click("Eraser");
   await t.wait(100);
   assert.deepEqual((await told()).at(-1), { on: false }, "other tools are drawn by the page");
   await t.click("Pen");
@@ -294,5 +301,107 @@ export async function android_draws_under_the_pen() {
   await t.page.mouse.click(300, 600);
   await t.wait(200);
   assert.equal((await told()).at(-1).on, true);
+  await done(t);
+}
+
+export async function circuits_stay_connected() {
+  const t = await board({ width: 1366, height: 912, pinned: false });
+  await t.click("Circuit");
+  await t.wait(100);
+  const [X, Y] = (await t.page.evaluate(() => npp.workspace.editor.toWorld(400, 300))).map((v) => Math.round(v / 12) * 12);
+  const tap = async (x, y) => { const p = await t.at(X + x, Y + y); await t.pen([p, p]); await t.wait(40); };
+  const drag = async (...pts) => { const p = []; for (const [x, y] of pts) p.push(await t.at(X + x, Y + y)); await t.pen(p.slice(1).flatMap(([bx, by], i) => line(...p[i], bx, by, 12))); await t.wait(40); };
+  const items = async () => (await t.state()).items, wires = async () => (await items()).filter((i) => i.s === "wire").map((w) => w.poly.map(([a, b]) => [a - X, b - Y])), parts = async () => (await items()).filter((i) => i.t === "fig" && i.fig !== "node").map((f) => [f.fig, f.x - X, f.y - Y, f.r || 0, f.cap]);
+  await t.click("Name Parts R1, R2...");
+  await t.click("Voltage source");
+  await tap(0, 120);
+  await t.click("Wire");
+  // Corners stay where they are drawn, both ends click onto the pins
+  await drag([3, 82], [2, 2], [240, -3], [243, 238], [1, 241], [2, 158]);
+  assert.deepEqual(await wires(), [[[0, 72], [0, 0], [240, 0], [240, 240], [0, 240], [0, 168]]]);
+  // A part placed on a wire turns to its direction and cuts it
+  await t.click("Resistor");
+  await tap(120, 5);
+  await tap(236, 120);
+  assert.deepEqual(await parts(), [["vdc", -24, 72, 0, "V1"], ["res", 84, -12, 0, "R1"], ["res", 228, 84, 1, "R2"]]);
+  assert.equal((await wires()).length, 3);
+  // A pin in the middle of a wire gets a dot
+  await t.click("Ground");
+  await tap(120, 258);
+  assert.equal((await items()).filter((i) => i.fig === "node").length, 1);
+  // Moving a part takes its wires along, in one step
+  await t.click("Wire");
+  const steps = (await t.state()).undo;
+  await drag([120, -2], [130, -60]);
+  assert.deepEqual((await parts())[1].slice(1, 3), [96, -72]);
+  const pins = (list) => list.every((w) => w.every(([x, y], i) => !i || x === w[i - 1][0] || y === w[i - 1][1]));
+  let now = await wires();
+  assert.ok(pins(now) && now.some((w) => w.at(-1)[0] === 96 && w.at(-1)[1] === -60) && now.some((w) => w[0][0] === 168 && w[0][1] === -60), JSON.stringify(now));
+  assert.equal((await t.state()).undo, steps + 1);
+  // So does turning; deleting the ground takes its dot away
+  await tap(132, -60);
+  await t.click("Turn");
+  now = await wires();
+  assert.ok(pins(now) && now.flat().some(([x, y]) => x === 132 && y === -96), JSON.stringify(now));
+  await t.click("Undo");
+  await tap(400, 60); // nothing there: no selection any more
+  await tap(120, 262);
+  await t.click("Delete");
+  assert.equal((await items()).filter((i) => ["node", "gnd"].includes(i.fig)).length, 0);
+  // Tapping from pin to pin, with a corner on empty paper
+  await t.click("Capacitor");
+  await tap(420, 0);
+  await tap(420, 120);
+  await t.click("Wire");
+  const before = (await wires()).length;
+  await tap(456, 0);
+  await tap(504, 0);
+  await tap(456, 120);
+  now = await wires();
+  assert.deepEqual([now.length, now.at(-1)[0], now.at(-1).at(-1)], [before + 1, [456, 0], [456, 120]]);
+  // Dragging a part out of the bar
+  const chip = await t.page.locator(".parts-list button").nth(2).boundingBox(), [ex, ey] = await t.at(X + 420, Y + 240), many = (await parts()).length;
+  await t.page.mouse.move(chip.x + 20, chip.y + 10);
+  await t.page.mouse.down();
+  await t.page.mouse.move(chip.x + 30, chip.y + 80, { steps: 3 });
+  await t.page.mouse.move(ex, ey, { steps: 3 });
+  await t.page.mouse.up();
+  await t.wait(80);
+  assert.deepEqual([(await parts()).length, (await parts()).at(-1)[0]], [many + 1, "ind"]);
+  // The lasso moves a part with its wires as well
+  await done(t);
+}
+
+export async function parts_at_the_side_for_the_other_hand() {
+  const t = await board({ width: 1366, height: 912, pinned: false });
+  assert.equal(await t.page.locator(".parts-panel").isVisible(), false);
+  await t.click("Circuit");
+  await t.wait(100);
+  const box = await t.page.locator(".parts-panel").boundingBox();
+  assert.ok(box.x < 20 && box.width < 160 && box.height > 400, JSON.stringify(box));
+  const [X, Y] = (await t.page.evaluate(() => npp.workspace.editor.toWorld(420, 300))).map((v) => Math.round(v / 12) * 12), at = (x, y) => t.at(X + x, Y + y);
+  const drag = async (a, b) => { const p = await at(...a), q = await at(...b); await t.pen(line(...p, ...q, 14)); await t.wait(40); };
+  // A finger of one hand chooses, the pen draws the part with its wires
+  const choose = async (name) => { const b = await t.page.locator(".parts-panel").getByRole("button", { name, exact: true }).boundingBox(); await t.finger([[b.x + 20, b.y + 20], [b.x + 20, b.y + 20]]); await t.wait(60); };
+  await choose("Resistor");
+  await drag([0, 3], [240, -2]);
+  await choose("Capacitor");
+  await drag([240, 0], [240, 240]);
+  let items = (await t.state()).items;
+  assert.deepEqual(items.map((i) => i.fig || "wire"), ["res", "wire", "wire", "cap", "wire", "wire"]);
+  assert.deepEqual(items.filter((i) => i.fig).map((i) => [i.x - X, i.y - Y, i.r || 0]), [[84, -12, 0], [228, 84, 1]]);
+  assert.equal((await t.state()).undo, 2, "a part and its wires are one step");
+  // Gates are on a page of their own
+  await choose("Logic");
+  await choose("NAND gate");
+  const p = await at(480, 100);
+  await t.pen([p, p]);
+  assert.equal((await t.state()).items.at(-1).fig, "nand2");
+  // For people who write with the left hand it goes to the other side
+  await t.click("Move to the Right Side");
+  await t.wait(60);
+  assert.ok((await t.page.locator(".parts-panel").boundingBox()).x > 1100);
+  await t.click("Pen");
+  assert.equal(await t.page.locator(".parts-panel").isVisible(), false);
   await done(t);
 }

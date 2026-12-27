@@ -153,7 +153,7 @@ export async function snippet_of_open_pdf_with_notes_to_whiteboard_and_back() {
   assert.deepEqual(s.items.map((i) => i.t), ["clip", "pen"], "the notes on it come along");
   assert.equal((await stored(t)).length, 1, "the PDF is not stored a second time");
   // Moving the piece moves the notes on it
-  await t.click("Select");
+  await t.click("Lasso Select");
   const [px, py] = await t.at(s.items[0].x + 220, s.items[0].y + 70);
   await t.wait(500);
   await t.pen([[px, py], [px, py]]);
@@ -215,7 +215,7 @@ export async function recording_sound() {
   assert.equal(audio.length, 1);
   assert.ok(audio[0].length > 1);
   assert.equal(ink[0], audio[0].id, "the ink knows when it was written");
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.pen([[x + 50, y], [x + 50, y]]);
   await t.click("Play");
   await t.page.waitForSelector(".player");

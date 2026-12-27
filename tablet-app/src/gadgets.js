@@ -14,15 +14,15 @@ const KEYS = [
 ];
 const HEX_KEYS = [["A", "B", "C", "D", "E", "F"], ["7", "8", "9", "/", "<<", "\u232b"], ["4", "5", "6", "*", ">>", "("], ["1", "2", "3", "-", "&", ")"], ["0", "~", "%", "+", "|", "="]];
 
-export function calculator(insert) {
-  return (body) => {
+export function calculator(insert, mode) {
+  return (body, home) => {
     const state = settings.calculator || {}, keep = (values) => { Object.assign(state, values); settings.calculator = { ...state, vars: undefined }; };
     const vars = Object.fromEntries((state.saved || []).map(([name, re, im]) => [name, { re, im }]));
     let history = state.history || [];
     const show = () => {
-      const machine = state.mode === "bits", input = h("input", { type: "text", class: "calc-input", spellcheck: false, autocapitalize: "off", autocomplete: "off", "aria-label": "Calculation", value: (machine ? state.lineBits : state.line) || "" });
+      const machine = mode === "bits", input = h("input", { type: "text", class: "calc-input", spellcheck: false, autocapitalize: "off", autocomplete: "off", "aria-label": "Calculation", value: (machine ? state.lineBits : state.line) || "" });
       const list = h("div", { class: "calc-list" }), hint = h("div", { class: "calc-hint" });
-      const top = h("div", { class: "calc-top" }, segments([["normal", "Calculate"], ["bits", "Bits"]], machine ? "bits" : "normal", (mode) => { keep({ mode }); show(); }), h("span", { class: "space" }));
+      const top = h("div", { class: "calc-top" }, iconButton("home", "Calculator Home", home), h("b", {}, machine ? "Bits" : "Engineering"), h("span", { class: "space" }));
       const chip = (label, on, action) => button(label, () => { action(); show(); }, { class: on ? "chip on" : "chip" });
       const type = (text) => { const [a, b] = [input.selectionStart, input.selectionEnd]; input.setRangeText(text, a, b, "end"); live(); };
       const erase = () => { const [a, b] = [input.selectionStart, input.selectionEnd]; input.setRangeText("", a === b ? Math.max(0, a - 1) : a, b, "end"); live(); };
@@ -100,14 +100,14 @@ export function calculator(insert) {
 
 // Figures -------------------------------------------------------------------------------------
 
-export function drawFigureInto(canvas, id, dark) {
-  const f = figure(id), ctx = canvas.getContext("2d"), scale = Math.min((canvas.width - 24) / f.w, (canvas.height - 20) / f.h, 2.6), w = f.w * scale, height = f.h * scale;
+export function drawFigureInto(canvas, id, dark, margin = 22) {
+  const f = figure(id), ctx = canvas.getContext("2d"), scale = Math.min((canvas.width - margin) / f.w, (canvas.height - margin) / f.h, 2.6), w = f.w * scale, height = f.h * scale;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   drawItem(ctx, { ...newFigure(id), x: (canvas.width - w) / 2, y: (canvas.height - height) / 2, w, h: height, w0: Math.max(1.6, Math.min(3, scale * 1.4)) }, { dark, pixels: 1 });
 }
 
 /** `choose(id)` is called with the figure that should be placed. */
-export function figureLibrary(choose) {
+export function figureLibrary(choose, drag) {
   return (body) => {
     let group = settings.figureGroup || "All", query = "";
     const side = h("nav", { class: "figure-side" }), grid = h("div", { class: "figure-grid" }), search = h("input", { type: "search", placeholder: "Search symbols and diagrams", oninput: () => { query = search.value; fill(); } });
@@ -122,14 +122,16 @@ export function figureLibrary(choose) {
         const canvas = h("canvas", { width: 220, height: 132 }), favorite = settings.favoriteFigures.includes(f.id);
         canvas.id_ = f.id;
         seen.observe(canvas);
-        return h("div", { class: "figure" }, button([canvas, h("span", {}, f.n)], () => {
+        const main = button([canvas, h("span", {}, f.n)], () => {
           settings.recentFigures = [f.id, ...settings.recentFigures.filter((id) => id !== f.id)].slice(0, 16);
           choose(f.id);
-        }, { "aria-label": f.n }), iconButton("star", favorite ? `Remove ${f.n} from favorites` : `Add ${f.n} to favorites`, () => { settings.favoriteFigures = favorite ? settings.favoriteFigures.filter((id) => id !== f.id) : [...settings.favoriteFigures, f.id]; fill(); }, { class: favorite ? "on" : "" }));
+        }, { "aria-label": f.n });
+        drag?.(main, f.id);
+        return h("div", { class: "figure" }, main, iconButton("star", favorite ? `Remove ${f.n} from favorites` : `Add ${f.n} to favorites`, () => { settings.favoriteFigures = favorite ? settings.favoriteFigures.filter((id) => id !== f.id) : [...settings.favoriteFigures, f.id]; fill(); }, { class: favorite ? "on" : "" }));
       }));
       if (!found.length) grid.append(h("p", { class: "info" }, words.length ? "Nothing found." : "Nothing here yet."));
     };
-    body.replaceChildren(h("div", { class: "figures" }, side, h("div", { class: "figure-main" }, search, grid)), h("p", { class: "info" }, "Choose a figure, then tap where you want it. It stays chosen until you take another tool."));
+    body.replaceChildren(h("div", { class: "figures" }, side, h("div", { class: "figure-main" }, search, grid)), h("p", { class: "info" }, "Tap a figure and then the page, or drag it there."));
     fill();
     return () => seen?.disconnect();
   };

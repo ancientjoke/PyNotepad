@@ -54,9 +54,9 @@ class WetInk extends View {
 
     /** How the pen draws at the moment, as the page wants it. */
     private static class Style {
-        boolean on;
+        boolean on, ahead, round;
         String kind = "fountain", touch = "normal";
-        double width, rest, gain, spacing;
+        double width, rest, gain, spacing, sense = 1;
         int color, paperColor, alpha;
         final List<RectF> papers = new ArrayList<>(); // white pieces of PDFs on a dark table
         RectF region = new RectF();
@@ -103,6 +103,9 @@ class WetInk extends View {
                 next.kind = o.getString("kind");
                 next.touch = o.getString("touch");
                 next.width = o.getDouble("width");
+                next.sense = o.getDouble("sense");
+                next.ahead = o.getBoolean("ahead");
+                next.round = o.getString("tip").equals("round");
                 next.rest = o.getDouble("rest");
                 next.gain = o.getDouble("gain");
                 next.spacing = o.getDouble("spacing");
@@ -144,7 +147,7 @@ class WetInk extends View {
                     active.line.add(event.getHistoricalX(i, k), event.getHistoricalY(i, k), pressure(event.getHistoricalPressure(i, k)), event.getHistoricalEventTime(k));
                 }
                 active.line.add(event.getX(i), event.getY(i), pressure(event.getPressure(i)), event.getEventTime());
-                render(predictor.predict());
+                render(active.style.ahead ? predictor.predict() : null);
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
@@ -175,8 +178,8 @@ class WetInk extends View {
 
     /** As in Editor.pressure(). */
     private double pressure(double p) {
-        if (style.touch.equals("off") || p <= 0) return 0.5;
-        return Math.pow(Math.min(1, p), style.touch.equals("soft") ? 0.62 : style.touch.equals("firm") ? 1.55 : 1);
+        double felt = style.touch.equals("off") || p <= 0 ? 0.5 : Math.pow(Math.min(1, p), style.touch.equals("soft") ? 0.62 : style.touch.equals("firm") ? 1.55 : 1);
+        return 0.5 + (felt - 0.5) * style.sense;
     }
 
     private void render(MotionEvent next) {
@@ -185,12 +188,21 @@ class WetInk extends View {
         if (next != null) {
             int i = next.findPointerIndex(pointer);
             if (i >= 0) {
-                double x = next.getX(i), y = next.getY(i), far = Math.hypot(x - line.rawX, y - line.rawY), reach = 16 * getResources().getDisplayMetrics().density;
-                if (far > 0.5 && far < reach) ahead = new double[]{x, y};
+                double x = next.getX(i), y = next.getY(i), dx = x - line.rawX, dy = y - line.rawY, far = Math.hypot(dx, dy), reach = 12 * getResources().getDisplayMetrics().density;
+                // Only straight on: at turns a guess would show a tip that has to be taken back
+                int n = line.count - 1;
+                double ux = n > 0 ? line.rawX - line.points[3 * n - 3] : 0, uy = n > 0 ? line.rawY - line.points[3 * n - 2] : 0;
+                if (far > 0.5 && far < reach && ux * dx + uy * dy > 0.9 * far * Math.hypot(ux, uy)) ahead = new double[]{x, y};
             }
             next.recycle();
         }
-        while (line.count - active.fixed > SETTLE * 2) {
+        if (line.kind.equals("marker")) {
+            active.tail.rewind();
+            line.center(line.tail(0, ahead), new IntoPath(active.tail));
+            invalidate();
+            return;
+        }
+        while (!line.kind.equals("dash") && line.count - active.fixed > SETTLE * 2) {
             // Pieces overlap by some points, so that no seam can be seen
             int from = Math.max(0, active.fixed - 3), to = active.fixed + SETTLE + 1;
             Path piece = new Path();
@@ -230,6 +242,11 @@ class WetInk extends View {
             boolean see = stroke.style.alpha < 255; // as a whole, or overlaps would show
             int layer = see ? canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), stroke.style.alpha) : 0;
             paint.setColor(stroke.color);
+            boolean marker = stroke.line.kind.equals("marker");
+            paint.setStyle(marker ? Paint.Style.STROKE : Paint.Style.FILL);
+            paint.setStrokeWidth(marker ? (float) stroke.style.width : 0);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeCap(stroke.style.round ? Paint.Cap.ROUND : Paint.Cap.BUTT);
             for (Path piece : stroke.settled) canvas.drawPath(piece, paint);
             canvas.drawPath(stroke.tail, paint);
             if (see) canvas.restoreToCount(layer);

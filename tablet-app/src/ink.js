@@ -5,12 +5,14 @@
 // edit makes a new object, so undo only has to remember lists of items.
 
 import { commands, GRID, placeIn, shapeOf, traceFigure } from "./figures.js";
-import { clamp, distance, segmentDistance, simplify, uid } from "./geometry.js";
+import { clamp, distance, insidePolygon, segmentDistance, simplify, uid } from "./geometry.js";
 
 const STEP = 3;
 const cache = new WeakMap(); // item -> { path, bounds }
 
-export const PENS = { ball: "Ballpoint", fountain: "Fountain pen", brush: "Brush", pencil: "Pencil" };
+export const PENS = { ball: "Ballpoint", fountain: "Fountain pen", brush: "Brush", pencil: "Pencil", liner: "Fineliner", quill: "Calligraphy", dash: "Dashed" };
+/** How much of what is below a pen line can be seen through it. */
+export const opacityOf = (item) => (item.k === "pencil" ? 0.72 : 1) * (item.o ?? 1);
 
 export const round = (value) => Math.round(value * 100) / 100;
 export const pointCount = (item) => item.pts.length / STEP;
@@ -22,9 +24,13 @@ export function pointsOf(item) {
   return points;
 }
 
-/** Half the width of the line at a point. How much pressure matters depends on the pen. */
-export function radiusAt(width, pressure, kind = "fountain") {
-  const factor = kind === "ball" ? 0.82 + 0.36 * pressure
+/**
+ * Half the width of the line at a point. How much pressure matters depends on the pen; the
+ * flat nib of the calligraphy pen also makes it depend on the direction (dx, dy).
+ */
+export function radiusAt(width, pressure, kind = "fountain", dx = 1, dy = 0) {
+  const factor = kind === "liner" ? 1
+    : kind === "quill" ? (0.24 + 1.06 * Math.abs(dx + dy) * Math.SQRT1_2) * (0.8 + 0.4 * pressure) : kind === "ball" ? 0.82 + 0.36 * pressure
     : kind === "pencil" ? 0.7 + 0.5 * pressure
       : kind === "brush" ? 0.12 + 2.3 * Math.pow(pressure, 1.4)
         : 0.35 + 1.15 * Math.pow(pressure, 0.8);
@@ -38,7 +44,7 @@ export const packed = (pts) => (pts instanceof Float32Array ? pts : Float32Array
  * How calm a line gets: [Hz at rest, extra Hz for each unit per second]. Below this
  * frequency movements are meant, above it they are the jitter of hand and digitizer.
  */
-export const CALM = { off: [1000, 0], light: [3, 0.3], normal: [2, 0.15], strong: [1.2, 0.07] };
+export const CALM = { off: [1e9, 0], light: [3, 0.3], normal: [2, 0.15], strong: [1.2, 0.07] };
 
 /** Collects raw pen samples and turns them into calm points. */
 export class StrokeBuilder {
@@ -124,27 +130,54 @@ export function dense(pts) {
   return out;
 }
 
+/** The pieces of a dashed line, each as points of its own. */
+export function dashes(samples, width) {
+  const pts = dense(samples), on = 4 * width, off = 3 * width, pieces = [];
+  let piece = pts.length ? [pts[0], pts[1], pts[2]] : null, left = on, drawing = true;
+  for (let i = STEP; i < pts.length; i += STEP) {
+    let [ax, ay, ap] = [pts[i - 3], pts[i - 2], pts[i - 1]], length = Math.hypot(pts[i] - ax, pts[i + 1] - ay);
+    while (length > left) {
+      const t = left / length;
+      ax += (pts[i] - ax) * t;
+      ay += (pts[i + 1] - ay) * t;
+      ap += (pts[i + 2] - ap) * t;
+      length -= left;
+      if (drawing) { piece.push(ax, ay, ap); pieces.push(piece); piece = null; } else piece = [ax, ay, ap];
+      drawing = !drawing;
+      left = drawing ? on : off;
+    }
+    left -= length;
+    if (drawing) piece.push(pts[i], pts[i + 1], pts[i + 2]);
+  }
+  if (drawing && piece) pieces.push(piece);
+  return pieces;
+}
+
 /**
  * Outline of a pen stroke as a closed path that can be filled. `path` is anything
  * with the drawing methods of a canvas, so the PDF export uses the same shape.
  */
 export function penPath(samples, width, path = new Path2D(), kind = undefined) {
+  if (kind === "dash") {
+    for (const piece of dashes(samples, width)) penPath(piece, width, path, "liner");
+    return path;
+  }
   const pts = dense(samples), n = pts.length / STEP;
   if (n === 0) return path;
   const x = (i) => pts[i * STEP], y = (i) => pts[i * STEP + 1];
-  const r = (i) => radiusAt(width, pts[i * STEP + 2], kind);
   if (n === 1) {
-    path.arc(x(0), y(0), r(0), 0, Math.PI * 2);
+    path.arc(x(0), y(0), radiusAt(width, pts[2], kind), 0, Math.PI * 2);
     return path;
   }
-  const left = [], right = [];
+  const left = [], right = [], radii = [], r = (i) => radii[i];
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
     let dx = x(b) - x(a), dy = y(b) - y(a);
     const length = Math.hypot(dx, dy) || 1;
     dx /= length;
     dy /= length;
-    const radius = r(i);
+    const radius = radiusAt(width, pts[i * STEP + 2], kind, dx, dy);
+    radii.push(radius);
     left.push([x(i) + dy * radius, y(i) - dx * radius]);
     right.push([x(i) - dy * radius, y(i) + dx * radius]);
     if (i > 0 && i < n - 1) {
@@ -279,6 +312,14 @@ export function boundsOf(item) {
   return (entry.bounds = bounds);
 }
 
+/** Bounds with everything that is painted: names of parts stand beside or above them. */
+export function paintedBounds(item) {
+  const b = boundsOf(item);
+  if (!item.cap) return b;
+  const wide = 9 * 1.6 * item.cap.length + 8, more = Math.max(0, (wide - b.w) / 2);
+  return b.w >= b.h ? { x: b.x - more, y: b.y - 26, w: b.w + 2 * more, h: b.h + 26 } : { x: b.x, y: b.y, w: b.w + wide + 6, h: b.h };
+}
+
 /** A figure as short straight lines, to find out what is touched. */
 function linesOf(item) {
   let entry = cache.get(item);
@@ -356,13 +397,6 @@ function pinsOf(f) {
     if (c === "V") for (const end of [py, y]) if (end === 0 || end === f.h) found.push([x, end]);
   }
   return found;
-}
-
-/** The nearest connection, or else the nearest point of the grid. */
-export function snapped(items, x, y, reach = 9) {
-  let best = null, closest = reach;
-  for (const item of items) for (const [px, py] of connections(item)) { const d = distance(px, py, x, y); if (d < closest) [best, closest] = [[px, py], d]; }
-  return best || [Math.round(x / GRID) * GRID, Math.round(y / GRID) * GRID];
 }
 
 /** Rub out part of a stroke. Returns null if untouched, else what is left of it. */
@@ -478,24 +512,94 @@ export function straightened(stroke) {
   return { ...stroke, pts: packed([p[0], p[1], 0.5, bx, by, 0.5]) };
 }
 
-/** Whether a stroke is a quick zigzag, which means "delete what is underneath". */
-export function isScratch(stroke) {
-  const points = pointsOf(stroke);
-  if (points.length < 10) return false;
-  const bounds = boundsOf(stroke);
-  const size = Math.max(bounds.w, bounds.h);
-  if (lengthOf(points) < size * 3.2) return false;
-  // Count how often the pen turns back along the main direction
-  const axis = bounds.w >= bounds.h ? 0 : 1;
-  const threshold = size * 0.3;
-  let turns = 0, extreme = points[0][axis], direction = 0;
-  for (const point of points) {
-    const delta = point[axis] - extreme;
-    if (direction >= 0 && delta < -threshold) { turns += direction > 0 ? 1 : 0; direction = -1; extreme = point[axis]; }
-    else if (direction <= 0 && delta > threshold) { turns += direction < 0 ? 1 : 0; direction = 1; extreme = point[axis]; }
-    else if (direction > 0 ? delta > 0 : direction < 0 ? delta < 0 : false) extreme = point[axis];
+/** How often the pen turns back in a direction, counting only swings of nearly the full width. */
+function swings(points, dx, dy) {
+  const along = points.map(([x, y]) => x * dx + y * dy), low = Math.min(...along), high = Math.max(...along), wide = high - low, enough = wide * 0.42;
+  let turns = 0, extreme = along[0], direction = 0, way = 0, outside = 0;
+  for (let i = 0; i < along.length; i++) {
+    const v = along[i], delta = v - extreme;
+    if (direction >= 0 && delta < -enough) { turns += direction > 0 ? 1 : 0; direction = -1; extreme = v; }
+    else if (direction <= 0 && delta > enough) { turns += direction < 0 ? 1 : 0; direction = 1; extreme = v; }
+    else if (direction > 0 ? delta > 0 : direction < 0 ? delta < 0 : false) extreme = v;
+    if (i) { const step = distance(...points[i - 1], ...points[i]); way += step; if (Math.abs(v - (low + high) / 2) > wide * 0.35) outside += step; }
   }
-  return turns >= 4;
+  return { turns, wide, round: outside / (way || 1) > 0.37 }; // a wave spends more of its way near its tops than a zigzag
+}
+
+/**
+ * Whether a stroke looks like scribbling: back and forth over the same place, or a zigzag that
+ * travels along a line of text (/\/\/\/), in any direction. `firm` is not said of loose, round
+ * waves: they might be the graph of a sine.
+ */
+export function scratchOf(stroke) {
+  const points = pointsOf(stroke);
+  if (points.length < 7) return null;
+  let best = null;
+  for (let a = 0; a < 12; a++) {
+    const angle = (a * Math.PI) / 12, found = swings(points, Math.cos(angle), Math.sin(angle));
+    if (found.wide > 7 && found.turns >= 4 && (!best || found.turns > best.turns || (found.turns === best.turns && found.wide > best.wide))) best = { ...found, angle };
+  }
+  if (!best) return null;
+  const across = swings(points, -Math.sin(best.angle), Math.cos(best.angle)).wide;
+  return { firm: !best.round || across / best.turns < best.wide * 0.28 };
+}
+export const isScratch = (stroke) => Boolean(scratchOf(stroke));
+
+/** The outline around points, as a rubber band would lie. */
+function hull(points) {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), side = (list) => {
+    const out = [];
+    for (const p of list) {
+      while (out.length > 1) { const [a, b] = [out[out.length - 2], out[out.length - 1]]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break; out.pop(); }
+      out.push(p);
+    }
+    return out.slice(0, -1);
+  };
+  return [...side(sorted), ...side(sorted.reverse())];
+}
+
+const crossing = ([ax, ay], [bx, by], [cx, cy], [dx, dy]) => {
+  const turn = (px, py, qx, qy, rx, ry) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  return turn(ax, ay, bx, by, cx, cy) * turn(ax, ay, bx, by, dx, dy) < 0 && turn(cx, cy, dx, dy, ax, ay) * turn(cx, cy, dx, dy, bx, by) < 0;
+};
+
+/**
+ * What a scribble was meant to delete. The word "www" is a zigzag as well, so it only counts
+ * if it lies on something: most of an item has to be below it, and lines have to be crossed.
+ */
+export function scribbledOver(stroke, items) {
+  const scratch = scratchOf(stroke);
+  if (!scratch) return [];
+  const points = pointsOf(stroke), b = boundsOf(stroke), around = hull(points), extra = 3 + 0.1 * Math.min(b.w, b.h); // nobody scribbles exactly to the edges
+  const below = (x, y) => insidePolygon(around, x, y) || around.some(([ax, ay], i) => { const [bx, by] = around[(i + 1) % around.length]; return segmentDistance(x, y, ax, ay, bx, by) <= extra; });
+  const size = around.reduce((sum, [ax, ay], i) => { const [bx, by] = around[(i + 1) % around.length]; return sum + (ax * by - bx * ay) / 2; }, 0);
+  const dense = Math.abs(size) / lengthOf(points) < 0.25 * Math.min(b.w, b.h); // rubbed out so thoroughly that nothing needs to be crossed
+  const curved = [], straight = [], areas = [], missed = [];
+  for (const item of items) {
+    if (item.lock || ["image", "clip", "pdf", "alt", "tape", "plot"].includes(item.t)) continue;
+    const box = boundsOf(item);
+    if (box.x > b.x + b.w + extra || box.y > b.y + b.h + extra || box.x + box.w < b.x - extra || box.y + box.h < b.y - extra) continue;
+    if (box.x < b.x && box.y < b.y && box.x + box.w > b.x + b.w && box.y + box.h > b.y + b.h) continue; // shading inside of an outline
+    if (isStroke(item)) {
+      const own = pointsOf(item), step = Math.max(1, Math.floor(own.length / 60)), sample = own.filter((_, i) => i % step === 0 || i === own.length - 1);
+      if (sample.filter(([x, y]) => below(x, y)).length < sample.length * 0.65) continue;
+      const [first, last] = [sample[0], sample[sample.length - 1]], chord = distance(...first, ...last);
+      if (Math.max(box.w, box.h) - 2 * item.w < 5) { missed.push(item); continue; } // a dot
+      const crossed = dense || points.some((p, i) => i && sample.some((q, k) => k && crossing(points[i - 1], p, sample[k - 1], q)));
+      (!crossed ? missed : chord > lengthOf(sample) * 0.96 ? straight : curved).push(item);
+    } else {
+      // Typed text, shapes and figures: a grid of points stands for their area
+      let inside = 0;
+      for (let u = 0.1; u < 1; u += 0.2) for (let v = 0.15; v < 1; v += 0.35) inside += below(box.x + box.w * u, box.y + box.h * v) ? 1 : 0;
+      if (inside >= 9) areas.push(item); // of 15
+    }
+  }
+  // A wave through an axis with its marks is a graph; through letters it is meant to delete
+  const found = new Set([...areas, ...curved, ...(scratch.firm || curved.length ? straight : [])]);
+  if (!found.size) return [];
+  // Letters between two swings are not crossed, but meant as well
+  if (found.size * 2 >= missed.length) missed.forEach((item) => found.add(item));
+  return items.filter((item) => found.has(item));
 }
 
 /** Group strokes into lines of writing, top to bottom, each from left to right. */

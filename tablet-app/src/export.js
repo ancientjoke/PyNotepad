@@ -11,7 +11,7 @@ import { Doc } from "./doc.js";
 import { loadElements, saveElements } from "./elements.js";
 import { placeIn, shapeOf } from "./figures.js";
 import { grow, uid } from "./geometry.js";
-import { round, trace } from "./ink.js";
+import { opacityOf, round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
 import { drawScene, fontOf, linesOf, loadImages, ruling, spacing } from "./render.js";
 import { filesOf, store } from "./store.js";
@@ -136,7 +136,7 @@ class PdfPainter {
     if (item.t === "pen") {
       const path = new PdfPath();
       trace(item, path);
-      if (item.k === "pencil") ops.push(this.transparency(page, 0.72));
+      if (opacityOf(item) < 1) ops.push(this.transparency(page, opacityOf(item)));
       ops.push(setFillingColor(colorOf(item.c)), ...path.ops, fill());
     } else if (item.t === "clip") {
       ops.push(...(await this.clip(page, item)));

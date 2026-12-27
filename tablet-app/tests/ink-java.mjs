@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CALM, penPath, StrokeBuilder } from "../src/ink.js";
+import { CALM, penPath, StrokeBuilder, trace } from "../src/ink.js";
 
 const source = new URL("../android/app/src/main/java/app/notepadppp/tablet/InkLine.java", import.meta.url).pathname, folder = mkdtempSync(join(tmpdir(), "ink-"));
 writeFileSync(join(folder, "Main.java"), `package app.notepadppp.tablet;
@@ -13,14 +13,15 @@ public class Main { public static void main(String[] a) { Scanner s = new Scanne
   InkLine line = new InkLine(a[0], 2.4, Double.parseDouble(a[1]), Double.parseDouble(a[2]), 0.35);
   for (int i = 0; i < n; i++) line.add(s.nextDouble(), s.nextDouble(), s.nextDouble(), s.nextDouble());
   double[] p = line.tail(0, new double[]{}); for (double v : p) o.append(v).append(' '); o.append('\\n');
-  line.outline(p, new InkLine.Outline() { void w(String c, double... v) { o.append(c); for (double d : v) o.append(' ').append(d); o.append('\\n'); }
+  InkLine.Outline out = new InkLine.Outline() { void w(String c, double... v) { o.append(c); for (double d : v) o.append(' ').append(d); o.append('\\n'); }
     public void moveTo(double x, double y) { w("m", x, y); } public void lineTo(double x, double y) { w("l", x, y); } public void quadTo(double c, double d, double x, double y) { w("q", c, d, x, y); }
-    public void halfCircle(double x, double y, double r, double f) { w("h", x, y, r, f); } public void circle(double x, double y, double r) { w("c", x, y, r); } public void close() { w("z"); } });
+    public void halfCircle(double x, double y, double r, double f) { w("h", x, y, r, f); } public void circle(double x, double y, double r) { w("c", x, y, r); } public void close() { w("z"); } };
+  if (a[0].equals("marker")) line.center(p, out); else line.outline(p, out);
   System.out.print(o); } }`);
 const quiet = { stdio: ["pipe", "pipe", "ignore"], encoding: "utf8" };
 execFileSync("javac", ["-d", folder, source, join(folder, "Main.java")], quiet);
 let compared = 0;
-for (const kind of ["ball", "fountain", "brush", "pencil"]) {
+for (const kind of ["ball", "fountain", "brush", "pencil", "liner", "quill", "dash", "marker"]) {
   for (const calm of ["off", "normal", "strong"]) {
     let seed = 11 + kind.length, time = 0;
     const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -28,7 +29,7 @@ for (const kind of ["ball", "fountain", "brush", "pencil"]) {
     const builder = new StrokeBuilder("pen", "#000000", 2.4, { k: kind }, calm);
     for (const sample of samples) builder.add(...sample);
     const { pts } = builder.now(), ops = [];
-    penPath(pts, 2.4, {
+    (kind === "marker" ? (p, w, path) => trace({ t: "marker", pts: p, w }, path) : penPath)(pts, 2.4, {
       moveTo: (x, y) => ops.push(["m", x, y]), lineTo: (x, y) => ops.push(["l", x, y]), quadraticCurveTo: (...v) => ops.push(["q", ...v]), closePath: () => ops.push(["z"]),
       arc: (x, y, r, from, to) => { if (to - from > 4) { if (ops.at(-1)?.[0] === "m") ops.pop(); ops.push(["c", x, y, r]); } else ops.push(["h", x, y, r, from]); },
     }, kind);

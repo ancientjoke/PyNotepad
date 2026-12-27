@@ -76,7 +76,7 @@ export async function links_lead_there_and_back() {
   await t.click("Whiteboard");
   await t.wait(300);
   await t.pen(line(500, 400, 640, 420));
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.click("Select All");
   await t.click("More for Selection");
   await t.click("Link to...");
@@ -97,7 +97,7 @@ export async function elements_are_reused() {
   const t = await start();
   const [x, y] = await t.at(150, 150);
   await t.pen(line(x, y, x + 100, y + 40));
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.click("Select All");
   await t.click("More for Selection");
   await t.click("Save as Element");
@@ -175,6 +175,7 @@ export async function notebook_covers() {
 
 export async function marker_follows_text_of_a_pdf() {
   const t = await launch();
+  await t.page.evaluate(() => { npp.settings.snapMarker = true; });
   await t.choose(() => t.click("Import"), `${FILES}lecture.pdf`);
   await t.page.waitForSelector(".workspace:not([hidden])");
   await t.wait(400);
@@ -186,7 +187,7 @@ export async function marker_follows_text_of_a_pdf() {
   assert.equal(mark.pts.length, 6);
   assert.ok(Math.abs(mark.pts[0] - 71) < 2 && Math.abs(mark.w - 12 * 1.28) < 3, `${mark.pts} ${mark.w}`);
   // Next to the text it stays a free line
-  const [fx, fy] = await t.at(100, 300);
+  const [fx, fy] = await t.at(200, 290);
   await t.pen(line(fx, fy, fx + 100, fy + 30));
   assert.ok((await t.state()).items[1].pts.length > 12);
   await done(t);
@@ -223,7 +224,7 @@ export async function typed_text_sits_on_the_lines() {
   await t.page.keyboard.type("Line one");
   await t.page.keyboard.press("Enter");
   await t.page.keyboard.type("Line two");
-  await t.click("Select");
+  await t.click("Lasso Select");
   const [item] = (await t.state()).items;
   assert.equal(item.lh, 24);
   const baseline = item.y + (24 - item.size) * 0.44 + 0.905 * item.size;

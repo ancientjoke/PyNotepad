@@ -685,14 +685,17 @@ class App {
     dialog("Settings", h("div", { class: "settings" },
       h("h3", {}, "Look"),
       select("theme", "Colors:", [["dark", "Dark"], ["light", "Light"], ["system", "Like the tablet"]]), check("darkPages", "Dark pages (saved and shared files stay white)"), check("darkPdf", "Dark PDFs as well (turns their colors around)"), check("motion", "Smooth transitions"),
-      h("h3", {}, "Writing"),
+      h("h3", {}, "Adjustments to what I draw"),
+      h("p", { class: "info" }, "With everything off, a line stays exactly where the pen was."),
       select("calm", "Smoothing of lines:", [["off", "Off"], ["light", "Light"], ["normal", "Normal"], ["strong", "Strong"]]),
+      check("holdShapes", "Hold the pen still to get a clean shape"), check("snapMarker", "Marker follows the text of PDFs"),
+      h("h3", {}, "Writing"),
       select("touch", "Pressure of my hand:", [["soft", "I write lightly"], ["normal", "Normal"], ["firm", "I press firmly"], ["off", "Ignore, even lines"]]),
-      nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"),
+      nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"), check("ahead", "Draw slightly ahead of the pen (less delay)"),
       select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
-      check("holdShapes", "Hold the pen still to get a clean shape"), check("scratch", "Scribble over something to delete it"),
-      check("endless", "Always keep an empty page at the end of a notebook"), check("snapMarker", "Marker follows the text of PDFs"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
+      check("scratch", "Scribble over something to delete it"),
+      check("endless", "Always keep an empty page at the end of a notebook"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
       canRecognize() ? select("language", "Language of my handwriting:", known) : h("p", { class: "info" }, "Handwriting recognition is not available here."),
       h("h3", {}, "Your notes"),
       h("div", { class: "row" }, button("Back Up Everything...", () => { closeTop(); this.backup(); }),
@@ -703,5 +706,5 @@ class App {
 }
 
 const app = new App();
-window.npp = app;
+window.npp = Object.assign(app, { settings });
 app.start().catch((error) => app.failed("The app could not start properly", error));

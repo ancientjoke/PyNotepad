@@ -61,7 +61,7 @@ export async function versions_take_turns() {
   const texts = async () => (await t.state()).items.filter((i) => i.t !== "alt").map((i) => i.t);
   await t.pen(line(x, y, x + 160, y));
   await t.pen(line(x + 420, y, x + 500, y)); // something else, not part of it
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.pen([[x - 20, y - 30], [x + 190, y - 30], [x + 190, y + 40], [x - 20, y + 40], [x - 20, y - 25]]);
   await t.click("Versions");
   await t.click("Put Aside and Try Again");
@@ -87,7 +87,7 @@ export async function versions_take_turns() {
   await t.click("Version A");
   assert.equal((await t.state()).items.filter((i) => i.g).length, 1);
   // Moving the shown version moves its place and the others
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.wait(450);
   await t.pen([[x - 20, y - 30], [x + 190, y - 30], [x + 190, y + 45], [x - 20, y + 45], [x - 20, y - 25]]);
   await t.pen(line(x + 80, y, x + 80, y + 150));
@@ -110,7 +110,7 @@ export async function versions_of_typed_text_and_pages_that_are_copied() {
   await t.click("Text");
   await t.pen([[x, y], [x, y]]);
   await t.page.keyboard.type("First sentence");
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.pen([[x + 30, y + 5], [x + 30, y + 5]]);
   await t.click("Versions");
   await t.click("Change a Copy");
@@ -119,7 +119,7 @@ export async function versions_of_typed_text_and_pages_that_are_copied() {
   await t.click("Edit");
   await t.page.keyboard.press("End");
   await t.page.keyboard.type(", but better");
-  await t.click("Select");
+  await t.click("Lasso Select");
   await t.click("Version A");
   assert.equal((await t.state()).items.find((i) => i.text).text, "First sentence");
   await t.click("Version B");
