@@ -141,7 +141,7 @@ export const COURSES = [
       ["How does the field of a point charge fall with distance?", "With 1/r\u00b2."],
       ["And the field of a long wire?", "With 1/r."],
       ["Which angle do field lines and equipotentials make?", "90\u00b0."],
-    ], "coulomb"),
+    ], "coulomb fields2 potential2"),
     topic("Capacitance and dielectrics", "plates dielec cap cappol stepRC", "", [
       ["Capacitance", t`C = \frac{Q}{V} = \frac{\varepsilon_r \varepsilon_0 A}{d}`, "A area, d distance of the plates"],
       ["Energy", t`W = \tfrac{1}{2} C V^2`, ""],
@@ -152,7 +152,7 @@ export const COURSES = [
       ["Why does the field get weaker in a dielectric?", "Its molecules turn and make a field in the other direction."],
       ["What cannot jump at a capacitor?", "The voltage."],
       ["How do capacitors in series add?", "Like resistors in parallel."],
-    ], "capacitor"),
+    ], "capacitor capnet"),
     topic("Magnetic forces", "fwire circmotion rhr loopdip bin bout", "", [
       ["Force on a charge", t`\vec{F} = q\,(\vec{E} + \vec{v} \times \vec{B})`, ""],
       ["Force on a wire", t`F = B\,I\,L \sin\theta`, "\u03b8 between wire and field"],
@@ -163,7 +163,7 @@ export const COURSES = [
       ["When is there no force on a wire in a field?", "When it runs along the field."],
       ["What does a cross in a circle mean?", "Into the page. A dot means out of it."],
       ["In which direction is the force on an electron?", "Opposite to that on a positive charge."],
-    ], "wireforce"),
+    ], "wireforce orbit loopT"),
     topic("Sources of magnetic fields", "bwire solenoid toroid barmag loopdip", "", [
       ["Ampere's law", t`\oint \vec{B} \cdot d\vec{l} = \mu_0 I_{enc}`, "\u03bc\u2080 = 4\u03c0 \u00b7 10\u207b\u2077 H/m"],
       ["Long wire", t`B = \frac{\mu_0 I}{2\pi r}`, ""],
@@ -174,7 +174,7 @@ export const COURSES = [
       ["Do magnetic field lines have a start?", "No, they are always closed."],
       ["Two parallel wires with currents in the same direction: what do they do?", "They attract each other."],
       ["What does iron in a coil do?", "It makes B much larger, by the factor \u03bc\u1d63, until it saturates."],
-    ], "wirefield"),
+    ], "wirefield parwires solen"),
     topic("Electromagnetic induction", "fluxloop rail lenz acgen eddy", "", [
       ["Flux", t`\Phi = \int \vec{B} \cdot d\vec{A} = B A \cos\theta`, "in weber"],
       ["Faraday's law", t`e = -N\,\frac{d\Phi}{dt}`, ""],
@@ -185,7 +185,7 @@ export const COURSES = [
       ["Why are cores made of thin sheets?", "To keep eddy currents, and their losses, small."],
       ["Name three ways to change the flux through a coil.", "Change B, change the area, turn the coil."],
       ["How does the voltage of a generator change if it turns twice as fast?", "It doubles, and so does the frequency."],
-    ], "rod"),
+    ], "rod coilemf acgenv"),
     topic("Inductance and magnetic circuits", "ind indcore core coregap hyst resiec mmf", "mageq", [
       ["Inductance", t`L = \frac{N\Phi}{I} = \frac{N^2}{\mathcal{R}}, \qquad v = L\,\frac{di}{dt}`, ""],
       ["Reluctance", t`\mathcal{R} = \frac{l}{\mu_r \mu_0 A}`, "l length of the path, A its cross-section"],
@@ -198,7 +198,7 @@ export const COURSES = [
       ["What cannot jump at an inductor?", "The current."],
       ["What is the area of the hysteresis loop?", "The energy that is lost in each cycle, per volume."],
       ["How does L change with twice the turns?", "It becomes four times as large."],
-    ], "gap"),
+    ], "gap solen"),
     topic("Electric circuits", "res vdc idc sw amm volt lamp battery thev norton twoport", "divider twomesh thevenin bridgew", [
       ["Kirchhoff's laws", t`\sum I = 0 \ \text{(node)}, \qquad \sum V = 0 \ \text{(loop)}`, ""],
       ["Voltage divider", t`V_2 = V\,\frac{R_2}{R_1 + R_2}`, ""],
@@ -209,7 +209,7 @@ export const COURSES = [
       ["How do you find the Th\u00e9venin resistance?", "Replace voltage sources by wires and current sources by gaps, then look into the terminals."],
       ["When does a load get the most power?", "When its resistance equals the Th\u00e9venin resistance."],
       ["What does superposition mean?", "In a linear circuit the effects of the sources can be calculated one by one and added."],
-    ], "divider node"),
+    ], "divider node thev"),
     topic("AC circuits and phasors", "sinerms phr phl phc phrlc ztri plane impz rescurve vac", "rlcser rclow crhigh", [
       ["Impedances", t`Z_R = R, \qquad Z_L = j\omega L, \qquad Z_C = \frac{1}{j\omega C}`, "\u03c9 = 2\u03c0f"],
       ["Effective value", t`V_{rms} = \frac{V_m}{\sqrt{2}}`, "for a sine"],
@@ -221,7 +221,7 @@ export const COURSES = [
       ["At a capacitor?", "The current, by 90\u00b0."],
       ["What is the impedance of a series circuit at resonance?", "Only R: both reactances cancel."],
       ["What does 230 V of the mains mean?", "The effective value; the peak is 325 V."],
-    ], "impedance"),
+    ], "impedance reson"),
     topic("Power in AC circuits", "ptri pfc wattm", "pfcor", [
       ["Real power", t`P = V I \cos\varphi`, "effective values, in watt"],
       ["Reactive and apparent power", t`Q = V I \sin\varphi, \qquad S = V I = \sqrt{P^2 + Q^2}`, "in var and VA"],
@@ -233,7 +233,7 @@ export const COURSES = [
       ["Why is a low power factor bad?", "More current for the same power, so more losses in the lines."],
       ["What does lagging mean?", "The current is behind the voltage: an inductive load."],
       ["Does correcting the power factor change the real power of the load?", "No, only the current that the source delivers."],
-    ], "powerfactor"),
+    ], "powerfactor cpower"),
     topic("Three phases", "threephase phthree wye delta", "", [
       ["Star", t`V_L = \sqrt{3}\,V_{ph}, \qquad I_L = I_{ph}`, "line and phase values"],
       ["Delta", t`V_L = V_{ph}, \qquad I_L = \sqrt{3}\,I_{ph}`, ""],
@@ -255,7 +255,7 @@ export const COURSES = [
       ["Which does the short-circuit test give?", "Those of the copper, and the series impedance."],
       ["When is a transformer most efficient?", "When copper and core losses are equal."],
       ["Why does a transformer not work with DC?", "The flux does not change, so nothing is induced."],
-    ], "transformer"),
+    ], "transformer trtest treff"),
     topic("Rotating machines", "dcmotor commut dctorque syncm indtorque motor", "dcmeq", [
       ["DC machine", t`E_a = k\Phi\omega, \qquad T = k\Phi I_a`, ""],
       ["DC motor", t`V = E_a + I_a R_a, \qquad \omega = \frac{V - I_a R_a}{k\Phi}`, ""],
@@ -268,7 +268,7 @@ export const COURSES = [
       ["What is the slip of an induction motor at standstill?", "1."],
       ["Why can an induction motor not reach the synchronous speed?", "Without slip nothing would be induced in the rotor, so there would be no torque."],
       ["How fast does a 4-pole machine turn at 50 Hz (synchronous)?", "1500 rpm."],
-    ], "dcmotor slip"),
+    ], "dcmotor dcspeed slip"),
   ] },
 
   { id: "ELEC2400", n: "Electronic Devices and Circuits", topics: [
@@ -280,7 +280,7 @@ export const COURSES = [
       ["What is a supernode?", "Two nodes with a voltage source between them, treated as one for Kirchhoff's current law."],
       ["How do you find R\u209c\u2095 if there are dependent sources?", "Apply a test source, or use open voltage divided by short-circuit current."],
       ["After how many time constants is a capacitor practically charged?", "5."],
-    ], "divider node"),
+    ], "node thev divider rcstep"),
     topic("Diodes", "diode zener schottky led photo bridge diodem iv ivdiode loadline pnjunc halfwave fullwave", "dhalf dfull zenerreg clipper", [
       ["Diode equation", t`i = I_S\left(e^{v/(n V_T)} - 1\right), \qquad V_T = \frac{kT}{q} \approx 25\,\mathrm{mV}`, "at room temperature"],
       ["Small-signal resistance", t`r_d = \frac{n V_T}{I_D}`, ""],
@@ -293,7 +293,7 @@ export const COURSES = [
       ["Which way round is a Zener diode used?", "In reverse, in its breakdown."],
       ["How many diodes conduct at a time in a bridge rectifier?", "Two."],
       ["How does the diode voltage change for ten times the current?", "By about 60 mV (n = 1)."],
-    ], "diode"),
+    ], "diode ripple zenreg"),
     topic("Bipolar transistors", "npn pnp npnstruct bjtout hybridpi tmodel", "ce cc", [
       ["Currents", t`I_C = \beta I_B, \qquad I_E = I_B + I_C, \qquad \alpha = \frac{\beta}{\beta + 1}`, "active region"],
       ["Collector current", t`I_C = I_S\,e^{V_{BE}/V_T}`, ""],
@@ -308,7 +308,7 @@ export const COURSES = [
       ["Which amplifier turns the signal around: CE, CC or CB?", "Common emitter."],
       ["What happens to DC sources in the small-signal circuit?", "Voltage sources become shorts, current sources open."],
       ["What is an emitter follower good for?", "High input and low output resistance: a buffer."],
-    ], "bias cegain"),
+    ], "bias cegain follower"),
     topic("Multistage amplifiers", "stage crossover vamp", "opamp3", [
       ["Gain of a chain", t`A = A_1\,\frac{R_{i2}}{R_{o1} + R_{i2}}\,A_2`, "with the loading between the stages"],
       ["In decibels", t`A_{dB} = 20 \log_{10}|A_v|, \qquad A_{dB,\,total} = \sum A_{dB}`, ""],
@@ -318,7 +318,7 @@ export const COURSES = [
       ["What causes crossover distortion?", "In class B neither transistor conducts while the input is within about \u00b10.7 V."],
       ["How is it avoided?", "Class AB: a small current always flows, set by two diodes for example."],
       ["What must the output stage of an amplifier be good at?", "Low output resistance and large currents."],
-    ]),
+    ], "chain"),
     topic("Amplifier models", "vamp iamp gmamp twoport sumj", "", [
       ["Voltage amplifier with source and load", t`\frac{V_o}{V_s} = \frac{R_i}{R_s + R_i}\,A_{vo}\,\frac{R_L}{R_o + R_L}`, ""],
       ["Conversion", t`A_{vo} = \frac{A_{is} R_o}{R_i} = G_m R_o`, "between the models"],
@@ -327,7 +327,7 @@ export const COURSES = [
       ["Ideal voltage amplifier: what are R\u1d62 and R\u2092?", "Infinite and zero."],
       ["Ideal current amplifier?", "R\u1d62 zero and R\u2092 infinite."],
       ["How do you measure R\u2092?", "Open-circuit voltage divided by short-circuit current."],
-    ]),
+    ], "ampmodel chain"),
     topic("Current sources", "idc npn", "mirror", [
       ["Current mirror", t`I_O = \frac{I_{REF}}{1 + 2/\beta}, \qquad I_{REF} = \frac{V_{CC} - V_{BE}}{R}`, "equal transistors"],
       ["Output resistance", t`R_o = r_o = \frac{V_A}{I_O}`, "simple mirror"],
@@ -336,7 +336,7 @@ export const COURSES = [
       ["Why do both transistors of a mirror carry the same current?", "They have the same V_BE."],
       ["What does a Wilson mirror do better?", "Less error from the base currents, and a much higher output resistance."],
       ["Why are current sources used instead of large resistors in integrated circuits?", "They need less area and voltage, and have a high signal resistance."],
-    ]),
+    ], "mirrorR widlar"),
     topic("Differential amplifiers", "", "diffpair", [
       ["Differential and common mode", t`v_{id} = v_1 - v_2, \qquad v_{ic} = \tfrac{1}{2}(v_1 + v_2)`, ""],
       ["Differential gain", t`A_d = \frac{g_m R_C}{2}`, "output at one collector"],
@@ -346,7 +346,7 @@ export const COURSES = [
       ["What does a differential amplifier suppress?", "What both inputs have in common, such as hum."],
       ["How can the common-mode rejection be improved?", "With a current source of high resistance at the emitters."],
       ["How far can the input difference go before one side takes all the current?", "About 4V_T, 100 mV."],
-    ]),
+    ], "diffg"),
     topic("Field-effect transistors", "nmos pmos nmosl pmosl njf pjf mosstruct mosout mostrans mosss", "cs cmosinv", [
       ["Saturation", t`I_D = \tfrac{1}{2}\,k\,(V_{GS} - V_t)^2, \qquad V_{DS} \ge V_{GS} - V_t`, "k = \u03bc\u2099C\u2092\u2093\u00b7W/L"],
       ["Triode region", t`I_D = k\left[(V_{GS} - V_t)V_{DS} - \tfrac{1}{2}V_{DS}^2\right]`, ""],
@@ -359,7 +359,7 @@ export const COURSES = [
       ["When is an NMOS cut off?", "When V_GS is below V\u209c."],
       ["How does an NMOS behave for small V_DS?", "Like a resistor that V_GS controls."],
       ["Which transistor of a CMOS inverter conducts with 0 V at the input?", "The PMOS."],
-    ], "mosbias"),
+    ], "mosbias mosregion csgain"),
     topic("Operational amplifiers", "opamp opamp5", "opinv opnon opbuf opsum opdiff opint", [
       ["Ideal rules", t`v_+ = v_-, \qquad i_+ = i_- = 0`, "with negative feedback"],
       ["Inverting", t`A = -\frac{R_2}{R_1}`, ""],
@@ -373,7 +373,7 @@ export const COURSES = [
       ["What is a virtual ground?", "A node that is held at 0 V without being connected to ground."],
       ["What does a voltage follower do?", "Gain 1, but it delivers the current itself."],
       ["What happens to an op-amp without feedback?", "The output goes to one of the supplies: a comparator."],
-    ], "opamp"),
+    ], "opamp opsummer slew"),
     topic("Frequency response", "bode lowpass highpass bandpass gbw stepRC", "rclow crhigh opint", [
       ["Cut-off frequency", t`f_c = \frac{1}{2\pi R C}`, "R as seen by the capacitor"],
       ["Low-pass", t`H(j\omega) = \frac{1}{1 + j\,\omega/\omega_c}`, ""],
@@ -386,7 +386,7 @@ export const COURSES = [
       ["Which capacitors limit the low frequencies of an amplifier?", "The coupling and bypass capacitors."],
       ["And the high ones?", "Those inside of the transistors, made larger by the Miller effect."],
       ["What is the phase of a low-pass at its cut-off?", "\u221245\u00b0."],
-    ], "filter"),
+    ], "filter corner miller rcstep"),
   ] },
 
   { id: "MATH1052", n: "Multivariate Calculus and ODEs", topics: [
@@ -402,7 +402,7 @@ export const COURSES = [
       ["What is the first step for a linear first-order ODE?", "Bring it to the form y\u2032 + p(x) y = q(x)."],
       ["How does the error of Euler's method change with half the step?", "It is about halved."],
       ["What may get lost when you separate the variables?", "Constant solutions, because you divide by g(y)."],
-    ], "separable linear euler"),
+    ], "separable linear euler stability cooling"),
     topic("Second-order ODEs", "damping springmass", "", [
       ["Characteristic equation", t`a y'' + b y' + c y = 0 \ \Rightarrow\ a\lambda^2 + b\lambda + c = 0`, ""],
       ["Two real roots", t`y = C_1 e^{\lambda_1 x} + C_2 e^{\lambda_2 x}`, ""],
@@ -415,7 +415,7 @@ export const COURSES = [
       ["Your guess for y\u209a is already in y\u2095. What do you do?", "Multiply it by x."],
       ["Which guess fits a right side of 3 cos 2x?", "A cos 2x + B sin 2x."],
       ["How many conditions fix a solution of a second-order ODE?", "Two."],
-    ], "secondorder"),
+    ], "secondorder ivp2 particular damped"),
     topic("Functions, conics, surfaces", "circleeq ellipseeq parabolaeq hyperbolaeq axes3 planes parab parabdown saddle cone sphere ellipsoid cylin hyper1 hyper2 section cbowl celli csaddle cplane", "", [
       ["Ellipse", t`\frac{(x-h)^2}{a^2} + \frac{(y-k)^2}{b^2} = 1, \qquad c^2 = a^2 - b^2`, "foci at distance c from the centre, a > b"],
       ["Hyperbola", t`\frac{(x-h)^2}{a^2} - \frac{(y-k)^2}{b^2} = 1, \qquad y - k = \pm\frac{b}{a}(x - h)`, "with its asymptotes"],
@@ -428,7 +428,7 @@ export const COURSES = [
       ["What does it mean if contours are close together?", "The surface is steep there."],
       ["Which surface is z = x\u00b2 \u2212 y\u00b2?", "A saddle (hyperbolic paraboloid)."],
       ["Which cross-sections does z = x\u00b2 + y\u00b2 have for fixed x?", "Parabolas."],
-    ], "conic"),
+    ], "conic planept"),
     topic("Limits and continuity", "polar", "", [
       ["Limit", t`\lim_{(x,y)\to(a,b)} f(x,y) = L`, "the same L along every path"],
       ["Polar coordinates", t`x = r\cos\theta, \quad y = r\sin\theta, \quad r \to 0`, "for limits at the origin"],
@@ -437,7 +437,7 @@ export const COURSES = [
       ["How do you show that a limit does not exist?", "Find two paths with different values."],
       ["Do equal values along all straight lines prove that a limit exists?", "No, a curve such as y = x\u00b2 can still give another value."],
       ["When is f continuous at (a, b)?", "When the limit there equals f(a, b)."],
-    ]),
+    ], "limit"),
     topic("Partial derivatives, tangent planes", "tangent section", "", [
       ["Partial derivative", t`f_x(a,b) = \lim_{h \to 0} \frac{f(a+h, b) - f(a,b)}{h}`, "y is held constant"],
       ["Tangent plane", t`z = f(a,b) + f_x(a,b)(x-a) + f_y(a,b)(y-b)`, ""],
@@ -448,7 +448,7 @@ export const COURSES = [
       ["What does f\u2093(a, b) mean on the surface?", "The slope in the direction of x at that point."],
       ["What is the linear approximation good for?", "Values of f near (a, b)."],
       ["A normal vector of the graph z = f(x, y)?", "\u27e8f\u2093, f\u1d67, \u22121\u27e9."],
-    ], "tangent"),
+    ], "tangent linapprox chainr"),
     topic("Gradient, directional derivatives", "gradlevel dirder cbowl", "", [
       ["Gradient", t`\nabla f = \left\langle \frac{\partial f}{\partial x}, \frac{\partial f}{\partial y} \right\rangle`, ""],
       ["Directional derivative", t`D_{\hat{u}} f = \nabla f \cdot \hat{u} = |\nabla f| \cos\theta`, "\u00fb must have length 1"],
@@ -458,7 +458,7 @@ export const COURSES = [
       ["In which directions does f not change at first?", "At right angles to \u2207f, along the level curve."],
       ["What do you have to do with a direction vector first?", "Make its length 1."],
       ["In which direction does f fall fastest?", "\u2212\u2207f."],
-    ], "gradient"),
+    ], "gradient steepest"),
     topic("Maxima, minima, Lagrange", "critical lagrange saddle", "", [
       ["Critical points", t`\nabla f = \vec{0}`, "or where it does not exist"],
       ["Second derivative test", t`D = f_{xx} f_{yy} - f_{xy}^2`, "D > 0 and f\u2093\u2093 > 0: minimum; D > 0 and f\u2093\u2093 < 0: maximum; D < 0: saddle"],
@@ -469,7 +469,7 @@ export const COURSES = [
       ["What does D = 0 mean?", "The test says nothing."],
       ["Where can a continuous function on a closed region have its maximum?", "At critical points inside, or on the edge."],
       ["What does Lagrange's condition mean in a picture?", "The level curve of f touches the constraint."],
-    ], "critical lagrange"),
+    ], "critical lagrange taylor2"),
     topic("Curves and arclength", "helix curvetan unitcircle region1", "", [
       ["Velocity and speed", t`\vec{v} = \vec{r}\,'(t), \qquad |\vec{v}| = \sqrt{\dot{x}^2 + \dot{y}^2 + \dot{z}^2}`, ""],
       ["Arclength", t`L = \int_a^b |\vec{r}\,'(t)|\,dt`, ""],
@@ -490,7 +490,7 @@ export const COURSES = [
       ["Is \u27e8\u2212y, x\u27e9 conservative?", "No: \u2202P/\u2202y = \u22121, but \u2202Q/\u2202x = 1."],
       ["What happens to a line integral if you go the other way?", "It changes its sign."],
       ["How do you find a potential?", "Integrate P in x, compare the y-derivative with Q, and find the rest."],
-    ], "potential"),
+    ], "potential lineintd conserv"),
   ] },
 ];
 

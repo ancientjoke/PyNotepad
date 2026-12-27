@@ -64,7 +64,7 @@ async function addMenu(app, anchor, doc) {
   const id = doc.meta.id, group = groupOf(id), docs = (await app.allNotes()).filter((d) => !d.deleted && !d.exam && !group.includes(d.id)).sort((a, b) => b.modified - a.modified);
   const open = (other) => { join(id, other); return app.switchTo(other); }, fresh = (kind) => async () => open(await app.makeNote(kind, doc.meta.folder));
   menu(anchor, [
-    { icon: "board", label: "New Whiteboard", action: fresh("board") }, { icon: "notebook", label: "New Notebook", action: fresh("notebook") }, { icon: "code", label: "New Code", action: fresh("code") },
+    { icon: "board", label: "New Whiteboard", action: fresh("board") }, { icon: "notebook", label: "New Notebook", action: fresh("notebook") },
     docs.length > 0 && "-", ...docs.slice(0, 6).map((d) => ({ icon: d.kind, label: d.title, action: () => open(d.id) })),
     docs.length > 6 && { icon: "search", label: "Another Note...", action: async () => { const chosen = await app.chooseDocument("Which note?", (d) => !d.exam && !group.includes(d.id)); if (chosen?.id) open(chosen.id); } },
   ]);

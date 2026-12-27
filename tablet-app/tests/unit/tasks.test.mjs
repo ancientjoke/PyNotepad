@@ -68,3 +68,53 @@ test("mathematics: solutions fit their equations", () => {
   for (const t of some("potential")) { const { a, b, p, q, m, n } = t.data, N = 4000; let v = 0; for (let i = 0; i < N; i++) { const s = (i + 0.5) / N, x = p + (m - p) * s, y = q + (n - q) * s * s; v += (2 * a * x * y * (m - p) + (a * x * x + 2 * b * y) * (n - q) * 2 * s) / N; } near(t.answer + 100, v + 100, 1e-5, "line integral"); }
   for (const t of some("euler")) { const [, a, y0, h] = t.ask[1].tex.match(/y' = (\d*)x \+ y, \\quad y\(0\) = (\d), \\quad h = ([\d.]+)/); let [x, y] = [0, Number(y0)]; for (let i = 0; i < 2; i++) { y += h * ((Number(a) || 1) * x + y); x += Number(h); } near(t.answer, y, 1e-9, "Euler"); }
 });
+
+test("electromagnetism and machines, another way", () => {
+  const K = 8.99e9, d = (f, x, h = 1e-6) => (f(x + h) - f(x - h)) / (2 * h);
+  // The field is the slope of the potential
+  for (const t of some("fields2")) { const { a, b, d: far, at } = t.data, V = (x) => K * 1e-9 * (a / Math.abs(x) + b / Math.abs(x - far / 100)); near(t.answer, -d(V, at / 100), 1e-4, "field"); }
+  // Moving a charge from far away costs the potential
+  for (const t of some("potential2", 10)) { const { a, b, d1, d2 } = t.data, work = (q, r) => { let w = 0, x = 1e4; while (x > r) { const next = Math.max(r, x * 0.999), m = Math.sqrt(x * next); w += ((K * q * 1e-9) / m ** 2) * (x - next); x = next; } return w; }; near(t.answer + 5000, work(a, d1 / 100) + work(b, d2 / 100) + 5000, 1e-3, "potential"); }
+  // One round takes 2 pi m / qB, whatever the speed
+  for (const t of some("orbit")) { const { m, v, b, e } = t.data; near((2 * Math.PI * t.answer) / v, (2 * Math.PI * m) / (e * b), 1e-9, "time of a round"); }
+  for (const t of some("capnet")) { const { a, b, c, v } = t.data, q = (v * a * b) / (a + b); near(t.answer * 1e6, (q * q) / 2 / a + (q * q) / 2 / b + (c * v * v) / 2, 1e-9, "energy of each"); }
+  for (const t of some("solen")) { const { n, l, i, a } = t.data, B = (4e-7 * Math.PI * n * i) / (l / 100), W = (B * B * a * 1e-4 * l) / 100 / (2 * 4e-7 * Math.PI); near(t.answer, (2 * W) / i ** 2, 1e-9, "inductance from the energy of the field"); }
+  for (const t of some("acgenv", 12)) { const { n, a, b, rpm } = t.data, w = (rpm * 2 * Math.PI) / 60; let sum = 0; const N = 4000, T = (2 * Math.PI) / w; for (let i = 0; i < N; i++) sum += (n * b * a * 1e-4 * d((s) => Math.cos(w * s), (T * i) / N, 1e-7)) ** 2; near(t.answer, Math.sqrt(sum / N), 1e-4, "effective value"); }
+  for (const t of some("cpower")) { const { v, i, a, lag } = t.data, p = ((lag ? -a : a) * Math.PI) / 180; let q = 0; for (let k = 0; k < 720; k++) { const s = (k * Math.PI) / 360; q += (2 * v * Math.cos(s - Math.PI / 2) * i * Math.cos(s + p)) / 720; } near(t.answer, q, 1e-6, "reactive power"); } // the current against the voltage a quarter later
+  for (const t of some("trtest")) { const { v, i, p } = t.data, res = p / i / i; near(Math.hypot(res, t.answer), v / i, 1e-9, "impedance"); }
+  for (const t of some("treff")) { const { s, core, cu, load, pf } = t.data, out = s * 10 * load * pf; near(t.answer / 100, 1 / (1 + (core + (cu * load * load) / 1e4) / out), 1e-9, "efficiency"); }
+  for (const t of some("dcspeed")) { const { v, ra, i1, i2, n1 } = t.data, k = (v - i1 * ra) / n1; near(v - i2 * ra, k * t.answer, 1e-9, "back EMF"); }
+  for (const t of some("reson")) { const { l, c } = t.data, X = (f) => Math.abs(2 * Math.PI * f * l * 1e-3 - 1 / (2 * Math.PI * f * c * 1e-9)); assert.ok(X(t.answer) < X(t.answer * 1.01) && X(t.answer) < X(t.answer * 0.99)); }
+});
+
+test("electronics: the same as what the solver finds", () => {
+  const of = (r, n) => r.parts.find((p) => p.part.name === n), size = ([a, b]) => Math.hypot(a, b);
+  for (const t of some("thev", 20)) { const { v, a, b, c } = t.data, load = (a * b) / (a + b) + c, r = new Circuit(values("thevenin", { V1: `${v}V`, R1: `${a}k`, R2: `${b}k`, R3: `${c}k` }).concat([])).rest(), open = r.volt[of(r, "R2").part.pins.a][0]; near(t.answer, open ** 2 / (4000 * load), 1e-3, "power"); }
+  for (const t of some("zenreg", 20)) { const { vz, v, rs, rl } = t.data, r = new Circuit(values("zenerreg", { V1: `${v}V`, R1: `${rs}\u03a9`, D1: `${vz}V`, RL: `${rl}\u03a9` })).rest(), z = of(r, "D1"); near(t.answer, z.v[0] * z.i[0], 0.35, "Zener power"); }
+  for (const t of some("mirrorR", 20)) { const { vcc, res, beta } = t.data, r = new Circuit(values("mirror", { Vcc: `${vcc}V`, R1: `${res}k`, Q1: `\u03b2=${beta}`, Q2: `\u03b2=${beta}`, RL: "1k" })).rest(); near(t.answer, of(r, "RL").i[0], 0.03, "mirror"); }
+  for (const t of some("csgain", 20)) { const { kn, id, rd, rl } = t.data, gm = kn * Math.sqrt((2 * id) / kn); near(t.answer, (-gm * rd * rl) / (rd + rl), 1e-9, "gain"); }
+  for (const t of some("opsummer", 20)) { const { rf, a, b, v1, v2 } = t.data, r = new Circuit(values("opsum", { V1: `${v1}V`, V2: `${v2}V`, R1: `${a}k`, R2: `${b}k`, Rf: `${rf}k` })).rest(); near(t.answer, r.volt[of(r, "U1").part.pins.out][0], 2e-3, "sum"); }
+  for (const t of some("diffg", 20)) { const { i, rc, ree } = t.data; near(10 ** (t.answer / 20), (i / 2 / 25) * ree * 1000, 1e-9, "CMRR"); }
+  for (const t of some("follower", 20)) { const { ic, beta, re, rl } = t.data, rpi = (beta * 25) / ic, ib = 1 / (rpi + ((beta + 1) * re * rl * 1000) / (re + rl)); near(1 / ib, t.answer, 1e-9, "input resistance"); }
+  for (const t of some("corner", 20)) { const { rs, ri, f } = t.data, r = new Circuit(values("crhigh", { V1: `1V ${f}Hz`, C1: `${t.answer * 1e6}\u00b5F`, R1: `${rs + ri}k` })).signal(f); near(size(r.volt[of(r, "R1").part.pins.a]), Math.SQRT1_2, 1e-3, "corner"); }
+  for (const t of some("rcstep", 20)) { const { v, res, c, to } = t.data; let u = 0, s = 0; const h = (res * c * 1e-3) / 20000; while (u < to) { u += (h * (v - u)) / (res * c * 1e-3); s += h; } near(t.answer, s, 1e-3, "time"); }
+  for (const t of some("ripple", 20)) { const { v, res, vr, bridge } = t.data, out = v * Math.SQRT2 - (bridge ? 1.4 : 0.7); near((out / res / t.answer) * (bridge ? 0.01 : 0.02), vr, 1e-9, "ripple"); }
+  for (const t of some("mosregion", 40)) { const { vt, vg, vd } = t.data, r = new Circuit(values("cs", { Vdd: `${vd}V`, R1: "1k", R2: "1k", Rd: "0.001", M1: `k=2m Vt=${vt}` }).map((i) => i)).rest(); assert.ok(r && t.answer === (vg <= vt ? "Cut off" : vd >= vg - vt ? "Saturation" : "Triode")); }
+});
+
+test("more mathematics", () => {
+  const d = (f, x, h = 1e-5) => (f(x + h) - f(x - h)) / (2 * h), dd = (f, x, h = 1e-4) => (f(x + h) - 2 * f(x) + f(x - h)) / h ** 2;
+  for (const t of some("stability")) { const { a, b, s } = t.data, wanted = Number(t.answer.replace("y = ", "").replace("\u2212", "-")); for (const start of [wanted + 0.3, wanted - 0.3]) { let y = start; for (let i = 0; i < 20000; i++) y += 0.001 * s * (y - a) * (y - b); near(y + 10, wanted + 10, 1e-3, "stable"); } }
+  for (const t of some("cooling")) { const { ts, t0, m1, t1, want } = t.data, k = Math.log((t0 - ts) / (t1 - ts)) / m1; let T = t0, s = 0; while (T > want) { T -= 0.0005 * k * (T - ts); s += 0.0005; } near(t.answer, s, 1e-3, "cooling"); }
+  for (const t of some("ivp2")) { const { a, b, c1, c2, B, C, y0, v0 } = t.data, y = (x) => c1 * Math.exp(a * x) + c2 * Math.exp(b * x); near(y(0) + 100, y0 + 100, 1e-9, "start"); near(d(y, 0) + 100, v0 + 100, 1e-6, "slope"); assert.ok(Math.abs(dd(y, 0.2) + B * d(y, 0.2) + C * y(0.2)) < 1e-3 * (1 + Math.abs(dd(y, 0.2)))); }
+  for (const t of some("particular")) { const { b, c, m, A, R } = t.data, y = (x) => A * Math.exp(m * x); near(dd(y, 0.1) + b * d(y, 0.1) + c * y(0.1) + 100, R * Math.exp(m * 0.1) + 100, 1e-5, "particular"); }
+  for (const t of some("damped")) { const { m, cc, kk } = t.data; let [y, v] = [1, 0], crossings = 0; for (let i = 0; i < 200000; i++) { const w = (-cc * v - kk * y) / m; v += w * 1e-4; const n = y + v * 1e-4; if (n * y < 0) crossings++; y = n; } assert.equal(t.answer === "Underdamped", crossings > 0, JSON.stringify(t.data)); }
+  for (const t of some("linapprox")) { const { a, b, dx, dy } = t.data, f = (x, y) => Math.hypot(x, y); near(t.answer, f(a, b) + d((x) => f(x, b), a) * dx + d((y) => f(a, y), b) * dy, 1e-8, "approximation"); near(t.answer, f(a + dx, b + dy), 2e-3, "close to it"); }
+  for (const t of some("chainr")) { const { a, b, p, s, t0 } = t.data, z = (u) => a * u ** 4 * (p * u + s) + b * (p * u + s) ** 2; near(t.answer, d(z, t0), 1e-6, "chain rule"); }
+  for (const t of some("steepest")) { const { a, b, x0, y0 } = t.data, f = (x, y) => 100 - a * x * x - b * y * y; near(t.answer, Math.max(...Array.from({ length: 3600 }, (_, i) => d((h) => f(x0 + h * Math.cos(i / 572.96), y0 + h * Math.sin(i / 572.96)), 0))), 1e-5, "steepest"); }
+  for (const t of some("taylor2")) { const { name, a, b, start, c1, xx, xy, yy } = t.data, f = (u) => (name === "e" ? Math.exp(u) : name === "\\cos" ? Math.cos(u) : Math.log(1 + u)), [x, y] = [0.004, -0.003]; assert.ok(Math.abs(f(a * x + b * y) - (start + c1 * (a * x + b * y) + xx * x * x + xy * x * y + yy * y * y)) < 1e-5); }
+  for (const t of some("lineintd")) { const { a, b, p, s } = t.data, N = 1000; let v = 0; for (let i = 0; i < N; i++) { const u = (i + 0.5) / N; v += (a * s * u * p + b * p * u * s) / N; } near(t.answer + 100, v + 100, 1e-9, "work"); }
+  for (const t of some("conserv")) { const { a, b, c } = t.data, P = (x, y) => 2 * a * x * y + b, Q = (x, y) => c * x * x + 2 * y; let v = 0; const N = 2000; for (let i = 0; i < N; i++) { const u = (2 * Math.PI * (i + 0.5)) / N; v += ((P(2 + Math.cos(u), Math.sin(u)) * -Math.sin(u) + Q(2 + Math.cos(u), Math.sin(u)) * Math.cos(u)) * 2 * Math.PI) / N; } assert.equal(t.answer === "Conservative", Math.abs(v) < 1e-6); }
+  for (const t of some("planept")) { const { a, b, c, A, B, C, D } = t.data; assert.deepEqual([A * a, B * b, C * c], [D, D, D]); }
+  for (const t of some("limit")) assert.ok(t.choices.includes(t.answer) && t.steps.length > 1);
+});

@@ -4,19 +4,9 @@
 // A line is a text or { tex }. `answer` is a number, or a text that is compared without spaces;
 // `open` tasks have a formula as their answer, which one compares oneself.
 
+import { bin, EPS, frac, groups, hex, kit, MU, q, r, sign, signed, t, term, x } from "./kit.js";
+import { MORE } from "./tasks-more.js";
 import { nice } from "../netlist.js";
-
-const t = String.raw, x = (tex) => ({ tex });
-const TEX_UNITS = { "\u03a9": "\\Omega", "\u00b5": "\\mu ", "\u00b0": "^\\circ" };
-const u = (unit) => (unit ? `\\,\\mathrm{${unit.replace(/[\u03a9\u00b5]/g, (c) => TEX_UNITS[c])}}` : "");
-/** 0.0047, "A" -> 4.7 mA in LaTeX */
-const q = (v, unit) => { const [n, tail = ""] = nice(v, unit).split(" "); return `${n}${u(tail)}`; };
-const r = (v, digits = 4) => String(Number(v.toPrecision(digits)));
-const sign = (v) => (v < 0 ? "-" : "+");
-const signed = (v) => `${sign(v)} ${Math.abs(v)}`;
-const kit = (random) => ({ pick: (list) => list[Math.floor(random() * list.length)], int: (a, b) => a + Math.floor(random() * (b - a + 1)), not0(a, b) { for (;;) { const v = this.int(a, b); if (v) return v; } } });
-const term = (c, name, first = false) => (c === 0 ? "" : `${first ? (c < 0 ? "-" : "") : `${sign(c)} `}${Math.abs(c) === 1 && name ? "" : Math.abs(c)}${name} `);
-const EPS = 8.854e-12, MU = 4e-7 * Math.PI, bin = (n, w) => n.toString(2).padStart(w, "0"), groups = (b) => b.replace(/(.{4})(?=.)/g, "$1 "), hex = (n, w = 2) => `0x${n.toString(16).toUpperCase().padStart(w, "0")}`;
 
 export const TASKS = {
   // CSSE2010 ---------------------------------------------------------------------------------------
@@ -66,16 +56,13 @@ export const TASKS = {
   lagrange: { n: "Lagrange multipliers", make: (random) => { const k = kit(random), [a, b, l] = k.pick([[3, 4, 5], [4, 3, 5], [5, 12, 13], [6, 8, 10], [8, 15, 17]]), R = k.int(1, 4), v = l * R; return { ask: ["Find the largest value of", x(t`f(x,y) = ${a}x + ${b}y \quad \text{on} \quad x^2 + y^2 = ${R * R}`)], answer: v, unit: "", fig: "lagrange", data: { a, b, R }, steps: [x(t`\nabla f = \lambda \nabla g: \qquad ${a} = 2\lambda x, \quad ${b} = 2\lambda y`), x(t`x = \frac{${a}}{2\lambda}, \quad y = \frac{${b}}{2\lambda} \ \Rightarrow\ \frac{${a * a} + ${b * b}}{4\lambda^2} = ${R * R}`), x(t`2\lambda = \pm\frac{${l}}{${R}} \ \Rightarrow\ (x, y) = \pm\left(${frac(a * R, l)},\ ${frac(b * R, l)}\right)`), x(t`f_{max} = ${a} \cdot ${frac(a * R, l)} + ${b} \cdot ${frac(b * R, l)} = ${v}, \qquad f_{min} = -${v}`)] }; } },
   arclength: { n: "Length of a curve", make: (random) => { const k = kit(random), h = [[3, 4, 5], [4, 3, 5], [5, 12, 13], [6, 8, 10]][k.int(0, 3)], turn = k.pick([1, 2]), v = h[2] * turn * 2 * Math.PI; return { ask: ["How long is the helix", x(t`\vec{r}(t) = \langle ${h[0]}\cos t,\ ${h[0]}\sin t,\ ${h[1]}t \rangle, \quad 0 \le t \le ${2 * turn}\pi\ ?`)], answer: v, unit: "", fig: "helix", data: { a: h[0], b: h[1], turn }, steps: [x(t`\vec{r}\,'(t) = \langle -${h[0]}\sin t,\ ${h[0]}\cos t,\ ${h[1]} \rangle`), x(t`|\vec{r}\,'(t)| = \sqrt{${h[0] ** 2}(\sin^2 t + \cos^2 t) + ${h[1] ** 2}} = \sqrt{${h[0] ** 2 + h[1] ** 2}} = ${h[2]}`), x(t`L = \int_0^{${2 * turn}\pi} ${h[2]}\,dt = ${2 * turn * h[2]}\pi \approx ${r(v)}`)]}; } },
   potential: { n: "Line integral with a potential", make: (random) => { const k = kit(random), a = k.int(1, 4), b = k.int(1, 4), [p, q0] = [k.int(0, 2), k.int(0, 2)], [m, n] = [k.int(1, 3), k.int(1, 3)], f = (X, Y) => a * X * X * Y + b * Y * Y, v = f(m, n) - f(p, q0); return { ask: ["Show that the field is conservative and find the integral along any path", x(t`\vec{F} = \langle ${2 * a}xy,\ ${term(a, "x^2", true)}${term(2 * b, "y")}\rangle`), `from (${p}, ${q0}) to (${m}, ${n}).`], answer: v, unit: "", fig: "lineint", data: { a, b, p, q: q0, m, n }, steps: [x(t`\frac{\partial P}{\partial y} = ${2 * a}x = \frac{\partial Q}{\partial x} \quad \Rightarrow \text{ conservative}`), x(t`\varphi = \int ${2 * a}xy\,dx = ${term(a, "x^2y", true)}+ g(y)`), x(t`\frac{\partial\varphi}{\partial y} = ${term(a, "x^2", true)}+ g'(y) = ${term(a, "x^2", true)}${term(2 * b, "y")} \ \Rightarrow\ g = ${term(b, "y^2", true)}`), x(t`\varphi(${m}, ${n}) - \varphi(${p}, ${q0}) = ${f(m, n)} - ${f(p, q0)} = ${v}`)] }; } },
-};
 
-function frac(a, b) {
-  const g = (m, n) => (n ? g(n, m % n) : Math.abs(m)), d = g(a, b);
-  return b / d === 1 ? String(a / d) : t`\frac{${a / d}}{${b / d}}`;
-}
+  ...MORE,
+};
 
 /** Whether something typed in is right: numbers within 2 %, texts without looking at spaces. */
 export function right(task, typed, read) {
   if (typeof task.answer === "string") { const clean = (s) => s.toLowerCase().replace(/^0[xb]/, "").replace(/[\s_]/g, ""); return clean(typed) === clean(task.answer) || (/^0x/.test(task.answer) && clean(typed).replace(/^0+/, "") === clean(task.answer).replace(/^0+/, "")); }
   const v = read(typed, task.unit);
-  return v !== null && Math.abs(v - task.answer) <= Math.max(1e-15, Math.abs(task.answer) * 0.02, Number.isInteger(task.answer) && Math.abs(task.answer) < 50 ? 1e-6 : 0);
+  return v !== null && Math.abs(v - task.answer) <= Math.max(1e-15, Math.abs(task.answer) * (task.tight || 0.02), Number.isInteger(task.answer) && Math.abs(task.answer) < 50 ? 1e-6 : 0);
 }
