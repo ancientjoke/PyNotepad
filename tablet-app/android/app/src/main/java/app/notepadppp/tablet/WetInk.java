@@ -53,7 +53,7 @@ class WetInk extends View {
 
         @Override
         public PointerIcon onResolvePointerIcon(MotionEvent event, int index) {
-            int tool = event.getToolType(index);
+            int tool = index >= 0 && index < event.getPointerCount() ? event.getToolType(index) : MotionEvent.TOOL_TYPE_UNKNOWN;
             if (!pointer && (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)) return PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL);
             return super.onResolvePointerIcon(event, index);
         }
