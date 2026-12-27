@@ -638,7 +638,7 @@ export class Editor {
     on("pointerdown", (e) => this.down(e));
     on("pointermove", (e) => this.move(e));
     on("pointerrawupdate", (e) => this.rawMove(e));
-    on("pointerleave", () => { this.hideCursor(); if (this.tool === "stamp" && !this.action) this.ghost(null); });
+    on("pointerleave", () => { this.hideCursor(); if (this.tool === "stamp" && this.stamp && !this.action) this.ghost(null); });
     on("pointerup", (e) => this.up(e));
     on("pointercancel", (e) => this.up(e, true));
     on("wheel", (e) => this.wheel(e));
@@ -716,7 +716,7 @@ export class Editor {
       this.host.classList.toggle("no-pointer", !settings.penCursor);
       if (!settings.penCursor) return this.hideCursor();
     } else if (!pointer) this.host.classList.remove("no-pointer");
-    if (!pointer && this.doc && this.tool === "stamp" && event.pointerType !== "touch" && !this.action) return this.ghost(event);
+    if (!pointer && this.doc && this.tool === "stamp" && this.stamp && event.pointerType !== "touch" && !this.action) return this.ghost(event);
     if (!pointer && this.doc && event.pointerType === "pen") return this.showCursor(...this.position(event), this.toolFor(event));
     if (!pointer || !this.doc) return;
     const [x, y] = this.position(event);
@@ -1233,6 +1233,7 @@ export class Editor {
    * and on empty paper it is a wire again, or the chosen part.
    */
   startPart(tool, id, x, y, place) {
+    if (tool === "stamp" && !this.stamp) tool = "wire"; // no part is chosen: then it is a wire
     const items = this.doc.itemsOn(place.page), joint = jointNear(items, place.x, place.y, tool === "stamp" ? this.grasp * 0.6 : this.grasp), base = { id, live: true, page: place.page, items, start: [x, y] };
     const chosen = this.selected();
     const through = tool === "stamp" && twoPins(this.stamp), on = this.partAt(x, y), body = on && !on.lock && isPart(on) && on.t === "fig" && joint?.kind !== "pin" && on.fig !== "node" ? on : null;

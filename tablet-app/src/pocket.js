@@ -123,7 +123,7 @@ export function pocket(insert, others) {
       for (const type of ["pointerup", "pointercancel", "pointerleave"]) key.addEventListener(type, () => { key.classList.remove("down"); clearTimeout(timer); clearInterval(timer); });
       // The keyboard and programs that read the screen use clicks
       key.addEventListener("click", () => { if (key.taken) key.taken = false; else go(); });
-      const text = legend && h("span", { class: `legend ${PICTURES[legend] ? "drawn" : ""} ${legend === "OFF" ? "offmark" : ""} ${/^[exyzi\u03c0]$/.test(legend) ? "letter" : ""}`, "aria-hidden": "true", style: { left: `calc(var(--u) * ${x - (/large/.test(cls) ? 48 : 42)})`, top: `calc(var(--u) * ${y - (/large/.test(cls) ? 51 : 42)})` } }, PICTURES[legend] ? picture(legend) : legend);
+      const text = legend && h("span", { class: `legend ${PICTURES[legend] ? "drawn" : ""} ${legend === "OFF" ? "offmark" : ""} ${/^[exyzi\u03c0]$/.test(legend) ? "letter" : ""}`, "aria-hidden": "true", style: { left: `calc(var(--u) * ${x - (/large/.test(cls) ? 48 : legend === "list" ? 57 : 42)})`, top: `calc(var(--u) * ${y - (/large/.test(cls) ? 51 : legend === "list" ? 26 : 42)})` } }, PICTURES[legend] ? picture(legend) : legend);
       return [text, key].filter(Boolean);
     };
     const titles = [["ON", 91, 300], ["HOME", 194, 300], ["SETTINGS", 91, 389], ["SHIFT", 91, 499, "blue"], ["VARIABLE", 194, 499], ["FUNCTION", 297, 499], ["CATALOG", 503, 499], ["TOOLS", 606, 499]].map(([t, x, y, c = ""]) => h("span", { class: `title ${c}`, "aria-hidden": "true", style: { left: `calc(var(--u) * ${x})`, top: `calc(var(--u) * ${y})` } }, t));

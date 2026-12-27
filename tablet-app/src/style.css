@@ -461,7 +461,7 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .pocket .lcd-frame { position: absolute; left: calc(var(--u) * 50); top: calc(var(--u) * 22); width: calc(var(--u) * 597); height: calc(var(--u) * 246); border-radius: calc(var(--u) * 16); background: #1f2022; box-shadow: inset 0 0 calc(var(--u) * 8) #000, 0 1px 0 #ffffff12; }
 .pocket .lcd { --ink: #10130f; position: absolute; inset: calc(var(--u) * 11) calc(var(--u) * 18); background: #c4cfca; color: var(--ink); border-radius: calc(var(--u) * 7); overflow: hidden; outline: none; display: flex; flex-direction: column; font: calc(var(--u) * 47)/1 Lcd, monospace; box-shadow: inset 0 calc(var(--u) * 3) calc(var(--u) * 8) #0005; }
 .pocket .lcd[data-contrast="1"] { --ink: #6d7672; } .pocket .lcd[data-contrast="2"] { --ink: #3f4743; } .pocket .lcd[data-contrast="4"] { --ink: #050705; } .pocket .lcd[data-contrast="5"] { --ink: #000; -webkit-text-stroke: .4px #000; }
-.pocket .lcd-status { flex: none; height: calc(var(--u) * 23); display: flex; gap: calc(var(--u) * 16); align-items: center; padding: 0 calc(var(--u) * 14) 0 calc(var(--u) * 58); font-size: calc(var(--u) * 24); }
+.pocket .lcd-status { flex: none; box-sizing: border-box; height: calc(var(--u) * 27); padding-top: calc(var(--u) * 4) !important; display: flex; gap: calc(var(--u) * 16); align-items: center; padding: 0 calc(var(--u) * 14) 0 calc(var(--u) * 58); font-size: calc(var(--u) * 24); }
 .pocket .lcd-status b { font-weight: 400; line-height: .85; padding: 0 .15em; }
 .pocket .lcd-status .boxed { box-shadow: 0 0 0 1px currentColor; }
 .pocket .lcd-status .inv { background: var(--ink); color: #c4cfca; margin-left: calc(var(--u) * -44); }

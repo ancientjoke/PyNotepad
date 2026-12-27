@@ -76,7 +76,7 @@ export function insets(rects, area) {
 
 const FLIP = { l: "r", r: "l", c: "c" };
 const flipped = (layout) => Object.fromEntries(ORDER.map((id) => { const b = barOf(layout, id); return [id, { ...layout?.[id], a: FLIP[b.a[0]] + b.a[1], ...(b.x && b.a[0] === "c" ? { x: -b.x } : {}) }]; }));
-const LEFT = { tools: { a: "lm", v: 1, n: 2 }, rail: { a: "rm" } };
+const LEFT = { tools: { a: "lm", v: 1, n: 2 }, rail: { a: "rm" }, parts: { a: "rm" } };
 export const PRESETS = [
   ["classic", "Classic", null],
   ["mirrored", "Mirrored", flipped({})],
