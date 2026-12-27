@@ -272,6 +272,7 @@ input.calc-input { width: 100%; font-size: 20px; text-align: right; flex: none; 
 .figure .round .icon { width: 16px; height: 16px; }
 .starred { position: absolute; left: 6px; top: 5px; color: #ffc53d; font-style: normal; font-size: 13px; pointer-events: none; }
 .tex { display: inline-block; max-width: 100%; }
+.formula-row .tex:empty, .tex-line .tex:empty { min-height: 34px; }
 .tex svg { fill: currentColor; max-width: 100%; display: inline-block; }
 .tex-line { overflow-x: auto; scrollbar-width: none; padding: 5px 0 5px 12px; }
 .formula-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px; }

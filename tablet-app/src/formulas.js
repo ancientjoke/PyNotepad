@@ -19,10 +19,33 @@ function drawn(f, k) {
   return svg;
 }
 
+const set = new Map(), waiting = []; // formulas that were typeset already, and those that are asked for
+let working = false;
+/** Many formulas are typeset bit by bit, so that nothing else has to wait for them. */
+async function work() {
+  if (working) return;
+  working = true;
+  const engine_ = await maths().catch(() => null);
+  let from = performance.now();
+  while (waiting.length) {
+    const { element, tex, display, size } = waiting.shift();
+    try {
+      if (!engine_) throw new Error("not loaded");
+      const f = engine_.typeset(tex, display);
+      if (set.size > 700) set.delete(set.keys().next().value);
+      set.set(`${display}${tex}`, f);
+      element.replaceChildren(drawn(f, size / 16));
+    } catch { element.textContent = tex; }
+    if (performance.now() - from > 9) { await new Promise((resolve) => setTimeout(resolve)); from = performance.now(); }
+  }
+  working = false;
+}
+
 /** An element with a typeset formula. It is empty until the formula is there. */
 export function formula(tex, { size = 17, display = true } = {}) {
-  const element = h("span", { class: "tex", role: "img", "aria-label": tex });
-  maths().then(({ typeset }) => element.replaceChildren(drawn(typeset(tex, display), size / 16)), () => { element.textContent = tex; }).catch(() => { element.textContent = tex; });
+  const element = h("span", { class: "tex", role: "img", "aria-label": tex }), f = set.get(`${display}${tex}`);
+  if (f) element.append(drawn(f, size / 16));
+  else { waiting.push({ element, tex, display, size }); work(); }
   return element;
 }
 
@@ -35,12 +58,13 @@ export async function formulaItem(tex, { size = 20, color = "#1e1e1e", display =
   return { id: uid(), t: "fig", tex, own: { w: f.w, h: f.h, d: f.d, f: f.d, flat: true, ...(f.words.length ? { t: f.words } : {}) }, x: 0, y: 0, w: f.w * k, h: f.h * k, c: color, w0: 1 };
 }
 
-/** Texts, formulas and figures ({ fig }) below each other, as items: for explanations and solutions. */
+/** Texts, formulas, figures ({ fig }) and headings ({ head }) below each other, as items: for explanations and solutions. */
 export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "" } = {}) {
   const items = [];
-  const write = (text, big = false) => { const item = { id: uid(), t: "text", x, y, w: width, h: 0, text, size: big ? size * 1.25 : size, c: color, ...(big ? { b: true } : {}) }; item.h = textHeight(item); items.push(item); y += item.h + 6; };
+  const write = (text, big = false, bold = big) => { const item = { id: uid(), t: "text", x, y, w: width, h: 0, text, size: big ? size * 1.25 : size, c: color, ...(bold ? { b: true } : {}) }; item.h = textHeight(item); items.push(item); y += item.h + 6; };
   if (title) write(title, true);
   for (const line of lines) {
+    if (line.head) { y += 8; write(line.head, false, true); continue; }
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * 0.7) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; continue; }
     if (!line.tex) { write(line.code ?? (line.text ?? line).replace(/(?<![\w\\])([A-Za-z\u0370-\u03ff])_([A-Za-z0-9]{1,5})(?![\w(])/g, "$1$2")); continue; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);

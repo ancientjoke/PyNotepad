@@ -34,7 +34,7 @@ export function lessonPage(entry, use, width) {
   const page = h("article", { class: "lesson" }, h("h2", {}, topic.n), h("div", { class: "lesson-state" }, h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } })), h("small", {}, `${p.known} of ${p.all} cards known`)));
   if (lesson) {
     const put = async (what) => {
-      const parts = { all: ["The idea", ...lesson.idea, "How to go about it", ...lesson.steps.map((s, i) => `${i + 1}.  ${s}`), "Example", ...lesson.ask, ...lesson.working, "What goes wrong often", ...lesson.watch.map((s) => `\u2022  ${s}`)], example: [...lesson.ask, "Working:", ...lesson.working], ask: lesson.ask }[what];
+      const parts = { all: [{ head: "The idea" }, ...lesson.idea, { head: "How to go about it" }, ...lesson.steps.map((s, i) => `${i + 1}.  ${s}`), { head: "Example" }, ...lesson.ask, ...lesson.working, { head: "What goes wrong often" }, ...lesson.watch.map((s) => `\u2022  ${s}`)], example: [...lesson.ask, { head: "Working" }, ...lesson.working], ask: lesson.ask }[what];
       use.put(await sheet(parts, { title: `${course.id}: ${topic.n}`, width: 520, color }));
     };
     page.append(

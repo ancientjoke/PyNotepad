@@ -1,7 +1,5 @@
 // The writing screen: toolbars and one or two documents side by side.
 
-import { catalogue } from "./catalogue.js";
-import { build as buildReady } from "./catalog/ready.js";
 import { askFormula, formulaItem } from "./formulas.js";
 import { Tryout } from "./tryout.js";
 import { isElectric } from "./solver.js";
@@ -57,6 +55,16 @@ const SHORT = [[/\s*\(.*\)/, ""], [/ gate/, ""], [/, (\d) inputs?/, " $1"], [/^O
 /** Names that fit below a small picture. */
 const shortName = (name) => SHORT.reduce((n, [from, to]) => n.replace(from, to), name);
 
+let catalogue = null; // comes when there is time, or when it is asked for
+const loadCatalogue = async () => (catalogue ??= (await import("./catalogue.js")).catalogue);
+/** What fills the window of the catalogue, now or as soon as it is loaded. */
+const catalogueBody = (ws, start) => (body) => {
+  if (catalogue) return catalogue(ws, start)(body);
+  let stop = null, closed = false;
+  loadCatalogue().then(() => { if (!closed) stop = catalogue(ws, start)(body); }, (error) => body.append(h("p", { class: "info" }, `The catalogue could not be loaded: ${error.message}`)));
+  return () => { closed = true; stop?.(); };
+};
+
 export class Workspace {
   constructor(app) {
     this.app = app;
@@ -69,6 +77,8 @@ export class Workspace {
     this.gadgets = h("div", { class: "float corner-br", role: "toolbar", "aria-label": "Windows" });
     this.nexts = h("div", { class: "nexts" });
     this.tryout = new Tryout(this);
+    // A window that is closed by itself switches off its button
+    addEventListener("layers", () => { for (const b of this.root?.querySelectorAll("[data-window]") || []) { const on = isOpen(b.dataset.window); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); } });
     this.parts = h("aside", { class: "float parts-panel", "aria-label": "Parts", hidden: true });
     this.rail = h("aside", { class: "float rail", "aria-label": "Bookmarks" });
     this.map = h("canvas", { class: "float map", width: 320, height: 220, "aria-label": "Overview" });
@@ -195,6 +205,7 @@ export class Workspace {
     else this.addPane(doc);
     this.app.released();
     this.show();
+    if (!catalogue) setTimeout(() => requestIdleCallback(() => loadCatalogue().catch(() => {}), { timeout: 4000 }), 1200);
     const side = settings.sides[doc.meta.id];
     if (side?.open && this.panes.length === 1) store.doc(side.id).then((meta) => { if (meta && !meta.deleted && this.doc === doc && this.panes.length === 1) this.openSide(side.id); });
   }
@@ -1044,7 +1055,7 @@ export class Workspace {
       class: tool === name ? "on" : "", "aria-pressed": String(tool === name),
       ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.theme !== "light" }) } } : {}),
     })), iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)), h("i", { class: "bar-line" }), iconButton(settings.options ? "up" : "down", settings.options ? "Hide Options" : "Show Options", () => { settings.options = !settings.options; }));
-    const gadget = (id, picture, label, action) => iconButton(picture, label, () => { action(); this.showTools(); }, { class: isOpen(id) ? "on" : "", "aria-pressed": String(isOpen(id)) });
+    const gadget = (id, picture, label, action) => iconButton(picture, label, () => { action(); this.showTools(); }, { class: isOpen(id) ? "on" : "", "aria-pressed": String(isOpen(id)), "data-window": id });
     this.gadgets.replaceChildren(gadget("figures", "book", "Catalogue", () => this.openFigures()), gadget("calculator", "calc", "Calculator", () => this.openCalculator()), iconButton("graph", "Graph", () => this.editGraph()), iconButton("element", "My Elements", (e) => this.elements(e.currentTarget)),
       iconButton(this.panes.length > 1 ? "single" : "split", this.panes.length > 1 ? "Close Other Side" : "Side by Side", () => this.split()));
     this.showOptions();
@@ -1102,7 +1113,7 @@ export class Workspace {
 
   openFigures(start = null) {
     const { clientWidth: w, clientHeight: height } = this.stage;
-    toggleWindow("figures", "Catalogue", { w: Math.min(800, w - 40), h: Math.min(height > w ? 920 : 660, height - 130), least: [320, 300], x: this.partsShown && !settings.partsRight ? this.partsLeft + 158 : 16 }, catalogue(this, typeof start === "string" ? start : null), this.stage);
+    toggleWindow("figures", "Catalogue", { w: Math.min(800, w - 40), h: Math.min(height > w ? 920 : 660, height - 130), least: [320, 300], x: this.partsShown && !settings.partsRight ? this.partsLeft + 158 : 16 }, catalogueBody(this, typeof start === "string" ? start : null), this.stage);
   }
 
   /** Course material comes beside the note, at the right page. */
@@ -1135,8 +1146,9 @@ export class Workspace {
   }
 
   /** A ready circuit; `run` tries it out at once. */
-  placeReady(id, run = false) {
-    this.placeItems(buildReady(id, settings.shape.c));
+  async placeReady(id, run = false) {
+    const { build } = await import("./catalog/ready.js");
+    this.placeItems(build(id, settings.shape.c));
     if (!run) return;
     closeWindow("figures");
     if (isOpen("tryout")) closeWindow("tryout");
