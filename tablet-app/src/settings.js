@@ -47,6 +47,7 @@ const DEFAULTS = {
   lasso: "free", // free or box
   tape: { c: "#f2a65a", w: 26, box: false },
   scientific: {}, // calculator: app, settings, variables, data
+  arrows: { Computer: true, Diagram: true }, // wires with an arrow at their end
   partsGroup: "Circuit", partsRight: false, // the parts beside a circuit
   numbered: false, // new parts of circuits get names: R1, R2 ...
 };

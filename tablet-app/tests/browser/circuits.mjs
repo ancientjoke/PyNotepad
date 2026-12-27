@@ -129,7 +129,8 @@ export async function calculator_works_and_writes_on_the_page() {
   assert.ok(Math.abs(moved.x - box.x + 300) < 3 && Math.abs(moved.y - box.y - 50) < 3, JSON.stringify([box, moved]));
   await t.click("Close Calculator");
   await t.click("Calculator");
-  assert.deepEqual(await t.page.locator(".window").boundingBox(), moved);
+  const again = await t.page.locator(".window").boundingBox();
+  assert.ok(again.x === moved.x && again.y >= 8 && again.y + again.height <= 800, "at the same side, and all of it can be seen");
   await done(t);
 }
 
@@ -404,4 +405,41 @@ export async function parts_at_the_side_for_the_other_hand() {
   await t.click("Pen");
   assert.equal(await t.page.locator(".parts-panel").isVisible(), false);
   await done(t);
+}
+
+export async function parts_follow_each_other() {
+  const t = await board({ width: 1366, height: 912, pinned: false });
+  await t.click("Circuit");
+  await t.click("Diagrams");
+  const choose = (name) => t.page.locator(".parts-panel").getByRole("button", { name, exact: true }).click(), kinds = async () => (await t.state()).items.map((i) => i.fig || i.s);
+  await choose("Process");
+  await t.pen([[600, 260], [600, 260]]);
+  await t.click("Next Part Below");
+  assert.deepEqual(await kinds(), ["process", "process", "wire"]);
+  assert.equal((await t.state()).undo, 2, "the part and its line are one step");
+  let [a, b, w] = (await t.state()).items;
+  assert.ok(a.x === b.x && b.y > a.y + a.h && w.a === 1, "in one line, with an arrow");
+  assert.equal(await t.page.getByRole("button", { name: "Next Part Above", exact: true }).count(), 0, "that side is taken");
+  // Pulling at a plus draws a line to where it is let go, and the open end offers what can follow
+  const plus = await t.page.getByRole("button", { name: "Next Part Right", exact: true }).boundingBox(), [x, y] = [plus.x + 14, plus.y + 14];
+  await t.page.mouse.move(x, y); await t.page.mouse.down(); await t.page.mouse.move(x + 60, y, { steps: 4 }); await t.page.mouse.move(x + 180, y + 2, { steps: 6 }); await t.page.mouse.up();
+  await t.wait(80);
+  assert.deepEqual(await kinds(), ["process", "process", "wire", "wire"]);
+  await choose("Decision");
+  await t.click("Next Part Right");
+  assert.deepEqual(await kinds(), ["process", "process", "wire", "wire", "decision"], "the open line goes on into the next part");
+  const [, , , open, next] = (await t.state()).items, end = open.poly.at(-1);
+  assert.ok(Math.abs(end[0] - next.x) < 0.6 && Math.abs(end[1] - next.y - next.h / 2) < 0.6, JSON.stringify([end, next]));
+  // A block that is moved takes its lines along
+  await t.click("Wire");
+  [a, b] = (await t.state()).items;
+  const [px, py] = await t.at(a.x + a.w / 2, a.y + a.h / 2);
+  await t.pen([[px, py], [px + 30, py - 20], [px + 96, py - 60]]);
+  const items = (await t.state()).items, moved = items.find((i) => i.id === a.id), line = items.find((i) => i.id === w.id);
+  assert.notDeepEqual([moved.x, moved.y], [a.x, a.y]);
+  assert.deepEqual(line.poly[0], [moved.x + moved.w / 2, moved.y + moved.h], "still at the middle of its lower side");
+  // Lines of circuits have no arrows
+  await t.click("Circuit");
+  assert.deepEqual(t.errors, []);
+  await t.close();
 }

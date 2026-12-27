@@ -1,6 +1,6 @@
 // A line of mathematics that can be edited as it is written on paper: rows of keys, with
 // fractions, roots and powers that hold rows of their own.
-import { h } from "./ui.js";
+import { h, reveal } from "./ui.js";
 
 /** How many boxes a template has and into which one the pen goes first. */
 const TEMPLATES = { frac: [2, 0], mixed: [3, 0], sqrt: [1, 0], root: [2, 0], pow: [1, 0], e10: [1, 0], abs: [1, 0], rec: [1, 0], logb: [2, 0], sum: [3, 0], prod: [3, 0], int: [3, 0], diff: [2, 0] };
@@ -99,7 +99,7 @@ export class Line {
   draw(host, active = true) {
     const place = (path, at) => (e) => { e.stopPropagation(); this.path = path; this.at = at; host.dispatchEvent(new CustomEvent("caret")); };
     host.replaceChildren(draw(this.row, { path: active ? this.path : null, at: this.at, place, here: [] }));
-    host.querySelector(".caret")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    requestAnimationFrame(() => reveal(host.querySelector(".caret"), host));
   }
 }
 

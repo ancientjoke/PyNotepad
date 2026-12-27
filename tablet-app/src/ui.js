@@ -16,6 +16,14 @@ export function h(tag, props = {}, ...children) {
   return element;
 }
 
+/** Scroll a box so that something in it can be seen. Unlike scrollIntoView, nothing around it moves. */
+export function reveal(element, box) {
+  if (!element || !box) return;
+  const e = element.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (e.top < b.top) box.scrollTop -= b.top - e.top; else if (e.bottom > b.bottom) box.scrollTop += Math.min(e.bottom - b.bottom, e.top - b.top);
+  if (e.left < b.left) box.scrollLeft -= b.left - e.left + 6; else if (e.right > b.right) box.scrollLeft += e.right - b.right + 6;
+}
+
 export const button = (label, action, props = {}) => h("button", { type: "button", onclick: action, ...props }, label);
 
 /** A button with a picture; its name is there for screen readers and as a hint. */

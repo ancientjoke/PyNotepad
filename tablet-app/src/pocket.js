@@ -8,7 +8,7 @@ import { draw, Line, textOf } from "./natural.js";
 import { digitsOf, DISTRIBUTIONS, evaluate, num, oneVariable, parse, regression, REGRESSIONS, RELATIONS, rounded, twoVariable, VARIABLES, verify } from "./scientific.js";
 import { settings } from "./settings.js";
 import { copyText } from "./shell.js";
-import { button, h, iconButton, menu, popover, toast } from "./ui.js";
+import { button, h, iconButton, menu, popover, reveal, toast } from "./ui.js";
 
 const T = (t) => ({ t });
 const START = () => ({
@@ -176,7 +176,7 @@ export function pocket(insert, others) {
       return {
         menu: true, status: false, cls: compact ? "list compact" : "list",
         draw: () => [title && h("div", { class: "heading" }, title), items.map((item, i) => h("button", { type: "button", class: i === sel ? "item sel" : "item", onclick: () => take(i) }, state.option && i < 9 && h("span", { class: "no" }, String(i + 1)), radio && h("span", { class: "radio" }, item[2] ? "\u25c9" : "\u25cb"), h("span", { class: "name" }, Array.isArray(item[0]) ? draw(item[0]) : item[0]), opens(item) && h("span", { class: "more" }, "\u25b6")))],
-        after: () => view.querySelector(".sel")?.scrollIntoView({ block: "nearest" }),
+        after: () => reveal(view.querySelector(".sel"), view),
         key: (k) => {
           if (k === "up") sel = (sel + items.length - 1) % items.length; else if (k === "down") sel = (sel + 1) % items.length; else if (k === "pageup") sel = Math.max(0, sel - 4); else if (k === "pagedown") sel = Math.min(items.length - 1, sel + 4);
           else if (k === "ok" || k === "enter" || k === "right") take(sel); else if (k === "left") pop(); else if (/^[1-9]$/.test(k) && items[k - 1]) take(k - 1); else return false;
@@ -370,7 +370,7 @@ export function pocket(insert, others) {
       return {
         type: true, cls: "form", value: () => Number(fields[sel]?.get()),
         draw: () => [h("div", { class: "heading" }, title), fields.map((f, i) => h("button", { type: "button", class: i === sel ? "item sel" : "item", "aria-label": f.name, onclick: () => { if (line) { try { put(); } catch (e) { return fail(e); } } sel = i; paint(); } }, h("span", { class: "field" }, f.name), ":", i === sel && line ? lineView(line) : h("span", {}, String(f.get()).replace("-", "\u2212")))), h("button", { type: "button", class: sel === fields.length ? "item sel" : "item", onclick: () => { sel = fields.length; try { if (line) put(); execute(); } catch (e) { fail(e); } } }, "Execute")],
-        after: () => view.querySelector(".sel")?.scrollIntoView({ block: "nearest" }),
+        after: () => reveal(view.querySelector(".sel"), view),
         key: (k) => {
           if (line && !["enter", "ok", "up", "down", "clear", "back"].includes(k)) return write(line, k);
           try { if (line && ["enter", "ok", "down"].includes(k)) { put(); return true; } } catch (e) { fail(e); return true; }
@@ -382,7 +382,7 @@ export function pocket(insert, others) {
         },
       };
     };
-    const values = (rows, title) => { let from = 0; return { cls: "values", draw: () => [title && h("div", { class: "heading" }, title), h("div", { class: "pairs" }, rows.flatMap(([n, v]) => [h("span", {}, Array.isArray(n) ? draw(n) : n), h("span", {}, "=", Number.isFinite(v) ? decimalPart(v) : "ERROR")]))], after: () => { view.scrollTop = from; }, key: (k) => { if (["down", "pagedown", "up", "pageup"].includes(k)) { from = Math.max(0, Math.min(view.scrollHeight - view.clientHeight, view.scrollTop + (k.endsWith("down") ? 1 : -1) * view.clientHeight * (k.startsWith("page") ? 0.9 : 0.3))); return true; } if (["ok", "enter"].includes(k)) { pop(); return true; } return false; } }; };
+    const values = (rows, title) => { let from = 0; return { cls: "values", draw: () => [title && h("div", { class: "heading" }, title), h("div", { class: "pairs" }, rows.flatMap(([n, v]) => [h("span", {}, Array.isArray(n) ? draw(n) : n), h("span", {}, "=", Number.isFinite(v) ? decimalPart(v) : "ERROR")]))], after: () => { view.scrollTop = from; }, key: (k) => { if (["down", "pagedown", "up", "pageup"].includes(k)) { from = Math.max(0, Math.min(view.scrollHeight - view.clientHeight, view.scrollTop + (k.endsWith("down") ? 1 : -1) * view.clientHeight * (k.startsWith("page") ? 0.9 : 0.3))); return true; } if (["ok", "enter", "back", "clear"].includes(k)) { stack.pop(); base(); return true; } return false; } }; };
 
     // Statistics -------------------------------------------------------------------------------------------
     const regressions = (then) => list(Object.entries(REGRESSIONS).map(([k, n]) => [n.replaceAll(" ", ""), Object.assign(() => { keep({ stat: { ...state.stat, kind: k } }); return then(); }, { screen: false })]));
@@ -410,7 +410,9 @@ export function pocket(insert, others) {
           if (!many) { const p = kind.find(v); keep({ ans: pack(num(p)) }); return push({ cls: "result", type: true, value: () => p, draw: () => [h("div", { class: "nk" }, name === "Inverse Normal" ? "xInv=" : "p="), h("div", { class: "out" }, decimalPart(p))], key: (k) => { if (["ok", "enter"].includes(k)) { pop(); return true; } return false; } }); }
           state.dist.ps = state.dist.xs.map((x) => { try { return kind.find({ ...v, x: Number(x) }); } catch { return NaN; } });
           keep();
-          pop();
+          stack.pop();
+          top().go?.(0, 0);
+          paint();
         });
       };
       const xs = (name) => { state.dist.ps = null; return grid({ most: 45, stay: false, count: () => state.dist.xs.length, columns: () => [{ name: ["x"], label: "x", get: (r) => state.dist.xs[r] ?? "", set: (r, v) => { state.dist.xs[r] = v; state.dist.ps = null; keep(); } }, { name: "P", get: (r) => state.dist.ps?.[r] ?? "", set: () => {} }], title: () => name, done: () => (state.dist.xs.length ? ask1(name, true) : null), remove: (r) => { state.dist.xs.splice(r, 1); state.dist.ps = null; keep(); }, tools: (me) => [["Edit", screened(() => list([["Insert Row", () => { state.dist.xs.splice(me.at()[0], 0, 0); state.dist.ps = null; keep(); }], ["Delete All", () => { state.dist.xs = []; state.dist.ps = null; keep(); me.go(0, 0); }]]))]] }); };

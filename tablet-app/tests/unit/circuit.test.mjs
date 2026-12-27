@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connect, dots, follow, inline, jointNear, nextName, route, slid, tidy, twoPins, wireOf, within } from "../../src/circuit.js";
+import { connect, dots, follow, guides, inline, jointNear, lined, nextName, nextTo, portsOf, route, sidesOf, slid, tidy, twoPins, wireOf, within } from "../../src/circuit.js";
 import { newFigure, turned } from "../../src/figures.js";
 import { connections } from "../../src/ink.js";
 
@@ -85,4 +85,37 @@ test("a part drawn together with its wires", () => {
   assert.ok(up.part.h > up.part.w && connections(up.part).every(([x]) => x === 0));
   assert.equal(within([[0, 0], [48, 0]], part("res", 0, 0)), null, "no room");
   assert.deepEqual([twoPins(part("res", 0, 0)), twoPins(part("npn", 0, 0)), twoPins(part("gnd", 0, 0)), twoPins(null)], [true, false, false, false]);
+});
+
+test("blocks can be connected all around", () => {
+  const box = part("process", 0, 0), { w, h } = box, near = jointNear([box], w + 5, h / 2 + 3, 14);
+  assert.deepEqual([near.kind, near.x, near.y], ["pin", w, h / 2]);
+  assert.equal(portsOf(box).length, 4);
+  // The wire keeps its place on the edge when the block moves or grows
+  const line = wire("w", [w, h / 2], [w + 60, h / 2], [w + 60, 200]), moved = follow([box, line], new Map([[box.id, { ...box, x: 24, y: 48 }]]));
+  assert.deepEqual(moved.get("w").poly[0], [w + 24, h / 2 + 48]);
+  assert.deepEqual(follow([box, line], new Map([[box.id, { ...box, h: h * 2 }]])).get("w").poly[0], [w, h]);
+});
+
+test("the next part is connected and finds its place", () => {
+  const a = part("process", 0, 0), down = sidesOf(a).find((p) => p[3] === 1), first = nextTo([a], down, part("decision", 0, 0, "b"));
+  assert.ok(first.part.y > a.y + a.h + 20 && Math.abs(first.part.x + first.part.w / 2 - a.w / 2) < 0.6, "below, in one line");
+  assert.deepEqual([first.wire.poly.length, first.wire.poly[0], first.wire.poly[1][1]], [2, [a.w / 2, a.h], first.part.y]);
+  const second = nextTo([a, first.part], down, part("process", 0, 0, "c"));
+  assert.ok(second.part.x !== first.part.x || second.part.y !== first.part.y, "not on top of the first one");
+  assert.ok(square(second.wire.poly));
+  // A resistor goes on in the direction of the other one, a ground hangs down
+  const r = part("res", 0, 0), right = sidesOf(r).find((p) => p[2] === 1), series = nextTo([r], right, part("cap", 0, 0, "c"));
+  assert.deepEqual([connections(series.part)[0][1], series.part.r || 0], [12, 0]);
+  const ground = nextTo([r], right, part("gnd", 0, 0, "g"));
+  assert.ok(!ground.part.r && ground.part.y > 12 && square(ground.wire.poly) && ground.wire.poly.length === 3, JSON.stringify(ground));
+  const gate = part("and2", 0, 0), out = sidesOf(gate).find((p) => p[2] === 1), not = nextTo([gate], out, part("not", 0, 0, "n"));
+  assert.equal(connections(not.part).some(([, y]) => y === out[1]), true, "in one line with the output");
+});
+
+test("blocks come into line", () => {
+  const a = part("process", 0, 0), b = { ...part("process", 7, 200, "b") };
+  assert.equal(lined([a], b).x, 0);
+  assert.equal(guides([a], { ...b, x: 0 })[0][0], "x");
+  assert.equal(lined([a], { ...b, x: 40 }).x, 40);
 });

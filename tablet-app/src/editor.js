@@ -4,7 +4,7 @@ import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, s
 import {
   boundsOf, CALM, paintedBounds, centerPath, connections, eraseFrom, hits, isStroke, moved, opacityOf, penPath, pointsOf, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
 } from "./ink.js";
-import { connect, dots, follow, inline, isPart, isWire, jointNear, nextName, route, segmentAt, slid, tidy, twoPins, wireOf, within } from "./circuit.js";
+import { connect, dots, follow, inline, isPart, isWire, jointNear, guides, isBlock, lined, nextName, nextTo, route, segmentAt, sidesOf, slid, tidy, twoPins, wireOf, within } from "./circuit.js";
 import { knownLines, onPdfPicture } from "./pdf.js";
 import { figure, GRID, newFigure } from "./figures.js";
 import { nativePen } from "./shell.js";
@@ -551,6 +551,7 @@ export class Editor {
     this.tool = tool;
     this.adding = false;
     this.chain = null;
+    if (!["wire", "stamp"].includes(tool)) this.recent = this.loose = null;
     if (tool === "pen" || tool === "marker") this.drawnWith = tool;
     if ((tool === "marker" || tool === "tape") && this.doc) this.doc.pages.slice(Math.max(0, this.currentPage - 1), this.currentPage + 3).forEach((p) => p.pdf && knownLines(p.pdf));
     if (!this.temporary && tool !== "stamp") settings.tool = tool;
@@ -566,7 +567,7 @@ export class Editor {
     on("pointerdown", (e) => this.down(e));
     on("pointermove", (e) => this.move(e));
     on("pointerrawupdate", (e) => this.rawMove(e));
-    on("pointerleave", () => this.hideCursor());
+    on("pointerleave", () => { this.hideCursor(); if (this.tool === "stamp" && !this.action) this.ghost(null); });
     on("pointerup", (e) => this.up(e));
     on("pointercancel", (e) => this.up(e, true));
     on("wheel", (e) => this.wheel(e));
@@ -639,6 +640,7 @@ export class Editor {
   move(event) {
     if (event.pointerType === "pen") this.lastPen = performance.now();
     const pointer = this.pointers.get(event.pointerId);
+    if (!pointer && this.doc && this.tool === "stamp" && event.pointerType !== "touch" && !this.action) return this.ghost(event);
     if (!pointer && this.doc && event.pointerType === "pen") return this.showCursor(...this.position(event), this.toolFor(event));
     if (!pointer || !this.doc) return;
     const [x, y] = this.position(event);
@@ -1150,14 +1152,17 @@ export class Editor {
   startPart(tool, id, x, y, place) {
     const items = this.doc.itemsOn(place.page), joint = jointNear(items, place.x, place.y, tool === "stamp" ? this.grasp * 0.6 : this.grasp), base = { id, live: true, page: place.page, items, start: [x, y] };
     const chosen = this.selected();
-    const through = tool === "stamp" && twoPins(this.stamp);
+    const through = tool === "stamp" && twoPins(this.stamp), on = this.partAt(x, y), body = on && !on.lock && isPart(on) && on.t === "fig" && joint?.kind !== "pin" && on.fig !== "node" ? on : null;
+    this.loose = null;
+    // What is there already is taken, not covered by another part
+    if (tool === "stamp" && body) { this.action = { ...base, type: "shift", item: body, at: [place.x, place.y], piece: 0 }; return; }
     if (tool === "stamp" && (through || joint?.kind !== "pin")) {
       if (chosen.length) this.select([]);
       const near = through && (jointNear(items, place.x, place.y, this.grasp) || { x: Math.round(place.x / GRID) * GRID, y: Math.round(place.y / GRID) * GRID });
       this.action = { ...base, type: "stamp", path: [[place.x, place.y]], from: near && [near.x, near.y], joint: near?.kind };
       return this.drawPart(x, y);
     }
-    const below = joint?.kind === "pin" || joint?.kind === "end" ? null : this.itemAt(x, y);
+    const below = joint?.kind === "pin" || joint?.kind === "end" ? null : this.partAt(x, y);
     if (below && !below.lock && (isPart(below) || (chosen.includes(below) && isWire(below)))) {
       this.action = { ...base, type: "shift", item: below, at: [place.x, place.y], piece: isWire(below) ? segmentAt(below, place.x, place.y) : 0 };
       return;
@@ -1169,14 +1174,14 @@ export class Editor {
 
   /** Where the pen is: on a pin or wire nearby, or on the grid. */
   jointAt(items, place) {
-    const joint = jointNear(items, place.x, place.y, this.grasp);
+    const joint = jointNear(items, place.x, place.y, this.grasp, true);
     return joint || { x: Math.round(place.x / GRID) * GRID, y: Math.round(place.y / GRID) * GRID, kind: null };
   }
 
   drawPart(x, y) {
     const { action } = this, place = this.place(x, y, action.page), p = action.page ? { p: action.page } : {}, far = distance(...action.start, x, y) > 7;
     action.far ||= far;
-    let shown = [], rings = [], hide = null;
+    let shown = [], rings = [], hide = null, lines = [];
     if (action.type === "stamp" && action.from && Math.max(Math.abs(place.x - action.from[0]), Math.abs(place.y - action.from[1])) >= Math.max(this.stamp.w, this.stamp.h) + GRID && this.drawThrough(action, place, p)) {
       shown = [action.item, ...action.wires];
       rings = [[...action.from, Boolean(action.joint)], [action.to.x, action.to.y, Boolean(action.to.kind)]];
@@ -1185,6 +1190,7 @@ export class Editor {
       Object.assign(action, this.stampAt(place, action.items));
       shown = [action.item, ...(action.cut?.pieces || [])];
       hide = action.cut && [action.cut.wire.id];
+      if (!action.cut) { action.item = lined(action.items, action.item); lines = isPart(action.item) ? guides(action.items, action.item) : []; }
       rings = connections(action.item).filter(([a, b]) => jointNear(action.items, a, b, 1)).map(([a, b]) => [a, b, true]);
     } else if (action.type === "shift") {
       if (!action.far) return;
@@ -1197,6 +1203,9 @@ export class Editor {
         action.changes = follow(action.items, new Map([[item.id, next]]));
         const own = new Set(action.changes.keys()), others = action.items.filter((i) => !own.has(i.id));
         rings = connections(next).filter(([a, b]) => jointNear(others, a, b, 1)).map(([a, b]) => [a, b, true]);
+        const straight = lined(others, next);
+        if (straight !== next && (straight.x !== next.x || straight.y !== next.y)) action.changes = follow(action.items, new Map([[item.id, (next = straight)]]));
+        lines = guides(others, next);
       }
       shown = [...action.changes.values()];
       hide = [...action.changes.keys()];
@@ -1204,15 +1213,20 @@ export class Editor {
       const [lx, ly] = action.path[action.path.length - 1];
       if (distance(lx, ly, place.x, place.y) > 1.5) action.path.push([place.x, place.y]);
       const to = this.jointAt(action.items, place), near = action.items.filter((i) => isWire(i) || isPart(i)), poly = action.far ? route(near, action.path, action.from, [to.x, to.y]) : [];
-      action.item = poly.length > 1 ? wireOf(poly, { c: settings.shape.c, id: uid(), ...p }) : null;
+      action.item = poly.length > 1 ? wireOf(poly, { c: settings.shape.c, id: uid(), ...this.wireStyle, ...p }) : null;
       action.to = to;
       shown = [action.item];
       rings = [[...action.from, Boolean(action.joint)]];
       if (action.far) rings.push([to.x, to.y, Boolean(to.kind)]);
       // Pins nearby show where a wire can go
-      for (const item of near) if (isPart(item)) for (const [a, b] of connections(item)) if (distance(a, b, place.x, place.y) < 90 / this.view.scale) rings.push([a, b, null]);
+      for (const item of near) if (isPart(item)) for (const [a, b] of isBlock(item) ? sidesOf(item) : connections(item)) if (distance(a, b, place.x, place.y) < 90 / this.view.scale) rings.push([a, b, null]);
     }
-    this.showParts(action.page, shown.filter(Boolean), rings, hide, this.darkAt(action.page, place.x, place.y));
+    this.showParts(action.page, shown.filter(Boolean), rings, hide, this.darkAt(action.page, place.x, place.y), lines);
+  }
+
+  /** Lines of diagrams end in an arrow, those of circuits do not. */
+  get wireStyle() {
+    return settings.arrows[settings.partsGroup] ? { a: 1 } : {};
   }
 
   /** A long drag with a resistor draws wire, resistor, wire: from one pin to the other in one line. */
@@ -1237,7 +1251,7 @@ export class Editor {
     return cut ? { item: { ...cut.part, id: item.id }, cut } : { item: { ...loose.part, id: item.id }, cut: loose };
   }
 
-  showParts(page, items, rings, hide, dark) {
+  showParts(page, items, rings, hide, dark, lines = []) {
     const hidden = new Set(hide || []), known = [...this.hidden].filter((id) => this.partsHidden?.has(id));
     if (known.length !== hidden.size || known.some((id) => !hidden.has(id))) {
       known.forEach((id) => this.hidden.delete(id));
@@ -1247,7 +1261,18 @@ export class Editor {
     }
     this.clearLive();
     const ctx = this.liveContext(page), s = this.view.scale;
+    if (this.ghosting) ctx.globalAlpha = 0.5;
     for (const item of items) drawItem(ctx, item, { ...this.env, hidden: null, dark });
+    ctx.globalAlpha = 1;
+    if (lines.length) {
+      ctx.beginPath();
+      for (const [axis, at, from, to] of lines) { if (axis === "x") { ctx.moveTo(at, from - 14); ctx.lineTo(at, to + 14); } else { ctx.moveTo(from - 14, at); ctx.lineTo(to + 14, at); } }
+      ctx.setLineDash([5 / s, 4 / s]);
+      ctx.strokeStyle = "#ff5fa2";
+      ctx.lineWidth = 1.2 / s;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     for (const [x, y, on] of rings) {
       ctx.beginPath();
       ctx.arc(x, y, (on ? 7 : on === null ? 3.5 : 4) / s, 0, Math.PI * 2);
@@ -1264,18 +1289,72 @@ export class Editor {
     this.showParts(page, [], [], null, false);
     this.clearLive();
     if (type === "shift") {
-      if (action.changes) return this.changeParts(page, action.changes);
+      if (action.changes) { this.changeParts(page, action.changes); return this.placed(item.id); }
+      if (this.selection.has(item.id) && isPart(item)) return this.events.label?.(item); // tapped again
+      this.recent = null;
       return this.select([item.id]);
     }
     if (type === "stamp") {
       const name = settings.numbered && !item.cap ? nextName(action.items, item.fig) : "";
       const placed = name ? { ...item, cap: name } : item;
       if (!isPart(item) && this.join([placed])) return;
-      return this.changeParts(page, new Map(), [placed, ...(action.wires || action.cut?.pieces || [])], action.cut ? new Set([action.cut.wire.id]) : undefined);
+      this.changeParts(page, new Map(), [placed, ...(action.wires || action.cut?.pieces || [])], action.cut ? new Set([action.cut.wire.id]) : undefined);
+      return this.placed(placed.id);
     }
     if (!far) return this.tapPart(action, x, y);
     this.chain = null;
-    if (item) this.changeParts(page, new Map(), [item]);
+    if (!item) return;
+    this.changeParts(page, new Map(), [item]);
+    // A line that ends in the open can go on with a part
+    const [[ax, ay], [bx, by]] = item.poly.slice(-2), long = Math.hypot(bx - ax, by - ay) || 1;
+    this.recent = null;
+    this.loose = action.to.kind ? null : { page, port: [bx, by, Math.round((bx - ax) / long), Math.round((by - ay) / long)], wire: item.id };
+    this.events.selection?.();
+  }
+
+  /** The part that was placed last gets buttons for what follows. */
+  placed(id) {
+    this.recent = id;
+    this.loose = null;
+    this.events.selection?.();
+  }
+
+  /** Where something can follow: at the sides of a part, or at the open end of a wire. [x, y, dx, dy] in the world. */
+  openPorts() {
+    if (!["wire", "stamp"].includes(this.tool) || !this.doc || this.action?.live) return null;
+    const chosen = this.selected(), item = chosen.length === 1 ? chosen[0] : chosen.length ? null : this.doc.items.find((i) => i.id === this.recent);
+    const world = (page, ports) => { const o = this.doc.origin(page); return ports.map(([x, y, dx, dy]) => [x + o.x, y + o.y, dx, dy]); };
+    if (item && isPart(item)) { const wires = this.doc.itemsOn(item.p || null).filter((i) => i.s === "wire"), sides = sidesOf(item).filter(([x, y]) => !wires.some((w) => [w.poly[0], w.poly[w.poly.length - 1]].some(([a, b]) => Math.hypot(a - x, b - y) < 1))); return { item, sides, ports: world(item.p, sides) }; }
+    if (this.loose && this.doc.items.some((i) => i.id === this.loose.wire)) return { item: null, page: this.loose.page, sides: [this.loose.port], ports: world(this.loose.page, [this.loose.port]) };
+    return null;
+  }
+
+  /** Pulling at a plus: from there on it is an ordinary wire. */
+  pullWire({ item, page }, side, event) {
+    const where = (item ? item.p : page) || null, [x, y] = this.position(event), items = this.doc.itemsOn(where);
+    this.pointers.set(event.pointerId, { x, y, type: event.pointerType });
+    try { this.host.setPointerCapture(event.pointerId); } catch { /* the pointer is gone already */ }
+    this.action = { type: "wire", id: event.pointerId, live: true, page: where, items, start: [x - 20, y], from: [side[0], side[1]], joint: true, far: true, path: [[side[0], side[1]]] };
+    this.drawPart(x, y);
+  }
+
+  /** Puts a part next to another one, or at the end of a wire, already connected. */
+  addNext({ item, page }, side, id) {
+    const where = item ? item.p : page, items = this.doc.itemsOn(where), p = where ? { p: where } : {}, name = settings.numbered ? nextName(items, id) : "";
+    const next = { ...newFigure(id, settings.shape.c), id: uid(), ...p, ...(name ? { cap: name } : {}) }, { part, wire } = nextTo(items, side, next, { c: settings.shape.c, ...this.wireStyle, ...p });
+    if (item) this.changeParts(where, new Map(), [part, wire].filter(Boolean));
+    else {
+      // The wire goes on to the pin instead of ending beside it
+      const old = this.doc.items.find((i) => i.id === this.loose.wire), whole = wire && wireOf(tidy([...old.poly, ...wire.poly]), old);
+      this.changeParts(where, whole ? new Map([[old.id, whole]]) : new Map(), [part]);
+    }
+    this.selection.clear();
+    this.placed(part.id);
+    // It should be seen, together with the buttons around it
+    const b = this.doc.worldBounds(part), [x, y] = this.toScreen(b.x, b.y), s = this.view.scale, room = 70, left = x - room, right = x + b.w * s + room, top = y - room, bottom = y + b.h * s + room;
+    const dx = left < this.span.x ? this.span.x - left : right > this.width ? this.width - right : 0, dy = top < this.top ? this.top - top : bottom > this.height ? this.height - bottom : 0;
+    if (dx || dy) this.glide({ ...this.view, x: this.view.x + dx, y: this.view.y + dy });
+    this.drawOverlay();
   }
 
   /** Tapping from pin to pin draws wires as well. */
@@ -1285,7 +1364,7 @@ export class Editor {
     if (chain && (chain.page || null) === (page || null)) {
       if (distance(...chain.at, ...from) < 1) { this.chain = null; return this.drawOverlay(); }
       const poly = connect(items.filter((i) => isWire(i) || isPart(i)), chain.at, from), last = chain.wire && this.doc.items.find((i) => i.id === chain.wire);
-      const wire = last ? wireOf(tidy([...last.poly, ...poly]), last) : wireOf(poly, { c: settings.shape.c, id: uid(), ...(page ? { p: page } : {}) });
+      const wire = last ? wireOf(tidy([...last.poly, ...poly]), last) : wireOf(poly, { c: settings.shape.c, id: uid(), ...this.wireStyle, ...(page ? { p: page } : {}) });
       this.chain = joint ? null : { page, at: from, wire: wire.id }; // at a pin it ends, elsewhere it goes on
       this.changeParts(page, last ? new Map([[last.id, wire]]) : new Map(), last ? [] : [wire]);
       return this.drawOverlay();
@@ -1310,6 +1389,14 @@ export class Editor {
     const gone = new Set();
     for (const page of new Set(before.filter((i) => ids.has(i.id)).map((i) => i.p || null))) { const on = (i) => (i.p || null) === page; dots(before.filter(on), next.filter(on)).removed.forEach((id) => gone.add(id)); }
     return next.filter((i) => !gone.has(i.id));
+  }
+
+  /** The chosen part follows the pen before it touches the screen. */
+  ghost(event) {
+    this.ghosting = true;
+    if (event) this.previewPart(event.clientX, event.clientY); else this.previewPart(-1e6, 0);
+    this.ghosting = false;
+    if (!event) this.drawOverlay();
   }
 
   /** For parts that are dragged from the bar or the library onto the page. */
@@ -1670,6 +1757,14 @@ export class Editor {
       const o = this.doc.origin(item.p);
       return hits(item, wx - o.x, wy - o.y, reach);
     });
+  }
+
+  /** With the tools for parts the whole area of a block counts, not only its lines. */
+  partAt(x, y) {
+    const found = this.itemAt(x, y);
+    if (found && (isPart(found) || found.s !== "wire")) return found;
+    const [wx, wy] = this.toWorld(x, y);
+    return [...this.doc.items].reverse().find((i) => { if (!isPart(i) || !isBlock(i)) return false; const o = this.doc.origin(i.p); return wx - o.x > i.x && wy - o.y > i.y && wx - o.x < i.x + i.w && wy - o.y < i.y + i.h; }) || found;
   }
 
   /** A short touch: select, open or edit what is there. */

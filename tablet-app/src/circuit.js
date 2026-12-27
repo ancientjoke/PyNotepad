@@ -6,7 +6,32 @@ import { connections } from "./ink.js";
 const same = (a, b) => Math.abs(a[0] - b[0]) < 0.6 && Math.abs(a[1] - b[1]) < 0.6;
 const onGrid = (v) => Math.round(v / GRID) * GRID;
 export const isWire = (item) => item.s === "wire";
-export const isPart = (item) => item.t === "fig" && item.fig !== "node" && connections(item).length > 0;
+export const isPart = (item) => item.t === "fig" && item.fig !== "node" && !item.own;
+/** Boxes of diagrams have no pins: wires can be attached all around them. */
+export const isBlock = (item) => isPart(item) && connections(item).length === 0;
+/** On these the edge is not where their frame is, so only the middle of each side counts. */
+const POINTED = new Set(["decision", "state", "state2", "pyramid", "io"]);
+const middles = (item) => [[item.x + item.w, item.y + item.h / 2, 1, 0], [item.x + item.w / 2, item.y + item.h, 0, 1], [item.x, item.y + item.h / 2, -1, 0], [item.x + item.w / 2, item.y, 0, -1]];
+/** Where a wire can start, with the direction that leads away: [x, y, dx, dy] */
+export const portsOf = (item) => (isBlock(item) ? middles(item) : connections(item).map(([x, y]) => [x, y, ...(outward([item], [x, y]) || [1, 0])]));
+/** Which side of a block a point is on, as [dx, dy], or null. */
+function sideOf(item, [x, y]) {
+  if (x < item.x - 0.6 || y < item.y - 0.6 || x > item.x + item.w + 0.6 || y > item.y + item.h + 0.6) return null;
+  const ways = [[Math.abs(x - item.x), [-1, 0]], [Math.abs(item.x + item.w - x), [1, 0]], [Math.abs(y - item.y), [0, -1]], [Math.abs(item.y + item.h - y), [0, 1]]].sort((a, b) => a[0] - b[0]);
+  return ways[0][0] < 0.7 ? ways[0][1] : null;
+}
+/** The place on the edge of a block that is meant, preferring the middle of a side. */
+function edgeNear(item, x, y, reach, ending) {
+  // The middle of a block is for moving it; a wire that is let go there is attached
+  const inside = x > item.x && y > item.y && x < item.x + item.w && y < item.y + item.h;
+  if (inside && !ending) reach = Math.min(reach, Math.min(item.w, item.h) * 0.2);
+  let best = null, closest = inside && ending ? Infinity : reach * 1.4;
+  for (const [px, py] of middles(item)) { const d = distance(px, py, x, y); if (d < closest) [best, closest] = [[px, py], d]; }
+  if (best || POINTED.has(item.fig)) return best && { at: best, d: closest };
+  const [l, t, r, b] = [item.x, item.y, item.x + item.w, item.y + item.h], keep = (v, a, c) => Math.min(c, Math.max(a, onGrid(v)));
+  for (const [px, py, d] of [[l, keep(y, t, b), y >= t && y <= b ? Math.abs(x - l) : Infinity], [r, keep(y, t, b), y >= t && y <= b ? Math.abs(x - r) : Infinity], [keep(x, l, r), t, x >= l && x <= r ? Math.abs(y - t) : Infinity], [keep(x, l, r), b, x >= l && x <= r ? Math.abs(y - b) : Infinity]]) if (d < Math.min(closest, reach * 0.6)) [best, closest] = [[px, py], d];
+  return best && { at: best, d: closest };
+}
 const isDot = (item) => item.t === "fig" && item.fig === "node";
 const centre = (item) => [item.x + item.w / 2, item.y + item.h / 2];
 
@@ -34,7 +59,9 @@ export function wireOf(poly, old = {}) {
 /** In which direction a pin of a part leads outwards: [1, 0] is to the right. */
 export function outward(items, [x, y]) {
   for (const item of items) {
-    if (!isPart(item) || !connections(item).some((p) => same(p, [x, y]))) continue;
+    if (!isPart(item)) continue;
+    if (isBlock(item)) { const side = sideOf(item, [x, y]); if (side) return side; continue; }
+    if (!connections(item).some((p) => same(p, [x, y]))) continue;
     const ways = [[x - item.x, [-1, 0]], [item.x + item.w - x, [1, 0]], [y - item.y, [0, -1]], [item.y + item.h - y, [0, 1]]].sort((a, b) => a[0] - b[0]);
     if (ways[0][0] < 1) return ways[0][1];
   }
@@ -42,7 +69,7 @@ export function outward(items, [x, y]) {
 }
 
 /** The best place to attach something near a point: a pin, a place on a wire, or null. */
-export function jointNear(items, x, y, reach) {
+export function jointNear(items, x, y, reach, ending = false) {
   let best = null, closest = reach;
   for (const item of items) {
     if (isWire(item)) continue;
@@ -50,6 +77,11 @@ export function jointNear(items, x, y, reach) {
       const d = distance(px, py, x, y);
       if (d < closest) [best, closest] = [{ x: px, y: py, kind: "pin", item }, d];
     }
+  }
+  if (best) return best;
+  for (const item of items) {
+    const edge = isBlock(item) && edgeNear(item, x, y, reach, ending);
+    if (edge && (!best || edge.d < closest)) [best, closest] = [{ x: edge.at[0], y: edge.at[1], kind: "pin", item }, edge.d];
   }
   if (best) return best;
   for (const item of items) {
@@ -154,6 +186,11 @@ export function follow(items, changes) {
   for (const item of items) {
     const next = changes.get(item.id);
     if (!next || isWire(item) || !isPart(item)) continue;
+    if (isBlock(item)) {
+      // Whatever touches the edge keeps its place on it, also when the block gets another size
+      for (const wire of items) if (isWire(wire)) for (const p of [wire.poly[0], wire.poly[wire.poly.length - 1]]) if (sideOf(item, p)) { const to = [next.x + ((p[0] - item.x) / item.w) * next.w, next.y + ((p[1] - item.y) / item.h) * next.h]; if (!same(p, to)) pairs.push([p, to]); }
+      continue;
+    }
     const old = connections(item), now = connections(next);
     old.forEach((p, i) => now[i] && !same(p, now[i]) && pairs.push([p, now[i]]));
   }
@@ -292,3 +329,42 @@ const LETTERS = {
 
 /** What most circuits are made of, for the bar with parts. */
 export const COMMON = ["res", "cap", "ind", "vdc", "vac", "idc", "gnd", "vcc", "diode", "led", "sw", "npn", "nmos", "opamp", "and2", "or2", "not", "nand2", "nor2", "xor2", "dff", "mux2"].filter((id) => figure(id));
+
+/** The middle port on each side of a part: [x, y, dx, dy] */
+export function sidesOf(item) {
+  const ports = portsOf(item);
+  return [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dy]) => { const mine = ports.filter((p) => p[2] === dx && p[3] === dy).sort((a, b) => a[0] - b[0] || a[1] - b[1]); return mine[Math.floor((mine.length - 1) / 2)]; }).filter(Boolean);
+}
+
+const UPRIGHT = new Set(["gnd", "gndc", "gnds", "vcc", "antenna"]);
+const touches = (a, b, room) => a.x < b.x + b.w + room && b.x < a.x + a.w + room && a.y < b.y + b.h + room && b.y < a.y + a.h + room;
+/**
+ * The next part, connected: `from` is a port [x, y, dx, dy]. It turns so that one of its pins looks
+ * back, and moves aside if there is something already. Returns { part, wire }.
+ */
+export function nextTo(items, from, part, style = {}) {
+  const [x, y, dx, dy] = from, back = (p) => p[2] === -dx && p[3] === -dy, parts = items.filter(isPart), gap = twoPins(part) || UPRIGHT.has(part.fig) ? 2 * GRID : 4 * GRID;
+  let fitting = part;
+  if (!UPRIGHT.has(part.fig)) for (let r = 0; r < 4 && !portsOf(fitting).some(back); r++) fitting = turned(fitting);
+  const port = portsOf(fitting).find(back) || portsOf(fitting)[0] || [fitting.x + fitting.w / 2, fitting.y, 0, -1];
+  // A ground always hangs down: the line goes aside first, then into its pin
+  const to = back(port) ? [x + dx * gap, y + dy * gap] : [x + (dx || 1) * 3 * GRID, y + (port[3] < 0 ? 2 : -2) * GRID + dy * GRID];
+  const placed = { ...fitting, x: fitting.x + to[0] - port[0], y: fitting.y + to[1] - port[1] }, wide = dx ? fitting.h : fitting.w;
+  let shift = 0;
+  for (const n of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5]) { shift = Math.ceil((n * (wide + 2 * GRID)) / GRID) * GRID; const there = { ...placed, x: placed.x + (dx ? 0 : shift), y: placed.y + (dx ? shift : 0) }; if (!parts.some((o) => touches(o, there, 4))) break; }
+  const final = { ...placed, x: placed.x + (dx ? 0 : shift), y: placed.y + (dx ? shift : 0) }, end = [to[0] + (dx ? 0 : shift), to[1] + (dx ? shift : 0)], poly = connect([...items, final], [x, y], end);
+  return { part: final, wire: poly.length > 1 ? wireOf(poly, { ...style, id: uid() }) : null };
+}
+
+/** Lines through the middle of other parts that a part is in line with: [["x", value] ...] */
+export function guides(items, part) {
+  const [cx, cy] = centre(part), found = [];
+  for (const o of items) { if (!isPart(o) || o.id === part.id) continue; const [ox, oy] = centre(o); if (Math.abs(ox - cx) < 0.6) found.push(["x", cx, Math.min(o.y, part.y), Math.max(o.y + o.h, part.y + part.h)]); else if (Math.abs(oy - cy) < 0.6) found.push(["y", cy, Math.min(o.x, part.x), Math.max(o.x + o.w, part.x + part.w)]); }
+  return found.slice(0, 6);
+}
+/** Blocks come into line with others by themselves if there is not much missing. */
+export function lined(items, part) {
+  if (!isBlock(part)) return part;
+  const [cx, cy] = centre(part), near = (values, c) => values.filter((v) => Math.abs(v - c) <= 9).sort((a, b) => Math.abs(a - c) - Math.abs(b - c))[0], others = items.filter((o) => isPart(o) && o.id !== part.id && Math.hypot(centre(o)[0] - cx, centre(o)[1] - cy) < 900).map(centre), x = near(others.map((o) => o[0]), cx), y = near(others.map((o) => o[1]), cy);
+  return { ...part, x: part.x + (x === undefined ? 0 : x - cx), y: part.y + (y === undefined ? 0 : y - cy) };
+}

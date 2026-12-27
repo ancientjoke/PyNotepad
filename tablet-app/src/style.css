@@ -124,9 +124,19 @@ h2 { font-size: 19px; font-weight: 600; margin: 0; }
 .guide .reading { min-height: 34px; height: auto; padding: 3px 4px 3px 12px; color: var(--soft); border-radius: 12px; overflow: hidden; text-overflow: ellipsis; display: block; }
 .guide .round { width: 32px; min-width: 32px; min-height: 32px; color: var(--accent); }
 .parts-panel { flex-direction: column; align-items: stretch; width: 138px; top: var(--below, 106px); padding: 6px; gap: 6px; border-radius: 20px; }
-.parts-tabs { display: flex; background: var(--hover); border-radius: 12px; padding: 2px; flex: none; }
+.parts-tabs { display: grid; grid-template-columns: repeat(6, 1fr); background: var(--hover); border-radius: 12px; padding: 2px; flex: none; }
+.parts-tabs button:nth-child(-n+3) { grid-column: span 2; }
+.parts-tabs button:nth-child(4) { grid-column: span 3; }
+.parts-tabs button:nth-child(5) { grid-column: span 3; }
 .parts-tabs button { flex: 1; min-width: 0; min-height: 32px; padding: 0; font-size: 12px; border-radius: 10px; }
 .parts-tabs .on { background: var(--panel); color: var(--accent); font-weight: 600; }
+.nexts { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.next { position: absolute; left: 0; top: 0; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0 0 2px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 19px; line-height: 1; pointer-events: auto; box-shadow: 0 1px 5px #0007; touch-action: none; opacity: .92; }
+.next::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+.next-choice { display: grid; grid-template-columns: repeat(4, 74px); gap: 5px; max-height: 52vh; overflow-y: auto; }
+.next-choice button { flex-direction: column; height: 66px; padding: 3px 0; gap: 1px; border-radius: 12px; background: var(--hover); min-width: 0; }
+.next-choice canvas { width: 62px; height: 41px; }
+.next-choice span { font-size: 10px; color: var(--soft); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .parts-tools { display: flex; gap: 2px; flex: none; }
 .parts-tools .parts-wire { flex: 1; min-width: 0; padding: 0 4px; font-size: 13px; border-radius: 12px; background: var(--hover); gap: 4px; }
 .parts-tools .icon { width: 18px; height: 18px; }

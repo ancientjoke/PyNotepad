@@ -53,6 +53,7 @@ export class Workspace {
     this.tools = h("div", { class: "tools", role: "toolbar", "aria-label": "Tools" });
     this.position = h("div", { class: "float corner-bl" });
     this.gadgets = h("div", { class: "float corner-br", role: "toolbar", "aria-label": "Windows" });
+    this.nexts = h("div", { class: "nexts" });
     this.parts = h("aside", { class: "float parts-panel", "aria-label": "Parts", hidden: true });
     this.rail = h("aside", { class: "float rail", "aria-label": "Bookmarks" });
     this.map = h("canvas", { class: "float map", width: 320, height: 220, "aria-label": "Overview" });
@@ -65,7 +66,7 @@ export class Workspace {
     this.dock = h("div", { class: "dock", role: "toolbar", "aria-label": "Favorite pens" });
     this.calm = iconButton("fit", "Show Tools", () => this.setCalm(false), { class: "calm-button" });
     this.top = h("div", { class: "float toolbar" }, this.tools, this.options);
-    this.stage = h("div", { class: "stage" }, this.area, this.left, this.top, this.right, this.dock, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
+    this.stage = h("div", { class: "stage" }, this.area, this.left, this.top, this.right, this.dock, this.nexts, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
     this.root = h("section", { class: "workspace", hidden: true }, this.stage, this.selectionBar, this.calm);
     this.mapDragging();
     addEventListener("layers", () => this.panes.forEach((p) => p.editor.tellPen()));
@@ -109,8 +110,9 @@ export class Workspace {
       follow: (link) => this.follow(link),
       overlays: () => [...this.root.querySelectorAll(".float, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
-      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.showMap(); } },
-      selection: (moving) => this.showSelection(moving),
+      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
+      selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
+      label: (item) => this.labelOf(pane.editor, item),
       tool: () => this.panes.forEach((p) => { p.editor.tool = pane.editor.tool; }),
       gesture: (kind, worked) => {
         if (kind === "scratch") toast("Deleted.", { label: "Undo", action: () => pane.editor.doc.undo() });
@@ -473,11 +475,12 @@ export class Workspace {
       return item;
     };
     const change = (next) => () => { this.editor.stamp = next(this.editor.stamp); this.showOptions(); };
+    const toggleArrow = () => iconButton("arrow", settings.arrows[settings.partsGroup] ? "Lines without Arrows" : "Lines with Arrows", () => { settings.arrows = { ...settings.arrows, [settings.partsGroup]: !settings.arrows[settings.partsGroup] }; this.showOptions(); }, { class: settings.arrows[settings.partsGroup] ? "on" : "", "aria-pressed": String(Boolean(settings.arrows[settings.partsGroup])) });
     const colour = () => h("div", { class: "dots-row" }, button("", (e) => popover(e.currentTarget, (close) => palette(settings.shape.c, (c) => { close(); if (this.editor.stamp) this.editor.stamp = { ...this.editor.stamp, c }; settings.shape = { ...settings.shape, c }; })), { class: "dot on", style: { background: shown(settings.shape.c, { dark: settings.darkPages }) }, "aria-label": "Color" }));
     // The row can be pushed sideways; it stays where it was and shows the chosen part
     const bar = !this.partsShown && h("div", { class: "parts", style: { maxWidth: `${fits * 52}px` }, onscroll: (e) => { this.partsAt = e.target.scrollLeft; } }, list.map(chip));
     if (bar) requestAnimationFrame(() => { bar.scrollLeft = this.partsAt || 0; bar.querySelector(".on")?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); });
-    if (!bar) return [h("span", { class: "hint" }, stamp ? `${figure(chosen).n}: tap to place it, drag to draw it with its wires.` : "Choose a part at the side, or drag from pin to pin for a wire."), h("hr"), button("R1, R2", () => { settings.numbered = !settings.numbered; }, { class: settings.numbered ? "chip on" : "chip", "aria-label": settings.numbered ? "Do Not Name Parts" : "Name Parts R1, R2...", title: "Name new parts by themselves", "aria-pressed": String(settings.numbered) }), iconButton("hint", "How Circuits Work", () => this.circuitHelp()), colour()];
+    if (!bar) return [h("span", { class: "hint" }, stamp ? figure(chosen).n : "Wire"), h("hr"), ["Circuit", "Logic", "Mine"].includes(settings.partsGroup) && button("R1, R2", () => { settings.numbered = !settings.numbered; }, { class: settings.numbered ? "chip on" : "chip", "aria-label": settings.numbered ? "Do Not Name Parts" : "Name Parts R1, R2...", title: "Name new parts by themselves", "aria-pressed": String(settings.numbered) }), toggleArrow(), iconButton("hint", "How Circuits Work", () => this.circuitHelp()), colour()];
     return [button("Wire", () => this.choose("wire"), { class: stamp ? "chip" : "chip on", "aria-pressed": String(!stamp) }), bar, iconButton("more", "All Parts", () => isOpen("figures") || (this.openFigures(), this.showTools())), h("hr"),
       ...(stamp ? [iconButton("turnright", "Turn", change(turned)), iconButton("mirror", "Mirror", change((i) => ({ ...i, m: !i.m })))] : []),
       button("R1, R2", () => { settings.numbered = !settings.numbered; }, { class: settings.numbered ? "chip on" : "chip", "aria-label": settings.numbered ? "Do Not Name Parts" : "Name Parts R1, R2...", title: "Name new parts by themselves", "aria-pressed": String(settings.numbered) }),
@@ -489,7 +492,7 @@ export class Workspace {
     const row = (what, does) => [h("dt", {}, what), h("dd", {}, does)];
     dialog("Circuits", h("dl", { class: "gestures" },
       row("Drag from a pin or wire", "Draw a wire. Drawn corners stay, a straight drag finds its own way."), row("Tap a pin, then another", "Also a wire. Tap on empty paper for a corner in between."), row("Drag a part", "Move it. Its wires come along."),
-      row("Tap a part or wire", "Turn, mirror, label or delete it. A chosen wire can be pushed sideways."), row("Choose a part, tap", "Place it. Over a wire it turns by itself and cuts the wire."), row("Choose a part, drag", "Draw it with its wires: a resistor from pin to pin in one line."), row("Drag a part from the side", "Place one and go on with what you were doing."), row("Scribble with the pen", "Delete it."),
+      row("Tap a part or wire", "Turn, mirror, label or delete it. A chosen wire can be pushed sideways."), row("Choose a part, tap", "Place it. Over a wire it turns by itself and cuts the wire."), row("Choose a part, drag", "Draw it with its wires: a resistor from pin to pin in one line."), row("Tap +", "The next part, already connected. Hold it to choose which one, pull at it for a wire."), row("Tap a part twice", "Give it a name or a value."), row("Drag a part from the side", "Place one and go on with what you were doing."), row("Scribble with the pen", "Delete it."),
     ), [["Close", true]]);
   }
 
@@ -581,7 +584,7 @@ export class Workspace {
           return item;
         }), !list.length && h("p", { class: "info" }, "Parts you used or marked with a star appear here."));
         parts.replaceChildren(
-          h("div", { class: "parts-tabs" }, [["Circuit", "Circuit"], ["Logic", "Logic"], ["Mine", "Mine"]].map(([id, name]) => button(name, () => { settings.partsGroup = id; this.showParts(); }, { class: id === group ? "on" : "", "aria-pressed": String(id === group) }))),
+          h("div", { class: "parts-tabs" }, [["Circuit", "Circuit"], ["Logic", "Logic"], ["Computer", "CPU"], ["Diagram", "Flow"], ["Mine", "\u2605"]].map(([id, name]) => button(name, () => { settings.partsGroup = id; this.showParts(); this.showOptions(); }, { class: id === group ? "on" : "", "aria-label": { Computer: "Computer", Diagram: "Diagrams", Mine: "Mine" }[id] || name, "aria-pressed": String(id === group) }))),
           h("div", { class: "parts-tools" }, button([icon("wire"), "Wire"], () => this.choose("wire"), { class: "parts-wire", "aria-label": "Wire" }), iconButton("turnright", "Turn Part", () => this.turnPart(turned)), iconButton("mirror", "Mirror Part", () => this.turnPart((i) => ({ ...i, m: !i.m })))),
           this.partsList,
           h("div", { class: "parts-foot" }, iconButton("search", "All Parts", () => isOpen("figures") || (this.openFigures(), this.showTools())), iconButton(side === "left" ? "back" : "next", side === "left" ? "Move to the Left Side" : "Move to the Right Side", () => { this.partsKey = null; settings.partsRight = !settings.partsRight; this.showParts(); this.editor.resize(); })));
@@ -595,8 +598,72 @@ export class Workspace {
   }
 
   partsOf(group) {
-    const own = FIGURES.filter((f) => f.g === { Circuit: "Circuit components", Logic: "Digital logic" }[group]).map((f) => f.id);
+    const own = FIGURES.filter((f) => f.g === { Circuit: "Circuit components", Logic: "Digital logic", Computer: "Computer architecture", Diagram: "Diagrams" }[group]).map((f) => f.id);
+    if (group === "Diagram") return [...new Set(["process", "decision", "start", "io", "state", "state2", ...own])];
     return group === "Mine" ? [...new Set([...settings.favoriteFigures, ...settings.recentFigures])].filter((id) => figure(id)) : [...new Set([...COMMON.filter((id) => own.includes(id)), ...own])];
+  }
+
+  // What follows a part ------------------------------------------------------------------------------
+
+  /** Round buttons with a plus at the sides of the last part: one tap adds the next one, connected. */
+  showNexts(hidden = false) {
+    const open = hidden ? null : this.editor?.openPorts();
+    this.nexts.replaceChildren();
+    this.nextPorts = open;
+    if (!open) return;
+    for (const [i, side] of open.sides.entries()) {
+      const plus = button("+", () => this.follow_(open, side, plus), { class: "next", "aria-label": `Next Part ${{ "1,0": "Right", "0,1": "Below", "-1,0": "Left", "0,-1": "Above" }[`${side[2]},${side[3]}`] || i + 1}` });
+      plus.addEventListener("contextmenu", (e) => { e.preventDefault(); this.pickNext(open, side, plus); });
+      // Pulling at the button draws a wire from there
+      plus.addEventListener("pointerdown", (down) => {
+        let timer = setTimeout(() => { timer = null; plus.taken = true; this.pickNext(open, side, plus); }, 450);
+        const stop = () => { clearTimeout(timer); removeEventListener("pointermove", move, true); removeEventListener("pointerup", stop, true); removeEventListener("pointercancel", stop, true); };
+        const move = (e) => {
+          if (e.pointerId !== down.pointerId || Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 12) return;
+          stop();
+          plus.taken = true;
+          this.nexts.replaceChildren();
+          this.editor.pullWire(open, side, e);
+        };
+        addEventListener("pointermove", move, true);
+        addEventListener("pointerup", stop, true);
+        addEventListener("pointercancel", stop, true);
+      });
+      this.nexts.append(plus);
+    }
+    this.placeNexts();
+  }
+
+  placeNexts() {
+    const { nextPorts: open } = this;
+    if (!open || !this.nexts.childElementCount) return;
+    const area = this.active.host.getBoundingClientRect(), root = this.stage.getBoundingClientRect();
+    [...this.nexts.children].forEach((b, i) => {
+      const [wx, wy, dx, dy] = open.ports[i], [x, y] = this.editor.toScreen(wx, wy);
+      b.style.transform = `translate(${x + area.left - root.left + dx * 26 - 14}px, ${y + area.top - root.top + dy * 26 - 14}px)`;
+      b.hidden = x < 0 || y < 0 || x > area.width || y > area.height;
+    });
+  }
+
+  /** The part that is held; without one the same kind again, or a choice at the end of a wire. */
+  follow_(open, side, anchor) {
+    if (anchor.taken) return void (anchor.taken = false);
+    const { editor } = this, id = editor.tool === "stamp" ? editor.stamp?.fig : open.item?.fig;
+    if (!id) return this.pickNext(open, side, anchor);
+    editor.addNext(open, side, id);
+  }
+
+  pickNext(open, side, anchor) {
+    popover(anchor, (close) => h("div", { class: "next-choice" }, [...new Set([...settings.recentFigures.slice(0, 4), ...this.partsOf(settings.partsGroup)])].slice(0, 16).map((id) => {
+      const canvas = h("canvas", { width: 116, height: 76 }), f = figure(id);
+      drawFigureInto(canvas, id, settings.theme !== "light", 10);
+      return button([canvas, h("span", {}, shortName(f.n))], () => { close(); this.editor.addNext(open, side, id); }, { "aria-label": f.n });
+    })));
+  }
+
+  async labelOf(editor, item) {
+    const cap = await askText("Name or value", item.cap || "", { placeholder: "R1 = 4.7 k\u03a9" });
+    if (cap !== null) { editor.select([item.id]); editor.alter((i) => ({ ...i, cap })); }
   }
 
   /** The part that is held, or else the one that is selected. */
@@ -1409,8 +1476,8 @@ export class Workspace {
     if (!box) return;
     const area = this.active.host.getBoundingClientRect(), bar = this.selectionBar.getBoundingClientRect();
     const [x, y] = this.editor.toScreen(box.x, box.y), bottom = this.editor.toScreen(0, box.y + box.h)[1];
-    let top = area.top + y - bar.height - 12;
-    if (top < area.top + 6) top = Math.min(area.top + bottom + 18, area.bottom - bar.height - 8);
+    let top = area.top + y - bar.height - (this.nextPorts?.item ? 48 : 12);
+    if (top < area.top + 6) top = Math.min(area.top + bottom + (this.nextPorts?.item ? 52 : 18), area.bottom - bar.height - 8);
     this.selectionBar.style.left = `${Math.max(8, Math.min(area.left + x, innerWidth - bar.width - 8))}px`;
     this.selectionBar.style.top = `${Math.max(area.top + 6, top)}px`;
   }

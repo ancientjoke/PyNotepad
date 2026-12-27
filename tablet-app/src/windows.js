@@ -15,12 +15,15 @@ export function toggleWindow(id, title, { w, h: height, least = [240, 180], righ
   const body = h("div", { class: "window-body" }), handle = h("div", { class: "window-bar" }, h("span", { class: "grip" }), h("strong", {}, title), iconButton("minus", "Fold", () => { root.classList.toggle("folded"); tell(); }), iconButton("close", `Close ${title}`, () => entry.close()));
   const corner = h("span", { class: "corner", "aria-hidden": "true" }), root = h("div", { class: "window", role: "dialog", "aria-label": title }, handle, body, corner);
   const tell = () => dispatchEvent(new Event("layers")); // the pen may not draw where a window is
+  let first = true; // a new window is seen as a whole, later one may push it over the edge
   const put = () => {
     const area = parent.getBoundingClientRect();
     place.w = Math.max(least[0], Math.min(place.w, area.width - 16));
     place.h = Math.max(least[1], Math.min(place.h, area.height - 16));
     place.x = Math.max(8, Math.min(place.x, area.width - place.w - 8));
     place.y = Math.max(8, Math.min(place.y, area.height - 60));
+    if (first) place.y = Math.max(8, Math.min(place.y, area.height - place.h - 8));
+    first = false;
     Object.assign(root.style, { transform: `translate(${place.x}px, ${place.y}px)`, width: `${place.w}px`, height: `${place.h}px` });
   };
   const drag = (element, move) => {

@@ -246,6 +246,11 @@ function shapePath(item, path = new Path2D()) {
     for (const [[ax, ay], [bx, by]] of axesOf(item)) arrow(path, ax, ay, bx, by, item.w0);
   } else if (item.s === "wire") {
     item.poly.forEach(([px, py], i) => (i ? path.lineTo(px, py) : path.moveTo(px, py)));
+    if (item.a) {
+      // An arrow at the end, for diagrams
+      const [[ax, ay], [bx, by]] = item.poly.slice(-2), long = Math.hypot(bx - ax, by - ay) || 1, [ux, uy] = [(bx - ax) / long, (by - ay) / long], size = Math.min(9, long * 0.8);
+      for (const side of [1, -1]) { path.moveTo(bx, by); path.lineTo(bx - ux * size - uy * side * size * 0.5, by - uy * size + ux * side * size * 0.5); }
+    }
   } else if (item.s === "polygon") {
     item.poly.forEach(([px, py], i) => (i ? path.lineTo(px, py) : path.moveTo(px, py)));
     path.closePath();
@@ -302,7 +307,7 @@ export function boundsOf(item) {
     for (const [x, y] of points) {
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
     }
-    const pad = (item.poly ? item.w0 * (item.s === "arrow" ? 3 : 1) : item.w * (item.k === "brush" ? 1.3 : 0.8)) + 1;
+    const pad = (item.poly ? item.w0 * (item.s === "arrow" || item.a ? 3 : 1) : item.w * (item.k === "brush" ? 1.3 : 0.8)) + 1;
     bounds = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
   } else if (item.t === "shape") {
     bounds = { x: item.x - item.w0, y: item.y - item.w0, w: item.w + 2 * item.w0, h: item.h + 2 * item.w0 };
