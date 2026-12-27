@@ -9,7 +9,7 @@ import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from "
 import { Atlas } from "./atlas.js";
 import { Doc } from "./doc.js";
 import { loadElements, saveElements } from "./elements.js";
-import { placeIn, shapeOf } from "./figures.js";
+import { placeIn, shapeOf, traceFigure } from "./figures.js";
 import { grow, uid } from "./geometry.js";
 import { opacityOf, round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
@@ -174,12 +174,17 @@ class PdfPainter {
     const f = shapeOf(item), path = new PdfPath();
     if (!f) return [];
     trace(item, path);
-    const ops = [setStrokingColor(colorOf(item.c)), setFillingColor(colorOf(item.c)), setLineWidth(item.w0 * (f.k || 1)), setLineCap(1), setLineJoin(1), ...path.ops, f.f ? fill() : stroke()];
-    const at = placeIn(item, f), words = (f.t || []).map(([text, x, y, size, align, b]) => ({ text, place: at(x, y), size: size * at.scale, align: item.r || item.m ? "center" : align, b }));
+    const ops = [setStrokingColor(colorOf(item.c)), setFillingColor(colorOf(item.c)), setLineWidth(item.w0 * (f.k || 1)), setLineCap(1), setLineJoin(1), ...(f.parts ? [] : [...path.ops, f.f ? fill() : stroke()])];
+    const at = placeIn(item, f), words = (f.t || []).map(([text, x, y, size, align, b, c]) => ({ text, place: at(x, y), size: size * at.scale, align: item.r || item.m ? "center" : align, b, c }));
+    for (const [c, width, d, filled] of f.parts || []) {
+      const part = new PdfPath();
+      traceFigure(item, d, part);
+      ops.push(setStrokingColor(colorOf(c || item.c)), setFillingColor(colorOf(c || item.c)), setLineWidth(width * at.scale), ...part.ops, filled ? fill() : stroke());
+    }
     if (item.cap) words.push(item.w >= item.h ? { text: item.cap, place: [item.x + item.w / 2, item.y - 9], size: 13, align: "center" } : { text: item.cap, place: [item.x + item.w + 4, item.y + item.h / 2], size: 13, align: "left" });
-    for (const { text, place: [x, y], size, align, b } of words) {
+    for (const { text, place: [x, y], size, align, b, c } of words) {
       const w = widthOf({ text, size, b });
-      ops.push(...(await this.text(page, { t: "text", text, size, b, c: item.c, x: align === "center" ? x - w / 2 : align === "right" ? x - w : x, y: y - size * 0.6, w: w + 4 })));
+      ops.push(...(await this.text(page, { t: "text", text, size, b, c: c || item.c, x: align === "center" ? x - w / 2 : align === "right" ? x - w : x, y: y - size * 0.6, w: w + 4 })));
     }
     return ops;
   }

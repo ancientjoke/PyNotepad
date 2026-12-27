@@ -6,7 +6,7 @@
 const t = String.raw;
 const topic = (n, figs, ready, formulas, cards, tasks = "") => ({ n, figs: figs.split(" ").filter(Boolean), ready: ready.split(" ").filter(Boolean), formulas, cards, tasks: tasks.split(" ").filter(Boolean) });
 
-export const COURSES = [
+const LIST = [
   { id: "CSSE2010", n: "Introduction to Computer Systems", topics: [
     topic("Numbers and codes", "weights8 twos8 circle4 signs3 hextab f32 byte endian", "", [
       ["Unsigned value", t`x = \sum_{i=0}^{n-1} b_i\,2^i, \quad 0 \le x \le 2^n - 1`, "n bits, b\u2080 is the lowest bit"],
@@ -495,4 +495,6 @@ export const COURSES = [
 ];
 
 /** Every topic with its course: { course, topic, index } */
+/** In the order in which they are shown. */
+export const COURSES = ["ELEC2300", "ELEC2400", "MATH1052", "CSSE2010"].map((id) => LIST.find((c) => c.id === id));
 export const TOPICS = COURSES.flatMap((course) => course.topics.map((topic, index) => ({ course, topic, index, id: `${course.id} ${index}` })));

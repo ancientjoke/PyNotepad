@@ -1,6 +1,7 @@
 // Formulas in the interface and on the page. What typesets them is loaded when it is needed first.
 
 import { uid } from "./geometry.js";
+import { newFigure } from "./figures.js";
 import { textHeight } from "./render.js";
 import { button, dialog, h } from "./ui.js";
 
@@ -34,12 +35,13 @@ export async function formulaItem(tex, { size = 20, color = "#1e1e1e", display =
   return { id: uid(), t: "fig", tex, own: { w: f.w, h: f.h, d: f.d, f: f.d, flat: true, ...(f.words.length ? { t: f.words } : {}) }, x: 0, y: 0, w: f.w * k, h: f.h * k, c: color, w0: 1 };
 }
 
-/** Texts and formulas below each other, as items: for explanations and solutions. */
+/** Texts, formulas and figures ({ fig }) below each other, as items: for explanations and solutions. */
 export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "" } = {}) {
   const items = [];
   const write = (text, big = false) => { const item = { id: uid(), t: "text", x, y, w: width, h: 0, text, size: big ? size * 1.25 : size, c: color, ...(big ? { b: true } : {}) }; item.h = textHeight(item); items.push(item); y += item.h + 6; };
   if (title) write(title, true);
   for (const line of lines) {
+    if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * 0.7) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; continue; }
     if (!line.tex) { write(line.text ?? line); continue; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);
     items.push({ ...item, x: x + 20, y: y + 2, w: item.w * k, h: item.h * k });

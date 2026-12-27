@@ -17,3 +17,8 @@ test("range and ticks", () => {
   assert.ok(low > -60 && high < 60, `${low} ${high}`);
   assert.deepEqual([tick(10, 5), tick(1, 4), tick(37, 6), tick(0.03, 5)].map((n) => Number(n.toPrecision(3))), [2, 0.2, 5, 0.005]);
 });
+
+test("formulas of two variables", () => {
+  for (const [text, x, y, want] of [["x^2 - y^2", 3, 2, 5], ["2xy", 3, 4, 24], ["z = sin(x)cos(y)", 1, 2, Math.sin(1) * Math.cos(2)], ["e^(-x^2-y^2)", 0.5, 1, Math.exp(-1.25)], ["xy/(x^2+y^2)", 1, 1, 0.5], ["y' = x - y", 5, 2, 3], ["sqrt(x^2+y^2)", 3, 4, 5]]) assert.ok(Math.abs(parseFormula(text, ["x", "y"])(x, y) - want) < 1e-12, text);
+  assert.throws(() => parseFormula("x + y"), /understood/);
+});

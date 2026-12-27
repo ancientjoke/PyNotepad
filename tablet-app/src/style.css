@@ -295,6 +295,37 @@ canvas.big { display: block; margin: 8px auto; background: var(--back); border-r
 .truth .now td { background: var(--tint); }
 @container (max-width: 560px) { .cat-side { width: 128px; } .cat-side .course small { display: none; } }
 
+/* Topics to learn, and what can be tried out */
+.lesson h2 { font-size: 20px; margin: 2px 0 6px; }
+.lesson-state { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; color: var(--soft); }
+.lesson-text p, .lesson li, .stepwise p { margin: 5px 0; line-height: 1.5; }
+.lesson ol, .lesson ul { margin: 0; padding-left: 22px; }
+.lesson .watch li::marker { color: #ff9f45; }
+.lesson .ask { background: var(--back); border-radius: var(--rs); padding: 6px 12px; }
+.stepwise .detail-actions { margin-top: 8px; }
+.cat-heading .row { display: flex; gap: 6px; }
+.questions { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.questions details { background: var(--back); border-radius: var(--rs); padding: 0 12px; }
+.questions summary { padding: 10px 0; cursor: pointer; line-height: 1.35; }
+.questions p { margin: 0 0 10px; color: var(--soft); line-height: 1.45; }
+.lesson-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.lesson-list .way { justify-content: flex-start; }
+.lesson-list .way .learn-bar { width: 100%; margin-top: auto; }
+.explore { min-width: 0; }
+.explorer { display: block; background: var(--back); border-radius: var(--rs); }
+.explorer.live { touch-action: none; cursor: crosshair; }
+.explorer-result { padding: 8px 2px; font-variant-numeric: tabular-nums; min-height: 56px; }
+.explorer-result p { margin: 2px 0; line-height: 1.4; }
+.explorer-result.wrong { color: var(--danger); }
+.explorer-controls { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 4px 18px; margin-bottom: 6px; }
+.explorer-text, .explorer-examples { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.explorer-text input { flex: 1; min-width: 140px; min-height: 38px; }
+.explorer-text span { min-width: 74px; }
+.explorer-examples .chip { min-height: 30px; font-size: 13px; }
+.explorer-slider { display: grid; grid-template-columns: 74px 1fr 78px; gap: 8px; align-items: center; min-height: 38px; font-size: 14px; }
+.explorer-slider input { width: 100%; min-width: 0; }
+.explorer-slider output { text-align: right; font-variant-numeric: tabular-nums; }
+
 /* Practice */
 .practice { display: flex; flex-direction: column; gap: 10px; min-height: 100%; }
 .practice h2 { font-size: 19px; margin: 6px 0; line-height: 1.3; }

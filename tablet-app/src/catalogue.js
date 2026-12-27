@@ -6,6 +6,7 @@ import { noteOf } from "./catalog/notes.js";
 import { build as buildReady, READY, readyCircuit } from "./catalog/ready.js";
 import { figure, FIGURES, GROUPS } from "./figures.js";
 import { formula, formulaItem, sheet } from "./formulas.js";
+import { courseOverview, EXPLORERS, explorer, lessonPage } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
 import { boundsOf } from "./ink.js";
 import { union } from "./geometry.js";
@@ -42,10 +43,10 @@ function truthOf(id) {
  */
 export function catalogue(ws, start = null) {
   return (body) => {
-    const state = { place: "CSSE2010", tab: "figures", ...settings.catalogue, query: "", detail: start }, dark = () => settings.theme !== "light";
+    const state = { place: "ELEC2300", tab: "learn", ...settings.catalogue, query: "", detail: start, explore: null }, dark = () => settings.theme !== "light";
     const keep = (values) => { Object.assign(state, values); settings.catalogue = { place: state.place, tab: state.tab }; };
     const side = h("nav", { class: "cat-side", "aria-label": "Courses" }), main = h("div", { class: "cat-main" }), tabs = h("div", { class: "cat-tabs" });
-    const search = h("input", { type: "search", placeholder: "Search figures, circuits, formulas", "aria-label": "Search the Catalogue", oninput: () => { state.query = search.value; state.detail = null; if (state.tab === "practice") keep({ tab: "figures" }); show(); } });
+    const search = h("input", { type: "search", placeholder: "Search figures, circuits, formulas", "aria-label": "Search the Catalogue", oninput: () => { state.query = search.value; state.detail = state.explore = null; if (state.tab === "practice") keep({ tab: "figures" }); show(); } });
     let watch = null;
     const lazily = (canvas, paint) => { canvas.paint = paint; watch.observe(canvas); return canvas; };
     const fresh = () => { watch?.disconnect(); watch = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) { watch.unobserve(target); target.paint(target); } }, { root: main, rootMargin: "200px" }); };
@@ -55,7 +56,7 @@ export function catalogue(ws, start = null) {
     // What is chosen at the left ------------------------------------------------------------------------
     const chosen = () => { const [course, index] = state.place.split(" "); return TOPICS.filter((t) => t.course.id === course && (index === undefined || t.index === Number(index))); };
     const showSide = () => {
-      const entry = (id, name, count, cls = "") => button([h("span", { class: "text" }, name), count !== null && h("span", { class: "count" }, String(count))], () => { search.value = state.query = ""; state.detail = null; keep({ place: id }); show(); }, { class: `${cls} ${state.place === id && !state.query ? "on" : ""}`, "aria-pressed": String(state.place === id && !state.query) });
+      const entry = (id, name, count, cls = "") => button([h("span", { class: "text" }, name), count !== null && h("span", { class: "count" }, String(count))], () => { search.value = state.query = ""; state.detail = state.explore = null; keep({ place: id }); if (state.tab === "learn" && !chosen().length) keep({ tab: "figures" }); show(); }, { class: `${cls} ${state.place === id && !state.query ? "on" : ""}`, "aria-pressed": String(state.place === id && !state.query) });
       const parts = [], open = state.place.split(" ")[0];
       for (const course of COURSES) {
         const n = new Set(course.topics.flatMap((t) => [...t.figs, ...t.ready])).size;
@@ -112,6 +113,17 @@ export function catalogue(ws, start = null) {
       if (!main.childElementCount) main.append(h("p", { class: "info" }, "Nothing found."));
     };
 
+    // Learning -----------------------------------------------------------------------------------------------
+    const showLearn = () => {
+      const course = chosen(), put = (items) => ws.placeItems(items), go = (values) => { keep(values); show(); };
+      if (state.explore) { main.append(h("div", { class: "detail-head" }, iconButton("back", "Back to the Course", () => { state.explore = null; show(); }), h("h2", {}, EXPLORERS[state.explore].n)), explorer(state.explore, put)); return; }
+      if (!course.length) keep({ place: COURSES[0].id });
+      const topics = chosen();
+      if (topics.length > 1) return main.append(...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
+      const [entry] = topics;
+      main.append(lessonPage(entry, { picture, put, formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, main.clientWidth));
+    };
+
     // One figure with its explanation ------------------------------------------------------------------------
     const showDetail = (id) => {
       const ready = readyCircuit(id), f = ready || figure(id), star = settings.favoriteFigures.includes(id), topics = topicsOf(id), wide = Math.min(520, main.clientWidth - 30), note = ready ? ready.about : noteOf(id);
@@ -137,10 +149,11 @@ export function catalogue(ws, start = null) {
       main.replaceChildren();
       main.scrollTop = 0;
       const p = progress(chosen().length ? chosen() : TOPICS);
-      tabs.replaceChildren(segments([["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"]], state.tab, (tab) => { state.detail = null; search.value = state.query = ""; keep({ tab }); show(); }));
+      tabs.replaceChildren(segments([["learn", "Learn"], ["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"]], state.tab, (tab) => { state.detail = state.explore = null; search.value = state.query = ""; keep({ tab }); show(); }));
       showSide();
       if (state.detail) showDetail(state.detail);
       else if (state.query.trim()) found();
+      else if (state.tab === "learn") showLearn();
       else if (state.tab === "practice") practice.start();
       else if (state.tab === "formulas") showFormulas();
       else showFigures();

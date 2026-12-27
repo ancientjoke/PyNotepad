@@ -6,6 +6,7 @@ import { figure } from "./figures.js";
 import { formula, linesOf, sheet } from "./formulas.js";
 import { productsTex, simplest } from "./logic.js";
 import { amount } from "./netlist.js";
+import { stepwise } from "./lesson.js";
 import { settings } from "./settings.js";
 import { button, h, iconButton, toast } from "./ui.js";
 
@@ -106,11 +107,11 @@ export class Practice {
     this.lastTask = id;
     this.where = t;
     const working = h("div", { class: "answer" }), verdict = h("div", { class: "verdict", role: "status" });
-    let counted = false;
+    let counted = false, hints = null;
     const count = (good) => { if (!counted) { counted = true; this.done[1]++; if (good) this.done[0]++; } };
     const input = !task.open && !task.choices && h("input", { type: "text", class: "task-input", autocomplete: "off", autocapitalize: "off", spellcheck: false, placeholder: task.unit ? `Your result in ${task.unit}, such as 4.7${/^(A|V|F|W|Hz|N|T)$/.test(task.unit) ? "m" : ""}` : "Your result", "aria-label": "Your Result" });
     const say = (good, text) => { verdict.textContent = text; verdict.className = `verdict ${good ? "good" : "bad"}`; };
-    const show = () => { working.replaceChildren(...linesOf(task.steps), ...(task.open ? [h("div", { class: "tex-line result" }, formula(task.solution, { size: 21 }))] : [])); foot(); working.scrollIntoView({ block: "nearest" }); };
+    const show = () => { hints?.remove(); working.replaceChildren(...linesOf(task.steps), ...(task.open ? [h("div", { class: "tex-line result" }, formula(task.solution, { size: 21 }))] : [])); foot(); working.scrollIntoView({ block: "nearest" }); };
     const check = () => {
       if (!input.value.trim()) return input.focus();
       const good = right(task, input.value, (text, unit) => readValue(text, unit));
@@ -124,7 +125,7 @@ export class Practice {
       const seen = working.childElementCount > 0;
       this.host.querySelector(".practice-foot").replaceChildren(...[
         button(seen ? "Put It on the Page" : "Solve on the Page", () => put(seen)), h("span", { class: "space" }),
-        !seen && button("Show Working", () => { if (!task.open) count(false); show(); }), seen && task.open && !counted && button("Not Right", () => { count(false); this.task(); }),
+        !seen && button("Hint", () => { hints ||= stepwise(task.steps.slice(0, -1).length ? task.steps.slice(0, -1) : task.steps, { next: "Another Hint", first: "First Hint" }); if (!hints.isConnected) { working.before(hints); hints.querySelector("button").click(); } }), !seen && button("Show Working", () => { if (!task.open) count(false); show(); }), seen && task.open && !counted && button("Not Right", () => { count(false); this.task(); }),
         seen ? button(task.open && !counted ? "I Had It" : "Next", () => { if (task.open) count(true); this.task(); }, { class: "main" }) : input && button("Check", check, { class: "main" }),
       ].filter(Boolean));
     };

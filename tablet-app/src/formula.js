@@ -6,9 +6,9 @@ const FUNCTIONS = {
 };
 const CONSTANTS = { pi: Math.PI, e: Math.E };
 
-function tokens(text) {
-  const found = [], source = text.toLowerCase().replace(/^\s*(?:y|f\(x\))\s*=/, "").replaceAll("\u03c0", "pi").replaceAll("\u00b7", "*").replaceAll("\u2212", "-").replaceAll("**", "^").replaceAll("\u00b2", "^2").replaceAll("\u00b3", "^3");
-  const names = [...Object.keys(FUNCTIONS), ...Object.keys(CONSTANTS), "x"].sort((a, b) => b.length - a.length);
+function tokens(text, vars) {
+  const found = [], source = text.toLowerCase().replace(vars.length > 1 ? /^\s*(?:z|f\(x,\s*y\)|y'|dy\/dx)\s*=/ : /^\s*(?:y|f\(x\))\s*=/, "").replaceAll("\u03c0", "pi").replaceAll("\u00b7", "*").replaceAll("\u2212", "-").replaceAll("**", "^").replaceAll("\u00b2", "^2").replaceAll("\u00b3", "^3");
+  const names = [...Object.keys(FUNCTIONS), ...Object.keys(CONSTANTS), ...vars].sort((a, b) => b.length - a.length);
   for (let i = 0; i < source.length;) {
     const rest = source.slice(i), number = rest.match(/^(?:\d+\.?\d*|\.\d+)/), name = names.find((n) => rest.startsWith(n));
     if (/^\s/.test(rest)) { i++; continue; }
@@ -20,12 +20,12 @@ function tokens(text) {
   return found;
 }
 
-/** Returns a function of x. Throws an error with a message for the user. */
-export function parseFormula(text) {
-  const list = tokens(text);
+/** Returns a function of x, or of all `vars`. Throws an error with a message for the user. */
+export function parseFormula(text, vars = ["x"]) {
+  const list = tokens(text, vars);
   let at = 0;
   const peek = () => list[at], take = () => list[at++];
-  const starts = (t) => typeof t === "number" || t === "(" || t === "x" || t in CONSTANTS || t in FUNCTIONS;
+  const starts = (t) => typeof t === "number" || t === "(" || vars.includes(t) || t in CONSTANTS || t in FUNCTIONS;
   const sum = () => {
     let left = product();
     while (peek() === "+" || peek() === "-") {
@@ -58,7 +58,8 @@ export function parseFormula(text) {
   const single = () => {
     const token = take();
     if (typeof token === "number") return () => token;
-    if (token === "x") return (x) => x;
+    // With several variables, what is called x here is the list of all of them
+    if (vars.includes(token)) { const i = vars.indexOf(token); return vars.length === 1 ? (x) => x : (all) => all[i]; }
     if (token in CONSTANTS) return () => CONSTANTS[token];
     if (token === "(" || token === "|") {
       const inside = sum();
@@ -79,7 +80,7 @@ export function parseFormula(text) {
   };
   const result = sum();
   if (at < list.length) throw new Error(`"${peek()}" is in the wrong place.`);
-  return result;
+  return vars.length === 1 ? result : (...all) => result(all);
 }
 
 /** A height that shows the interesting part, even if the curve goes to infinity somewhere. */

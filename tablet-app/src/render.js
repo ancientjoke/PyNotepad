@@ -4,7 +4,7 @@ import { grow, intersects } from "./geometry.js";
 import { boundsOf, opacityOf, pathOf } from "./ink.js";
 import { hasPdfPicture, pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
 import { goodRange, parseFormula, tick } from "./formula.js";
-import { placeIn, shapeOf } from "./figures.js";
+import { placeIn, shapeOf, traceFigure } from "./figures.js";
 import { store } from "./store.js";
 
 export const CANVAS = { light: "#e9ebee", dark: "#000000" };
@@ -216,6 +216,14 @@ export function drawItem(ctx, item, env = {}) {
   if (item.link && env.frames) drawLink(ctx, item, env);
 }
 
+const inParts = new WeakMap();
+/** A picture with several colors: [color or null for that of the item, width, path, filled] */
+function partsOf(item) {
+  let parts = inParts.get(item);
+  if (!parts) inParts.set(item, (parts = item.own.parts.map(([c, width, d, fill]) => [c, width, traceFigure(item, d), fill])));
+  return parts;
+}
+
 function drawFigure(ctx, item, env) {
   const f = shapeOf(item);
   if (!f) return;
@@ -224,9 +232,16 @@ function drawFigure(ctx, item, env) {
   ctx.lineWidth = item.w0 * (f.k || 1);
   ctx.lineCap = ctx.lineJoin = "round";
   if (item.o) ctx.globalAlpha = item.o;
-  if (!item.own || item.own.line) ctx.stroke(pathOf(item));
+  if (item.own?.parts) {
+    for (const [c, width, path, fill] of partsOf(item)) {
+      ctx.strokeStyle = ctx.fillStyle = c ? shown(c, env) : color;
+      ctx.lineWidth = width * at.scale;
+      if (fill) ctx.fill(path); else ctx.stroke(path);
+    }
+  } else if (!item.own || item.own.line) ctx.stroke(pathOf(item));
   if (f.f) ctx.fill(pathOf(item));
-  for (const [text, x, y, size, align, bold] of f.t || []) {
+  for (const [text, x, y, size, align, bold, c] of f.t || []) {
+    ctx.fillStyle = c ? shown(c, env) : color;
     ctx.font = `${bold ? "bold " : ""}${size * at.scale}px ${FONT}`;
     ctx.textAlign = straight ? align : "center";
     ctx.textBaseline = "middle";
