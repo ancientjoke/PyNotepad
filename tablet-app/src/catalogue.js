@@ -137,6 +137,13 @@ export function catalogue(ws, start = null) {
       for (const { topic, course: c } of course) if (topic.formulas.length) main.append(heading(course === TOPICS ? `${c.id}: ${topic.n}` : topic.n, button("All on the Page", async () => { ws.editor.insert(await sheet(topic.formulas.flatMap(([name, tex, about]) => [about ? `${name} (${about})` : name, { tex }]), { title: topic.n, color: settings.shape.c })); ws.showTools(); }, { class: "chip" })), h("div", { class: "formula-list" }, topic.formulas.map(row)));
     };
 
+    /** The chapters of the study guides with all the words of the search. */
+    const inGuides = async () => {
+      const now = courseNow(), where = now && pack, all = words(state.query), hit = (text) => all.every((w) => text.toLowerCase().includes(w));
+      if (!where || !all.length) return null;
+      const texts = await plainNotes(now.id).catch(() => ({})), hits = where.chapters.filter((c) => hit(`${c.title} ${c.sheet || ""} ${texts[c.id]}`)).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 14);
+      return hits.length ? [heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : null;
+    };
     const found = () => {
       const all = words(state.query), hit = (text) => all.every((w) => text.toLowerCase().includes(w)), score = (name) => (name.toLowerCase().startsWith(all[0]) ? 0 : hit(name) ? 1 : 2), here = new Set(chosen().flatMap((t) => (courseNow()?.topics || [t.topic]).flatMap((o) => [...o.figs, ...o.ready]))), far = (id) => (here.size && !here.has(id) ? 3 : 0);
       const topicNames = new Map();
@@ -148,12 +155,8 @@ export function catalogue(ws, start = null) {
       if (formulas.length) main.append(heading("Formulas"), h("div", { class: "formula-list" }, formulas.slice(0, 40).map(row)));
       const none = main.childElementCount ? null : h("p", { class: "info" }, "Nothing found.");
       if (none) main.append(none);
-      const now = courseNow(), mark = turn, where = now && pack;
-      if (where) plainNotes(now.id).then((texts) => {
-        if (mark !== turn) return;
-        const hits = where.chapters.filter((c) => hit(`${c.title} ${c.sheet || ""} ${texts[c.id]}`)).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 14);
-        if (hits.length) { none?.remove(); main.prepend(heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))); }
-      }, () => {});
+      const now = courseNow(), mark = turn;
+      inGuides().then((list) => { if (mark === turn && list) { none?.remove(); main.prepend(...list); } });
       if (now) materialPage({ ...materialUse(now), query: state.query.trim() }).then((page) => { if (mark === turn && page) { none?.remove(); main.prepend(page); } });
     };
 
@@ -166,18 +169,18 @@ export function catalogue(ws, start = null) {
     const showMaterial = () => {
       const now = courseNow(), mark = turn, of = special(), index = of || state.place === now.id ? null : Number(state.place.match(/\d+$/)[0]), week = of?.[0] === "w" ? Number(of[1]) : null, wait = h("p", { class: "info" }, "Looking through the material...");
       main.append(wait);
-      materialPage({ ...materialUse(now), topic: index, week, query: state.query.trim() }).then((page) => { if (mark === turn) main.replaceChildren(page || h("p", { class: "info" }, "Nothing found in the material.")); });
+      materialPage({ ...materialUse(now), topic: index, week, query: state.query.trim() }).then(async (page) => { const guides = await inGuides(); if (mark === turn) main.replaceChildren(...(guides || []), page || (guides ? "" : h("p", { class: "info" }, "Nothing found in the material."))); });
     };
 
     /** Figures inside of notes: as wide as there is room, each with its own proportions. */
     const fitted = (id) => { const ready = readyCircuit(id), f = ready ? null : figure(id), room = Math.max(240, main.clientWidth - 26), wide = Math.min(room, f?.art ? 640 : ready ? 560 : 420), high = f ? (wide * f.h) / f.w : wide * 0.52, k = Math.min(1, 360 / high); return picture(id, Math.round(wide * k), Math.round(high * k) + (f?.art ? 0 : 10), true); };
     const drawing = (own) => { const room = Math.max(240, main.clientWidth - 60), k = Math.min(room / own.w, 1.3), canvas = h("canvas", { class: "big", width: Math.round(own.w * k * 2) + 16, height: Math.round(own.h * k * 2) + 16, style: { width: `${Math.round(own.w * k) + 8}px`, height: `${Math.round(own.h * k) + 8}px` } }), ctx = canvas.getContext("2d"); ctx.setTransform(2 * k, 0, 0, 2 * k, 8, 8); drawItem(ctx, { t: "fig", own, x: 0, y: 0, w: own.w, h: own.h, c: "#1e1e1e", w0: 1.4 }, { dark: dark(), pixels: 2 * k }); return canvas; };
-    const openChapter = (id) => { if (!state.chapter) state.from = main.scrollTop; search.value = state.query = ""; state.detail = null; state.chapter = id; show(); };
+    const openChapter = (id) => { if (!state.chapter) state.from = main.scrollTop; search.value = state.query = ""; state.detail = null; state.chapter = id; keep({ tab: "learn" }); show(); };
     const reader = () => ({ drawing, picture: fitted, about: (id) => { state.back = main.scrollTop; state.detail = id; show(); }, grow: () => body.dispatchEvent(new Event("growwindow")) });
 
     // Learning -----------------------------------------------------------------------------------------------
     /** Pages about weeks, the workbook and the guides get these: */
-    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeItems(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, back: () => { state.chapter = null; show(); main.scrollTop = state.from || 0; } }; return { ...use, draw: pictures(use) }; };
+    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeNotes(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, back: () => { state.chapter = null; show(); main.scrollTop = state.from || 0; } }; return { ...use, draw: pictures(use) }; };
     const showChapter = () => {
       const mark = turn, id = state.chapter;
       notesOf(courseNow().id).then((all) => { if (mark === turn) main.replaceChildren(chapterPage(weekUse(), id, all[id])); }, (error) => ws.app.failed("The guide could not be read", error));
@@ -190,7 +193,7 @@ export function catalogue(ws, start = null) {
       if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }
       if (topics.length > 1) return main.append(...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
-      main.append(lessonPage(entry, { ...reader(), put, formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, pack ? topicParts(weekUse(), entry.index) : []));
+      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, pack ? topicParts(weekUse(), entry.index) : []));
       const mark = turn, box = h("div", {});
       main.querySelector(".check-list").closest("section").before(box);
       pagesAbout(ws.app, entry.course.id, entry.index, docs.filter((d) => !d.file && !d.pack)).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });

@@ -86,7 +86,7 @@ export const DEPTH_2400 = [
     uses: [["Inside of every op-amp", t`One reference sets the currents of all stages. That is why a data sheet gives one supply current.`], ["LED drivers", t`Equal brightness needs equal currents, not equal voltages.`]],
     more: [
       { ask: [t`A mirror with $V_{CC} = 12$ V should deliver 2 mA (β = 150, $V_A = 80$ V). Find R, the true $I_O$ at $V_{CE} = 0.7$ V, and at 10 V.`], working: [x(t`R = \frac{12-0.7}{2\,\mathrm{mA}} = 5.65\,\mathrm{k\Omega}, \qquad I_O = \frac{2}{1+2/150} = 1.974\,\mathrm{mA}`), x(t`r_o = \frac{80}{1.974\,\mathrm{mA}} = 40.5\,\mathrm{k\Omega}`), x(t`I_O(10\,\mathrm V) = 1.974 + \frac{9.3}{40.5} = 2.20\,\mathrm{mA}`), t`The Early effect matters more here (+11 %) than the base currents (−1.3 %).`] },
-      { ask: [t`Design a Widlar source: 20 µA from $I_{REF} = 0.5$ mA.`], working: [x(t`R_E = \frac{V_T}{I_O}\ln\frac{I_{REF}}{I_O} = \frac{25\,\mathrm{mV}}{20\,\mathrm{\mu A}}\ln25 = 4.02\,\mathrm{k\Omega}`)] },
+      { ask: [t`Design a Widlar source: 20 µA from $I_{REF} = 0.5$ mA.`], working: [t`The current shall be 25 times smaller, so $V_{BE}$ has to be $25\,\mathrm{mV}\cdot\ln25 = 80$ mV smaller. This voltage lies at $R_E$:`, x(t`R_E = \frac{V_T}{I_O}\ln\frac{I_{REF}}{I_O} = \frac{25\,\mathrm{mV}}{20\,\mathrm{\mu A}}\ln25 = 4.02\,\mathrm{k\Omega}`)] },
     ],
   },
   { // Differential amplifiers

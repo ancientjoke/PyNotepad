@@ -11,12 +11,6 @@ const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3
 const span = ([a, b]) => (a === b ? `${a}` : `${a}\u2013${b}`);
 /** Which weeks there is something for: those of the pack and those of uploads. */
 export const weeksWith = (pack, docs) => [...new Set([...(pack?.weeks || []).map((w) => w.n), ...docs.flatMap((d) => (d.file ? [] : d.weeks || []))])].sort((a, b) => a - b);
-/** The week in the name of a file or its folder: "Week 5/slides.pdf", "wk05 tutorial" */
-export function weekIn(name) {
-  const found = name.replace(/_/g, " ").match(/(?:^|[^a-z])(?:week|wk)[\s\-.]*0?(\d{1,2})(?!\d)/i);
-  return found && Number(found[1]) >= 1 && Number(found[1]) <= 15 ? Number(found[1]) : null;
-}
-
 /** A chapter of a guide as a line one can tap. */
 const chapterRow = (use, chapter) => button([chapter.q ? h("span", { class: "number" }, `Q${chapter.q}`) : null, h("span", { class: "text" }, rich(chapter.title, 15)), icon("next")], () => use.chapter(chapter.id), { class: "chapter-row" });
 const entryButton = (use, entry) => button([h("span", { class: "number" }, `p. ${entry.page}`), h("span", { class: "text" }, rich(entry.text, 14.5))], () => use.file(entry.file, entry.at), { class: "book-row", "aria-label": `Workbook page ${entry.page}` });
@@ -63,7 +57,7 @@ export function chapterPage(use, id, lines) {
   // "p. 23" leads to that page of the workbook
   for (const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), list = []; ;) {
     const node = walker.nextNode();
-    if (node) { if (/\bpp?\.\s*\d{2,3}/.test(node.data) && !node.parentElement.closest("svg, .formula")) list.push(node); continue; }
+    if (node) { if (/\bpp?\.\s*\d{2,3}/.test(node.data) && !node.parentElement.closest("svg, .tex")) list.push(node); continue; }
     for (const text of list) text.replaceWith(...text.data.split(/(\bpp?\.\s*\d{2,3}(?:\u2013\d{2,3})?)/).map((s, i) => { const place = i % 2 && pack.place(Number(s.match(/\d+/)[0])); return place ? button(s, () => use.file(place.file.id, place.at), { class: "page-link", "aria-label": `Workbook page ${s.match(/\d+/)[0]}` }) : s; }));
     break;
   }

@@ -143,6 +143,24 @@ export async function tableItem(rows, { plain = false, width = 460, size = 13.5,
   return picture(all, y, lines, d, t, color);
 }
 
+const heads = new WeakSet();
+/** Long notes in pieces that are not higher than `tall`. A piece does not end with a heading. */
+export function split(items, tall) {
+  const parts = [];
+  let now = [], top = items[0]?.y || 0;
+  for (const item of items) {
+    if (now.length && item.y + item.h - top > tall) {
+      const next = [];
+      while (now.length > 1 && heads.has(now[now.length - 1])) next.unshift(now.pop());
+      parts.push(now);
+      now = next;
+      top = (next[0] || item).y;
+    }
+    now.push(item);
+  }
+  return now.length ? [...parts, now] : parts;
+}
+
 /** Notes below each other, as items: for explanations and solutions. */
 export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "" } = {}) {
   const items = [];
@@ -155,7 +173,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     y += f.h + 9;
   };
   const add = async (line) => {
-    if (line.head) { y += 8; await say(line.head, true); return; }
+    if (line.head) { y += 8; await say(line.head, true); heads.add(items[items.length - 1]); return; }
     if (line.own) { const k = Math.min(1.2, width / line.own.w); items.push({ id: uid(), t: "fig", own: line.own, x: x + (width - line.own.w * k) / 2, y: y + 4, w: line.own.w * k, h: line.own.h * k, c: color, w0: 1.4 }); y += line.own.h * k + 14; return; }
     if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); return; }
     if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
@@ -167,7 +185,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     items.push({ ...item, x: x + 20, y: y + 2, w: item.w * k, h: item.h * k });
     y += item.h * k + 12;
   };
-  if (title) write(title, true);
+  if (title) { write(title, true); heads.add(items[0]); }
   for (const line of lines) await add(line);
   return items;
 }

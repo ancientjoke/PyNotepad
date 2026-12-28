@@ -1,0 +1,107 @@
+// The notes in depth and the illustrations: complete, typeset, and in the right place.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { withFormulas } from "../../src/catalog/art.js";
+import { COURSES } from "../../src/catalog/courses.js";
+import { DEPTH } from "../../src/catalog/depth.js";
+import { ILLUSTRATIONS } from "../../src/catalog/illustrations.js";
+import { noteOf } from "../../src/catalog/notes.js";
+import { readyCircuit } from "../../src/catalog/ready.js";
+import { figure, newFigure } from "../../src/figures.js";
+import { typeset } from "../../src/maths.js";
+
+const PIECES = /\$((?!\s)[^$]*?[^$\s])\$(?![\w])/;
+const typesets = (tex, where) => { const f = typeset(tex, false); assert.ok(f.d && f.w > 0 && !/undefined|NaN/.test(f.d), `${where}: ${tex}`); };
+/** Every text and formula in lines of notes. */
+function check(lines, where) {
+  for (const line of lines.flat()) {
+    if (typeof line === "string") { line.split(PIECES).forEach((part, i) => { if (i % 2) typesets(part, where); else assert.ok(!/\\[a-z]/.test(part.replace(/\\(n|0|r)/g, "")), `${where}: ${part}`); }); continue; }
+    if (line.tex) typesets(line.tex, where);
+    else if (line.fig) assert.ok(figure(line.fig) || readyCircuit(line.fig), `${where}: no figure ${line.fig}`);
+    else if (line.table) { assert.ok(line.table.length > 1 && line.table.every((r) => r.length === line.table[0].length), `${where}: table ${line.table[0]}`); check(line.table, where); }
+    else assert.ok(line.code !== undefined, `${where}: ${JSON.stringify(line)}`);
+  }
+}
+
+test("each topic of the three courses has notes in depth", () => {
+  for (const id of ["ELEC2300", "ELEC2400", "CSSE2310"]) {
+    const { topics } = COURSES.find((c) => c.id === id);
+    topics.forEach((topic, i) => {
+      const depth = DEPTH[`${id} ${i}`], where = `${id} ${topic.n}`;
+      assert.ok(depth && depth.week && depth.parts.length >= 4 && depth.uses.length >= 2 && depth.more.length >= 1, where);
+      for (const [name, ...lines] of depth.parts) { assert.ok(name && lines.length, where); check([name, ...lines], `${where}, ${name}`); }
+      for (const [name, text] of depth.uses) check([name, text], where);
+      for (const { ask, working } of depth.more) { assert.ok(ask.length && working.length > 1, where); check([...ask, ...working], where); }
+      const shown = depth.parts.flat().filter((l) => l.fig);
+      assert.ok(shown.length >= 1, `${where} has pictures`);
+      for (const { fig } of shown) if (figure(fig)?.art) assert.ok(topic.figs.includes(fig), `${fig} is among the figures of ${topic.n}`);
+    });
+  }
+});
+
+test("illustrations: explained, used, and nothing reaches out of the picture", () => {
+  const list = withFormulas(ILLUSTRATIONS, typeset), used = new Set(COURSES.flatMap((c) => c.topics.flatMap((t) => t.figs)));
+  assert.equal(new Set(list.map((f) => f.id)).size, list.length);
+  assert.ok(list.length >= 98);
+  for (const f of list) {
+    assert.ok(noteOf(f.id).length > 40, `${f.id} has an explanation`);
+    assert.ok(used.has(f.id), `${f.id} belongs to a topic`);
+    assert.ok(!f.formulas?.length, `${f.id}: all formulas are outlines`);
+    for (const [, , d] of f.parts) {
+      assert.ok(d && !/NaN|undefined/.test(d), f.id);
+      // Only commands with absolute places
+      const v = (d.match(/[MLQC][^a-zA-Z]*/g) || []).flatMap((c) => c.slice(1).match(/-?[\d.]+/g) || []).map(Number);
+      for (let i = 0; i + 1 < v.length; i += 2) assert.ok(v[i] >= -6 && v[i] <= f.w + 6 && v[i + 1] >= -6 && v[i + 1] <= f.h + 6, `${f.id}: ${v[i]}, ${v[i + 1]} of ${f.w} x ${f.h}`);
+    }
+    for (const [text, x, y] of f.t) assert.ok(text && x >= -2 && x <= f.w + 2 && y >= 0 && y <= f.h + 2, `${f.id}: ${text}`);
+  }
+});
+
+test("an illustration on a page does not need the catalogue", () => {
+  const item = newFigure("icapenergy");
+  assert.equal(item.fig, undefined);
+  assert.ok(item.own.parts && item.own.t.length && item.own.w === item.w);
+});
+
+test("study guides in LaTeX become notes", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "guide-")), guide = join(folder, "g.tex"), out = join(folder, "out.json");
+  writeFileSync(guide, String.raw`\documentclass{article}
+\newtcolorbox{recipe}[1]{breakable,fonttitle=\bfseries,title={#1}}
+\newtcolorbox{example}[1][]{title={Worked example #1}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\ddt}[1]{\frac{\mathrm{d}#1}{\mathrm{d}t}}
+\newcommand{\step}[1]{\textbf{Step #1.}}
+\newcommand{\answer}[1]{\fbox{#1}}
+\begin{document}
+\maketitle
+\section{Cooling (p.\,42)} % a remark
+The \textbf{rate $\ddt{T}$} is ---as a rule--- \emph{proportional} to 5\% of it, see~\ref{sec:b}.
+\begin{recipe}{Recipe: solve it}
+\begin{enumerate}[label=(\alph*)]
+\item Separate: \[ \int\frac{1}{y}\dd y = -kt \]
+\item Integrate.
+\end{enumerate}
+\end{recipe}
+\begin{example}[with numbers]
+\step{1} Put in $t=0$.
+
+\answer{$T = 20$}
+\end{example}
+\section{Table}\label{sec:b}
+\begin{tabular}{|l|l|}\hline
+\textbf{Case} & \textbf{Meaning}\\ \hline
+$k>0$ & cools \& settles\\ \hline
+\end{tabular}
+\end{document}`);
+  try { execFileSync("python3", ["-I", new URL("../../tools/guides.py", import.meta.url).pathname, out, guide], { stdio: "pipe" }); } catch (e) { if (e.code === "ENOENT") return t.skip("no python here"); throw e; }
+  const [{ sections: [a, b] }] = JSON.parse(readFileSync(out));
+  assert.deepEqual([a.title, a.n, b.title, b.n], ["Cooling (p. 42)", 1, "Table", 2]);
+  assert.equal(a.lines[0], "The **rate $\\frac{\\mathrm{d}T}{\\mathrm{d}t}$** is \u2013as a rule\u2013 __proportional__ to 5% of it, see\u00a02.");
+  assert.deepEqual(a.lines[1], { box: "recipe", title: "Recipe: solve it", lines: [{ list: [["Separate:", { tex: "\\int\\frac{1}{y}\\,\\mathrm{d} y = -kt" }], "Integrate."], numbered: "a" }] });
+  assert.deepEqual(a.lines[2], { box: "example", title: "Worked example with numbers", lines: ["**Step 1.** Put in $t=0$.", { box: "answer", lines: ["$T = 20$"] }] });
+  assert.deepEqual(b.lines[0], { table: [["Case", "Meaning"], ["$k>0$", "cools & settles"]] });
+});

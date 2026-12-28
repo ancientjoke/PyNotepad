@@ -305,6 +305,8 @@ sub { font-size: .72em; line-height: 0; }
 .lesson-nav { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; position: sticky; top: 0; background: var(--panel); padding: 8px 0; z-index: 2; }
 .lesson-nav .chip { flex: none; min-height: 32px; font-size: 13px; }
 .lesson section { scroll-margin-top: 50px; }
+.lesson-body > section { padding-top: 14px; }
+.lesson-body > section > .cat-heading h3 { font-size: 17px; }
 .lesson-body { max-width: 860px; }
 .lesson-figure { display: block; width: 100%; padding: 0; min-height: 0; margin: 10px 0; background: none; border-radius: var(--rs); }
 .lesson-figure canvas.big { margin: 0 auto; }

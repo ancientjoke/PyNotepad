@@ -29,11 +29,14 @@ export function stepwise(lines, { size = 17, after = null, next = "Next Step", f
 
 const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3", {}, name), extra);
 
-/** Buttons that lead to the parts of a long page. `parts`: [name, element] */
-export function contents(parts) {
-  const bar = h("nav", { class: "lesson-nav", "aria-label": "On This Page" }, parts.map(([name, element]) => button(name, () => element.scrollIntoView({ block: "start", behavior: settings.motion ? "smooth" : "auto" }), { class: "chip" })));
-  return bar;
+/** Bring a part of a long page to the top. Formulas above it may still come and push it away. */
+function jump(element) {
+  const box = element.closest(".cat-main"), go = () => { element.scrollIntoView({ block: "start" }); return box.scrollTop; };
+  let at = go();
+  for (const ms of [60, 200, 500]) setTimeout(() => { if (element.isConnected && Math.abs(box.scrollTop - at) < 2) at = go(); }, ms);
 }
+/** Buttons that lead to the parts of a long page. `parts`: [name, element] */
+export const contents = (parts) => h("nav", { class: "lesson-nav", "aria-label": "On This Page" }, parts.map(([name, element]) => button(name, () => jump(element), { class: "chip" })));
 
 /** Pictures in notes: `use.picture(id)` draws a figure in the right size, a tap on it tells more. */
 export const pictures = (use) => (line) => (line.fig ? button([use.picture(line.fig)], () => use.about(line.fig), { class: "lesson-figure", "aria-label": `About ${figure(line.fig)?.n || line.fig}` }) : line.own ? use.drawing(line.own) : null);

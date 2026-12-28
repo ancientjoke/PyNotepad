@@ -1,12 +1,12 @@
 // The writing screen: toolbars and one or two documents side by side.
 
-import { askFormula, formulaItem } from "./formulas.js";
+import { askFormula, formulaItem, split } from "./formulas.js";
 import { Tryout } from "./tryout.js";
 import { isElectric } from "./solver.js";
 import { isLogic } from "./logic.js";
 import { beside, groupOf, leave, tabStrip } from "./tabs.js";
 import { arranged, cutOut, grouped } from "./clips.js";
-import { Doc, PAPERS } from "./doc.js";
+import { Doc, newPage, PAPERS } from "./doc.js";
 import { Editor } from "./editor.js";
 import { Exam } from "./exam.js";
 import { importImage, toPdf, toPicture } from "./export.js";
@@ -16,7 +16,7 @@ import { cardsOf } from "./paper.js";
 import { ExamPanel } from "./exampanel.js";
 import { pickFromBoard, removedList } from "./boardpicker.js";
 import { boxOf, removedPieces } from "./chunks.js";
-import { boundsOf, moved, PENS } from "./ink.js";
+import { boundsOf, moved, PENS, scaled } from "./ink.js";
 import { openPdf, pdfContents, pdfText, previewPdf } from "./pdf.js";
 import { pickFromPdf, pickPart } from "./picker.js";
 import { COMMON } from "./circuit.js";
@@ -1142,6 +1142,23 @@ export class Workspace {
   /** Things from the catalogue come to a free place on the page. */
   placeItems(items) {
     this.editor.insert(items);
+    this.showTools();
+  }
+
+  /** Notes may be longer than a page: then they go on in the next column, or on new pages. */
+  placeNotes(items) {
+    const { doc, editor } = this, box = items.reduce((b, i) => union(b, boundsOf(i)), null), shift = (list, dx, dy, p) => list.map((i) => ({ ...moved(i, dx, dy), id: uid(), ...(p ? { p } : {}) }));
+    if (doc.isBoard) {
+      const parts = box.h > 1800 ? split(items, 1500) : [items];
+      return this.placeItems(parts.flatMap((part, i) => shift(part, i * (box.w + 80), items[0].y - part[0].y)));
+    }
+    const at = doc.pages[editor.currentPage], k = Math.min(1, (at.w - 80) / box.w), tall = (at.h - 80) / k;
+    if (box.h <= tall) return this.placeItems(items);
+    const parts = split(items, tall), empty = !doc.itemsOn(at.id).length && !at.pdf, fresh = parts.slice(empty ? 1 : 0).map(() => newPage(at.pdf ? "blank" : at.paper, at)), pages = [...(empty ? [at] : []), ...fresh], index = editor.currentPage + 1;
+    const put = parts.flatMap((part, i) => shift(k < 1 ? part.map((item) => scaled(item, box.x, part[0].y, k, k)) : part, 40 - box.x, 40 - part[0].y, pages[i].id));
+    doc.apply({ pages: [...doc.pages.slice(0, index), ...fresh, ...doc.pages.slice(index)], items: [...doc.items, ...put] });
+    editor.goToPage(doc.pages.findIndex((p) => p.id === pages[0].id));
+    toast(`${pages.length} pages of notes.`);
     this.showTools();
   }
 

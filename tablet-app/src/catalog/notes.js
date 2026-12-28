@@ -1,5 +1,7 @@
 // What a figure shows and what to watch out for, in one to three sentences.
 
+import { ART_NOTES } from "./notes-art.js";
+
 export const NOTES = {
   pointers: "A pointer holds an address. A string is an array of char that ends with a byte 0.", argvfig: "What was typed on the command line: argv[0] is the name of the program, and after the last argument stands NULL.", procmem: "The stack grows down with each call of a function, the heap grows up with malloc(). Code and constants cannot be changed.",
   gccsteps: "Each .c file goes through the first three steps on its own. Only the linker sees all of them together.", makedeps: "If util.h changes, both object files are older than it, so both are built again, and then prog.", permbits: "Three groups of three bits: for the owner, the group and everybody else. The first letter tells the type: - file, d directory, l symbolic link.",
@@ -65,4 +67,4 @@ export const NOTES = {
   slope: "At each point a short line with the slope f(x, y). Solutions follow the lines.", euler: "Follows the slope at the beginning of each step, so it drifts away from the solution. Half the step, half the error.", damping: "Underdamped swings, critically damped is the fastest way back without swinging, overdamped creeps.", springmass: "m x\u2033 + c x\u2032 + k x = F(t).", tank: "Rate of change = what comes in \u2212 what goes out.", phaseline: "Arrows show where y grows or falls. Both towards it: stable; both away: unstable.",
 };
 const SAME = { and3: "and2", and4: "and2", nand3: "nand2", nand4: "nand2", or3: "or2", or4: "or2", nor3: "nor2", nor4: "nor2", xor3: "xor2", xnor3: "xnor2", pipeIDEX: "pipeIFID", pipeEXMEM: "pipeIFID", pipeMEMWB: "pipeIFID", gndc: "gnd", gnds: "gnd", battery: "vdc", cell: "vdc" };
-export const noteOf = (id) => NOTES[id] || NOTES[SAME[id]] || "";
+export const noteOf = (id) => NOTES[id] || ART_NOTES[id] || NOTES[SAME[id]] || "";

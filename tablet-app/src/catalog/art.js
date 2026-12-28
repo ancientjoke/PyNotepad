@@ -78,7 +78,7 @@ export class Art {
 
   done() {
     const parts = [...this.fills, ...[...this.lines].map(([key, d]) => { const [c, w] = key.split("|"); return [color(c), Number(w), d]; })];
-    return { d: parts.filter((p) => !p[3]).map((p) => p[2]).join(""), parts, t: this.t, formulas: this.formulas };
+    return { d: parts.filter((p) => !p[3]).map((p) => p[2]).join(""), parts, t: this.t.filter(([s]) => s), formulas: this.formulas };
   }
 }
 

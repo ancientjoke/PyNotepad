@@ -10,7 +10,6 @@ import { figure } from "./figures.js";
 import { packOf, waiting } from "./pack.js";
 import { settings } from "./settings.js";
 import { store } from "./store.js";
-import { weekIn } from "./weeks.js";
 
 /** The courses of the app and those that were added. */
 export const allCourses = () => [...COURSES, ...(settings.courses || []).map((c) => ({ ...c, topics: [], own: true }))].filter((c) => !(settings.hiddenCourses || []).includes(c.id));
@@ -25,6 +24,12 @@ export function partOf(name) {
   if (/ (assignment|ass|assn|a \d|project|homework|hw) /.test(n)) return "assignment";
   if (/ (lec\w*|lecture\w*|slides?|week|wk|module|chapter|ch|topic|unit|notes?|\d{1,2} \d{1,2}) /.test(n)) return "lecture";
   return "notes";
+}
+
+/** The week in the name of a file or its folder: "Week 5/slides.pdf", "wk05 tutorial" */
+export function weekIn(name) {
+  const found = name.replace(/_/g, " ").match(/(?:^|[^a-z])(?:week|wk)[\s\-.]*0?(\d{1,2})(?!\d)/i);
+  return found && Number(found[1]) >= 1 && Number(found[1]) <= 15 ? Number(found[1]) : null;
 }
 
 // Which topic a page is about ------------------------------------------------------------------------------
