@@ -82,13 +82,16 @@ export function rich(text, size = 17) {
 /** The title of a box, if it has none of its own. */
 export const titleOf = (box) => box.title || { idea: "The idea", trap: "Careful", answer: "Answer" }[box.box] || "";
 const STYLES = { a: "lower-alpha", i: "lower-roman" };
+/** Is all of the text one group in braces? */
+const balanced = (s) => { let depth = 0; for (let i = 0; i < s.length; i++) { if (s[i] === "\\") { i++; continue; } if (s[i] === "{") depth++; else if (s[i] === "}" && !--depth) return i === s.length - 1; } return false; };
 /** One line of notes as an element: a text, { tex }, { code }, { table }, { list }, { head } or { box, lines }. */
 export function lineOf(line, size = 17, draw = null) {
+  if (line.tex?.startsWith("\\boxed{") && line.tex.endsWith("}") && balanced(line.tex.slice(7))) line = { tex: line.tex.slice(7, -1), framed: true };
   const inner = (list) => list.map((l) => lineOf(l, size, draw));
   if (typeof line === "string") return h("p", {}, rich(line, size));
   const own = draw?.(line);
   if (own) return own;
-  if (line.tex) return h("div", { class: "tex-line" }, formula(line.tex, { size }));
+  if (line.tex) return h("div", { class: line.framed ? "tex-line framed" : "tex-line" }, formula(line.tex, { size: line.framed ? size * 1.08 : size }));
   if (line.code !== undefined) return h("pre", { class: "code" }, line.code);
   if (line.table) return h("div", { class: "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
   if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
@@ -192,8 +195,10 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     if (line.code !== undefined) { write(line.code); return; }
     if (!line.tex) { await say(line.text ?? line); return; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);
-    items.push({ ...item, x: x + 20, y: y + 2, w: item.w * k, h: item.h * k });
-    y += item.h * k + 12;
+    const pad = line.framed ? 9 : 0, [w, high] = [item.w * k, item.h * k];
+    items.push({ ...item, x: x + 20 + pad, y: y + 2 + pad, w, h: high });
+    if (line.framed) items.push({ ...picture(w + 2 * pad, high + 2 * pad, `M0 0H${w + 2 * pad}V${high + 2 * pad}H0Z`, "", [], color), x: x + 20, y: y + 2 });
+    y += high + 12 + 2 * pad;
   };
   if (title) { await say(title, true, true); heads.add(items[0]); }
   for (const line of lines) await add(line);

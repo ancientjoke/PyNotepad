@@ -134,5 +134,6 @@ test("MATH1052 explained in depth: every chapter is complete and can be shown", 
 
 test("the signs of the chapters", () => {
   assert.deepEqual(read("a\nb\n\n$$ x\n= 1 $$\n- one\n- two $|x|$\n\n:::trap Mind\n1. first\n\n| $|a|$ | b |\n|---|---|\n| 1 | 2 |\n:::\n![fig]"), ["a b", { tex: "x = 1" }, { list: ["one", "two $|x|$"] }, { box: "trap", title: "Mind", lines: [{ list: ["first"], numbered: "1" }, { table: [["$|a|$", "b"], ["1", "2"]] }] }, { fig: "fig" }]);
+  assert.deepEqual(read("$$ \\boxed{\\ a = \\frac{b}{c}\\ } $$"), [{ tex: "a = \\frac{b}{c}", framed: true }]);
   assert.throws(() => read(":::idea\nno end"), /without an end/);
 });

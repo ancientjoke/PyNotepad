@@ -36,7 +36,7 @@ const drawing = (id) => {
 const names = { surface: "Surface, contours, gradient", ode: "Slope field and Euler's method", spring: "Spring with damper and force", field: "Vector field and work" };
 const block = (line) => {
   if (typeof line === "string") return `<p>${rich(line)}</p>`;
-  if (line.tex) return `<div class="tex">${maths(line.tex, SIZE * 1.12, true)}</div>`;
+  if (line.tex) return `<div class="tex${line.framed ? " framed" : ""}">${maths(line.tex, SIZE * (line.framed ? 1.2 : 1.12), true)}</div>`;
   if (line.head) return `<h2>${rich(line.head, 13)}</h2>`;
   if (line.fig) return drawing(line.fig);
   if (line.explore) return `<p class="app">In the app, a picture that you can move stands here: <b>${names[line.explore]}</b>.</p>`;
@@ -51,7 +51,7 @@ const css = `
 @page { size: A4; margin: 20mm 21mm 19mm; }
 * { box-sizing: border-box; } body { font: ${SIZE}pt/1.58 Inter, Roboto, "Segoe UI", Arial, sans-serif; color: #1b1d20; margin: 0; }
 p { margin: 0 0 7pt; orphans: 3; widows: 3; } svg.inline { display: inline-block; } svg { fill: #1b1d20; } .keep { white-space: nowrap; }
-.tex { margin: 9pt 0 10pt 16pt; break-inside: avoid; } h2 { font-size: 13pt; line-height: 1.3; margin: 17pt 0 5pt; break-after: avoid; } h3 { font-size: 10.8pt; line-height: 1.45; margin: 0 0 6pt; break-after: avoid; }
+.tex { margin: 9pt 0 10pt 16pt; break-inside: avoid; } .tex.framed { width: fit-content; border: 1.1pt solid #1e66f5; border-radius: 3pt; padding: 8pt 14pt; } h2 { font-size: 13pt; line-height: 1.3; margin: 17pt 0 5pt; break-after: avoid; } h3 { font-size: 10.8pt; line-height: 1.45; margin: 0 0 6pt; break-after: avoid; }
 ul, ol { margin: 0 0 8pt; padding-left: 17pt; } li { margin-bottom: 3pt; break-inside: avoid; }
 article { break-before: page; } header { border-bottom: 1.4pt solid #1e66f5; margin-bottom: 13pt; padding-bottom: 7pt; } header .no { font-size: 11pt; font-weight: 700; color: #1e66f5; } h1 { font-size: 20pt; line-height: 1.22; margin: 1pt 0 3pt; } .where { color: #69727d; font-size: 9pt; margin: 0; }
 figure { margin: 12pt 0; text-align: center; break-inside: avoid; } figure svg { fill: none; max-width: 100%; } figcaption { font-size: 8.8pt; line-height: 1.45; color: #535b65; margin: 4pt auto 0; max-width: 400pt; text-align: left; }

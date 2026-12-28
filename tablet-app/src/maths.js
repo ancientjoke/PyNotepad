@@ -87,6 +87,10 @@ export function typeset(tex, display = true) {
     else if (kind === "rect" && number("width") && number("height") && adaptor.getAttribute(node, "fill") !== "none") {
       const [x, y, w, h] = ["x", "y", "width", "height"].map(number);
       d += `M${at(x, y).map(short).join(" ")}L${at(x + w, y).map(short).join(" ")}L${at(x + w, y + h).map(short).join(" ")}L${at(x, y + h).map(short).join(" ")}Z`;
+    } else if (kind === "rect" && number("width") && number("height")) {
+      // A frame (\\boxed): its four sides
+      const [x, y, w, h] = ["x", "y", "width", "height"].map(number), s = 28, side = (l, t, r, b) => { d += `M${at(l, t).map(short).join(" ")}L${at(r, t).map(short).join(" ")}L${at(r, b).map(short).join(" ")}L${at(l, b).map(short).join(" ")}Z`; };
+      side(x - s, y - s, x + w + s, y + s); side(x - s, y + h - s, x + w + s, y + h + s); side(x - s, y - s, x + s, y + h + s); side(x + w - s, y - s, x + w + s, y + h + s);
     } else if (kind === "line") {
       const [x1, y1, x2, y2] = ["x1", "y1", "x2", "y2"].map(number), long = Math.hypot(x2 - x1, y2 - y1) || 1, [nx, ny] = [((y1 - y2) / long) * 30, ((x2 - x1) / long) * 30];
       d += `M${at(x1 + nx, y1 + ny).map(short).join(" ")}L${at(x2 + nx, y2 + ny).map(short).join(" ")}L${at(x2 - nx, y2 - ny).map(short).join(" ")}L${at(x1 - nx, y1 - ny).map(short).join(" ")}Z`;

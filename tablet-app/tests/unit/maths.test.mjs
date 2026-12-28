@@ -33,3 +33,9 @@ test("every formula in courses and exercises", () => {
   for (const [id, { make }] of Object.entries(TASKS)) for (let i = 0; i < 12; i++) { let seed = 77 * i + 5; const task = make(() => ((seed = (seed * 16807) % 2147483647) / 2147483647)); for (const line of [...task.ask, ...(task.steps || []), ...(task.solution ? [{ tex: task.solution }] : [])]) if (line.tex) check(line.tex, id); }
   assert.ok(count > 1000);
 });
+
+test("a frame around a formula is drawn", () => {
+  const plain = typeset("a = b"), framed = typeset("\\boxed{a = b}");
+  assert.equal((framed.d.match(/M/g) || []).length, (plain.d.match(/M/g) || []).length + 4, "four sides more");
+  assert.ok(framed.w > plain.w && framed.h > plain.h);
+});

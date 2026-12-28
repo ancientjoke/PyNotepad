@@ -23,7 +23,8 @@ export function lines(text) {
       flush();
       let tex = s.slice(2);
       while (!tex.trimEnd().endsWith("$$")) { if (++i >= rows.length) throw new Error(`a formula without an end: ${s}`); tex += ` ${rows[i].trim()}`; }
-      top().push({ tex: tex.trimEnd().slice(0, -2).trim() });
+      const inner = tex.trimEnd().slice(0, -2).trim(), framed = inner.match(/^\\boxed\{(?:\\ )?(.*?)(?:\\ )?\}$/s); // the most important ones get a frame
+      top().push(framed ? { tex: framed[1].trim(), framed: true } : { tex: inner });
     } else if (s === ":::") { flush(); if (stack.length < 2) throw new Error("a box ends that never began"); stack.pop(); }
     else if (s.startsWith(":::")) { flush(); const [, box, title] = s.match(/^:::(\w+)\s*(.*)$/), inner = []; top().push({ box, ...(title ? { title: quoted(title) } : {}), lines: inner }); stack.push(inner); }
     else if (s.startsWith("## ")) { flush(); top().push({ head: quoted(s.slice(3)) }); }
