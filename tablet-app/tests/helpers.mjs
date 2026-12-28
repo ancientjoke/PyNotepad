@@ -20,11 +20,13 @@ function pngPixel(png) {
   return [...inflateSync(Buffer.concat(parts)).subarray(1, 4)];
 }
 
-export async function launch({ width = 1280, height = 800, scale = 1, shell = null, dark = false, pinned = true, resume = false } = {}) {
+export async function launch({ width = 1280, height = 800, scale = 1, shell = null, dark = false, pinned = true, resume = false, material = false } = {}) {
   const server = createServer(async (request, response) => {
     let path = decodeURIComponent(new URL(request.url, "http://x").pathname);
     if (path === "/") path = "/index.html";
     try {
+      // Material that comes with the app: only for the tests about it. `material` can be an own one: { path: content }
+      if (path.startsWith("/material/") && material !== true) { const own = (material || { "index.json": "{}" })[path.slice(10)]; if (own === undefined) throw new Error("none"); return void response.writeHead(200, { "content-type": TYPES[extname(path)] || "application/octet-stream" }).end(own); }
       const body = await readFile(WWW + path);
       response.writeHead(200, { "content-type": TYPES[extname(path)] || "application/octet-stream" }).end(body);
     } catch { response.writeHead(404).end(); }

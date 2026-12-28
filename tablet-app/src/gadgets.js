@@ -100,7 +100,7 @@ export function calculator(insert, mode) {
 // Figures -------------------------------------------------------------------------------------
 
 export function drawFigureInto(canvas, id, dark, margin = 22) {
-  const f = figure(id), ctx = canvas.getContext("2d"), scale = Math.min((canvas.width - margin) / f.w, (canvas.height - margin) / f.h, 2.6), w = f.w * scale, height = f.h * scale;
+  const f = figure(id), ctx = canvas.getContext("2d"), scale = Math.min((canvas.width - margin) / f.w, (canvas.height - margin) / f.h, f.art ? 6 : 2.6), w = f.w * scale, height = f.h * scale;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   drawItem(ctx, { ...newFigure(id), x: (canvas.width - w) / 2, y: (canvas.height - height) / 2, w, h: height, w0: Math.max(1.6, Math.min(3, scale * 1.4)) }, { dark, pixels: 1 });
 }

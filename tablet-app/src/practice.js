@@ -37,7 +37,7 @@ export class Practice {
   }
 
   start() {
-    const topics = this.topics(), { all, known, due } = progress(topics), tasks = topics.reduce((n, t) => n + t.topic.tasks.length, 0), figs = topics.reduce((n, t) => n + t.topic.figs.length, 0);
+    const topics = this.topics(), { all, known, due } = progress(topics), tasks = topics.reduce((n, t) => n + t.topic.tasks.length, 0), figs = Math.max(0, ...topics.map((t) => t.topic.figs.filter((id) => !figure(id).art).length));
     const way = (id, title, text, ready) => button([h("b", {}, title), h("span", {}, text)], () => { settings.practice = this.what = id; this.next(true); }, { class: "way", disabled: !ready });
     this.host.replaceChildren(h("div", { class: "practice" },
       h("div", { class: "learn-bar", title: `${known} of ${all} known` }, h("i", { style: { width: `${all ? (100 * known) / all : 0}%` } })),
@@ -83,7 +83,7 @@ export class Practice {
   }
 
   guess() {
-    const topics = this.topics().filter((t) => t.topic.figs.length > 3), t = topics[Math.floor(Math.random() * topics.length)], names = (id) => figure(id).n, picks = shuffled([...new Map(shuffled(t.topic.figs).map((id) => [names(id), id])).values()]).slice(0, 4);
+    const plain = (t) => t.topic.figs.filter((id) => !figure(id).art), topics = this.topics().filter((t) => plain(t).length > 3), t = topics[Math.floor(Math.random() * topics.length)], names = (id) => figure(id).n, picks = shuffled([...new Map(shuffled(plain(t)).map((id) => [names(id), id])).values()]).slice(0, 4);
     const wanted = picks.find((id) => id !== this.lastFigure) || picks[0], order = shuffled(picks);
     this.lastFigure = wanted;
     this.where = t;

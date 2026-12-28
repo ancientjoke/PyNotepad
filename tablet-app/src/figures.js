@@ -13,6 +13,8 @@ export { FIGURES };
 export const GROUPS = [...new Set(FIGURES.map((f) => f.g))];
 const BY_ID = new Map(FIGURES.map((f) => [f.id, f]));
 export const figure = (id) => BY_ID.get(id);
+/** More figures, such as the illustrations that come with the catalogue. */
+export function addFigures(list) { for (const f of list) if (!BY_ID.has(f.id)) { FIGURES.push(f); BY_ID.set(f.id, f); if (!GROUPS.includes(f.g)) GROUPS.push(f.g); } }
 /** What a figure looks like: one of the library, or its own outline if it came from a drawing. */
 export const shapeOf = (item) => item.own || BY_ID.get(item.fig);
 export const GRID = 12;
@@ -67,7 +69,11 @@ export function placeIn(item, f) {
   return at;
 }
 
-export const newFigure = (id, color = "#1e1e1e") => { const f = figure(id); return { t: "fig", fig: id, x: 0, y: 0, w: f.w, h: f.h, c: color, w0: 1.6 }; };
+export const newFigure = (id, color = "#1e1e1e") => {
+  const f = figure(id), item = { t: "fig", x: 0, y: 0, w: f.w, h: f.h, c: color, w0: 1.6 };
+  // An illustration takes everything along, so that the page does not depend on the catalogue
+  return f.art ? { ...item, own: { w: f.w, h: f.h, d: f.d, parts: f.parts, t: f.t, flat: true, line: true } } : { ...item, fig: id };
+};
 
 /** A quarter to the right around the middle; connections stay on the grid. */
 export function turned(item) {

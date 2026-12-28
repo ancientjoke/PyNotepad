@@ -7,8 +7,10 @@ import { COURSES, TOPICS } from "./catalog/courses.js";
 import { newContent } from "./doc.js";
 import { uid } from "./geometry.js";
 import { figure } from "./figures.js";
+import { packOf, waiting } from "./pack.js";
 import { settings } from "./settings.js";
 import { store } from "./store.js";
+import { weekIn } from "./weeks.js";
 
 /** The courses of the app and those that were added. */
 export const allCourses = () => [...COURSES, ...(settings.courses || []).map((c) => ({ ...c, topics: [], own: true }))].filter((c) => !(settings.hiddenCourses || []).includes(c.id));
@@ -66,7 +68,15 @@ export function fit(course, text) {
   return list.map(({ words }) => { let v = 0; for (const [w, n] of counts) { const k = words.get(w); if (k) v += k * Math.min(2, Math.sqrt(n)); } return v / Math.sqrt(12 + size * 0.25); });
 }
 /** The topic of each page (or -1), and the one the whole document is mostly about. */
+const sortedPages = new WeakMap();
 export function sortPages(course, title, pages) {
+  const had = sortedPages.get(pages);
+  if (had?.title === title && had.course === course) return had.result;
+  const result = sorting(course, title, pages);
+  sortedPages.set(pages, { course, title, result });
+  return result;
+}
+function sorting(course, title, pages) {
   const n = topicsIn(course).length;
   if (!n) return { pages: pages.map(() => -1), main: -1 };
   const name = fit(course, `${title} ${title}`).map((v) => v * 0.8), raw = pages.map((text) => fit(course, text));
@@ -81,14 +91,16 @@ export function sortPages(course, title, pages) {
 // What was uploaded --------------------------------------------------------------------------------------------
 
 export const isMaterial = (doc, course) => !doc.deleted && !doc.exam && (doc.course === course || (!doc.course && (doc.folder === course || doc.folder?.startsWith(`${course}/`))));
+/** What was uploaded and what comes with the app, also if it was never opened (see pack.js). */
 export async function materialOf(course) {
-  const docs = (await store.docs()).filter((d) => isMaterial(d, course));
-  return docs.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
+  const docs = (await store.docs()).filter((d) => isMaterial(d, course)), pack = await packOf(course);
+  return [...docs, ...(pack ? waiting(pack, docs) : [])].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }));
 }
 
 const known = new Map(); // document -> { modified, pages: [text ...] }
 /** The text of all pages of a document, kept for the next time. */
 export async function textOf(app, doc) {
+  if (doc.texts) return doc.texts;
   const have = known.get(doc.id);
   if (have && (doc.kind === "pdf" || have.modified === doc.modified)) return have.pages;
   let pages = [doc.text || ""];
@@ -161,7 +173,7 @@ export async function upload(app, course, files, tell = () => {}) {
   for (const [i, file] of list.entries()) {
     const title = file.name.replace(/\.\w+$/, "");
     tell(i, list.length, title);
-    const same = before.find((d) => d.title === title && d.bytes === file.size);
+    const same = before.find((d) => d.bytes === file.size && (d.title === title || d.file || d.pack));
     if (same) { twice++; continue; }
     let meta = null;
     if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") meta = await app.importPdf(file, course);
@@ -171,7 +183,7 @@ export async function upload(app, course, files, tell = () => {}) {
     else { const text = await file.text(); meta = await store.create("notebook", file.name, textPages(text), { folder: course, text: text.slice(0, 20000) }); }
     if (!meta?.id) { skipped.push(file.name); continue; }
     const doc = await store.doc(meta.id), pages = await textOf(app, doc).catch(() => []), sorted = sortPages(course, title, pages);
-    await app.updateMeta(doc.id, { course, part: partOf(`${file.path || ""} ${title}`), topic: sorted.main < 0 ? null : sorted.main, bytes: file.size });
+    await app.updateMeta(doc.id, { course, part: partOf(`${file.path || ""} ${title}`), topic: sorted.main < 0 ? null : sorted.main, bytes: file.size, weeks: [weekIn(`${file.path || ""} ${title}`)].filter(Boolean) });
     added.push(await store.doc(doc.id));
     app.released?.();
   }

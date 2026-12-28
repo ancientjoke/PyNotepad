@@ -1,23 +1,25 @@
 // The page of a topic: the idea, how to go about it, an example to work through step by step, what
 // often goes wrong, something to try out, and questions to check oneself.
 
+import { DEPTH } from "./catalog/depth.js";
 import { lessonOf } from "./catalog/lessons.js";
 import { readyCircuit } from "./catalog/ready.js";
 import { EXPLORERS, explorer } from "./explore.js";
-import { linesOf, sheet } from "./formulas.js";
+import { figure } from "./figures.js";
+import { linesOf, rich, sheet } from "./formulas.js";
 import { cardsOf, progress } from "./practice.js";
 import { settings } from "./settings.js";
-import { button, h, withSubs } from "./ui.js";
+import { button, h, iconButton, withSubs } from "./ui.js";
 import { icon } from "./icons.js";
 
 /** Lines that appear one after the other, so that one can think about each step first. */
-export function stepwise(lines, { size = 17, after = null, next = "Next Step", first = "First Step" } = {}) {
+export function stepwise(lines, { size = 17, after = null, next = "Next Step", first = "First Step", render = (list) => linesOf(list, size) } = {}) {
   const shown = h("div", { class: "answer" }), row = h("div", { class: "detail-actions" });
   let at = 0;
   const all = () => at >= lines.length;
   const step = (every = false) => {
     // A text that ends with a colon belongs to the formula after it
-    do { shown.append(...linesOf([lines[at++]], size)); } while (!all() && (every || (!lines[at - 1].tex && /:$/.test(lines[at - 1]))));
+    do { shown.append(...render([lines[at++]])); } while (!all() && (every || (!lines[at - 1].tex && /:$/.test(lines[at - 1]))));
     show();
   };
   const show = () => { row.replaceChildren(...(all() ? [] : [button(at ? next : first, () => step(), { class: "main" }), button("Show All", () => step(true))])); if (all()) after?.(); };
@@ -27,28 +29,46 @@ export function stepwise(lines, { size = 17, after = null, next = "Next Step", f
 
 const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3", {}, name), extra);
 
-/** `use`: { picture(id, w, h), put(items), practise(), figures(), ready(id), formula(tex) } */
-export function lessonPage(entry, use, width) {
-  const { topic, course } = entry, lesson = lessonOf(entry.id), color = settings.shape.c, wide = Math.min(420, width - 40), p = progress([entry]);
-  const lines = (list) => list.flatMap((line) => (line.fig ? [use.picture(line.fig, wide, Math.round(wide * 0.42))] : linesOf([line])));
-  const page = h("article", { class: "lesson" }, h("h2", {}, topic.n), h("div", { class: "lesson-state" }, h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } })), h("small", {}, `${p.known} of ${p.all} cards known`)));
+/** Buttons that lead to the parts of a long page. `parts`: [name, element] */
+export function contents(parts) {
+  const bar = h("nav", { class: "lesson-nav", "aria-label": "On This Page" }, parts.map(([name, element]) => button(name, () => element.scrollIntoView({ block: "start", behavior: settings.motion ? "smooth" : "auto" }), { class: "chip" })));
+  return bar;
+}
+
+/** Pictures in notes: `use.picture(id)` draws a figure in the right size, a tap on it tells more. */
+export const pictures = (use) => (line) => (line.fig ? button([use.picture(line.fig)], () => use.about(line.fig), { class: "lesson-figure", "aria-label": `About ${figure(line.fig)?.n || line.fig}` }) : line.own ? use.drawing(line.own) : null);
+export const notes = (list, use) => linesOf(list, 17, use.draw || pictures(use));
+
+/** An example: what is asked, then the working step by step. */
+export function example(name, { ask, working }, use, put) {
+  return h("section", { class: "example" }, h("div", { class: "cat-heading" }, h("h4", {}, name), h("span", { class: "row" }, button("Solve on the Page", () => put(ask, name), { class: "chip" }), button("With Working", () => put([...ask, { head: "Working" }, ...working], name), { class: "chip" }))), h("div", { class: "lesson-text ask" }, notes(ask, use)), stepwise(working, { render: (l) => notes(l, use) }));
+}
+
+/**
+ * `use`: { picture(id), about(id), put(items), practise(what), figures(), ready(id), formula([...]), grow() },
+ * `more`: further parts, such as the lectures about the topic: [[short name, element] ...]
+ */
+export function lessonPage(entry, use, more = []) {
+  const { topic, course } = entry, lesson = lessonOf(entry.id), depth = DEPTH[entry.id], color = settings.shape.c, p = progress([entry]), parts = [];
+  const put = async (lines, name) => use.put(await sheet(lines, { title: name ? `${topic.n}: ${name}` : `${course.id}: ${topic.n}`, width: 540, color }));
+  const part = (name, short, ...children) => { const s = h("section", {}, name && heading(name, children[0]), ...children.slice(1).filter(Boolean)); parts.push([short, s]); return s; };
+  const page = h("article", { class: "lesson" }, h("div", { class: "lesson-title" }, h("h2", {}, topic.n), topic.week && h("span", { class: "info" }, /^\d/.test(topic.week) ? `Week ${topic.week}` : ""), use.grow && iconButton("full", "Read Large", use.grow)), h("div", { class: "lesson-state" }, h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } })), h("small", {}, `${p.known} of ${p.all} cards known`)));
+  const body = h("div", { class: "lesson-body" });
   if (lesson) {
-    const put = async (what) => {
-      const parts = { all: [{ head: "The idea" }, ...lesson.idea, { head: "How to go about it" }, ...lesson.steps.map((s, i) => `${i + 1}.  ${s}`), { head: "Example" }, ...lesson.ask, ...lesson.working, { head: "What goes wrong often" }, ...lesson.watch.map((s) => `\u2022  ${s}`)], example: [...lesson.ask, { head: "Working" }, ...lesson.working], ask: lesson.ask }[what];
-      use.put(await sheet(parts, { title: `${course.id}: ${topic.n}`, width: 520, color }));
-    };
-    page.append(
-      heading("The idea", button("All on the Page", () => put("all"), { class: "chip" })), h("div", { class: "lesson-text" }, lines(lesson.idea)),
-      heading("How to go about it"), h("ol", {}, lesson.steps.map((s) => h("li", {}, withSubs(s)))),
-      heading("Example", h("span", { class: "row" }, button("Solve on the Page", () => put("ask"), { class: "chip" }), button("With Working", () => put("example"), { class: "chip" }))), h("div", { class: "lesson-text ask" }, lines(lesson.ask)), stepwise(lesson.working),
-      heading("What goes wrong often"), h("ul", { class: "watch" }, lesson.watch.map((s) => h("li", {}, withSubs(s)))),
-    );
-    if (lesson.ready && readyCircuit(lesson.ready)) page.append(heading("Try the circuit"), use.picture(lesson.ready, wide, Math.round(wide * 0.5)), h("div", { class: "detail-actions" }, button([icon("play"), "Put and Try It"], () => use.ready(lesson.ready))));
-    if (lesson.explore) page.append(heading(EXPLORERS[lesson.explore].n), explorer(lesson.explore, use.put));
+    body.append(part("The idea", "Idea", button("On the Page", () => put(lesson.idea, "the idea"), { class: "chip" }), h("div", { class: "lesson-text" }, notes(lesson.idea, use))));
+    if (depth) depth.parts.forEach(([name, ...lines], i) => body.append(part(`${i + 1}. ${name}`, name.length > 26 ? `${name.slice(0, 24)}\u2026` : name, button("On the Page", () => put(lines, name), { class: "chip" }), h("div", { class: "lesson-text" }, notes(lines, use)))));
+    body.append(part("How to go about it", "Method", null, h("ol", {}, lesson.steps.map((s) => h("li", {}, rich(s))))));
+    const all = [{ ask: lesson.ask, working: lesson.working }, ...(depth?.more || [])];
+    body.append(part("Worked examples", "Examples", null, ...all.map((e, i) => example(all.length > 1 ? `Example ${i + 1}` : "Example", e, use, put))));
+    if (depth?.uses.length) body.append(part("Where it is used", "Uses", null, h("div", { class: "uses" }, depth.uses.map(([name, text]) => h("div", {}, h("b", {}, name), h("p", {}, rich(text, 15)))))));
+    body.append(part("What goes wrong often", "Mistakes", null, h("ul", { class: "watch" }, lesson.watch.map((s) => h("li", {}, rich(s))))));
+    if (lesson.ready && readyCircuit(lesson.ready)) body.append(part("Try the circuit", "Circuit", null, button([use.picture(lesson.ready)], () => use.about(lesson.ready), { class: "lesson-figure", "aria-label": `About ${readyCircuit(lesson.ready).n}` }), h("div", { class: "detail-actions" }, button([icon("play"), "Put and Try It"], () => use.ready(lesson.ready)))));
+    if (lesson.explore) body.append(part(EXPLORERS[lesson.explore].n, "Try it out", null, explorer(lesson.explore, use.put)));
   }
-  if (topic.formulas.length) page.append(heading("Formulas"), h("div", { class: "formula-list" }, topic.formulas.map(use.formula)));
-  page.append(heading("Check yourself"), h("div", { class: "check-list" }, cardsOf(entry).filter((c) => !c.tex).map((c) => h("details", {}, h("summary", {}, withSubs(c.ask)), h("p", {}, withSubs(c.answer))))));
-  page.append(h("div", { class: "detail-actions" }, topic.tasks.length > 0 && button("Exercises", () => use.practise("tasks"), { class: "main" }), button("Cards", () => use.practise("cards")), button("Figures", use.figures)));
+  for (const [short, element] of more) { parts.push([short, element]); body.append(element); }
+  if (topic.formulas.length) body.append(part("Formulas", "Formulas", null, h("div", { class: "formula-list" }, topic.formulas.map(use.formula))));
+  body.append(part("Check yourself", "Questions", null, h("div", { class: "check-list" }, cardsOf(entry).filter((c) => !c.tex).map((c) => h("details", {}, h("summary", {}, withSubs(c.ask)), h("p", {}, withSubs(c.answer)))))));
+  page.append(contents(parts), body, h("div", { class: "detail-actions" }, topic.tasks.length > 0 && button("Exercises", () => use.practise("tasks"), { class: "main" }), button("Cards", () => use.practise("cards")), button("Figures", use.figures), lesson && button("Whole Topic on the Page", () => put([{ head: "The idea" }, ...lesson.idea, ...(depth?.parts || []).flatMap(([name, ...lines]) => [{ head: name }, ...lines]), { head: "How to go about it" }, { list: lesson.steps, numbered: true }, { head: "Example" }, ...lesson.ask, ...lesson.working, ...(depth?.more || []).flatMap((e, i) => [{ head: `Example ${i + 2}` }, ...e.ask, ...e.working]), { head: "What goes wrong often" }, { list: lesson.watch }]))));
   return page;
 }
 

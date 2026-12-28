@@ -299,7 +299,62 @@ canvas.big { display: block; margin: 8px auto; background: var(--back); border-r
 
 /* Topics to learn, and what can be tried out */
 sub { font-size: .72em; line-height: 0; }
+.lesson-title { display: flex; align-items: center; gap: 10px; }
+.lesson-title h2 { flex: 1; }
 .lesson h2 { font-size: 20px; margin: 2px 0 6px; }
+.lesson-nav { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; position: sticky; top: 0; background: var(--panel); padding: 8px 0; z-index: 2; }
+.lesson-nav .chip { flex: none; min-height: 32px; font-size: 13px; }
+.lesson section { scroll-margin-top: 50px; }
+.lesson-body { max-width: 860px; }
+.lesson-figure { display: block; width: 100%; padding: 0; min-height: 0; margin: 10px 0; background: none; border-radius: var(--rs); }
+.lesson-figure canvas.big { margin: 0 auto; }
+.lesson h4, .notes-page h4 { font-size: 15px; margin: 14px 0 4px; font-weight: 600; }
+.example { margin-bottom: 18px; }
+.example h4 { margin: 0; }
+.uses { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.uses > div { background: var(--back); border-radius: var(--rs); padding: 10px 12px; }
+.uses p { margin: 4px 0 0; color: var(--soft); font-size: 14px; line-height: 1.45; }
+.table-box { overflow-x: auto; margin: 10px 0; }
+.notes { border-collapse: collapse; font-size: 14.5px; line-height: 1.35; }
+.notes th, .notes td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.notes th { font-weight: 600; border-bottom: 2px solid var(--line); }
+.notes td:first-child { font-weight: 600; }
+.box { border-left: 3px solid var(--accent); background: var(--back); border-radius: 0 var(--rs) var(--rs) 0; padding: 8px 14px; margin: 10px 0; }
+.box.trap { border-color: #ff9f45; }
+.box-title { display: block; font-size: 13.5px; color: var(--accent); margin-bottom: 2px; }
+.box.trap .box-title { color: #ff9f45; }
+.box.example { border-color: var(--soft); }
+.box.recipe { border-color: #2e9e44; }
+.box.recipe .box-title { color: #2e9e44; }
+.box.question { border-color: #a375ff; }
+.box.question .box-title { color: #a375ff; }
+.box.answer { border-color: #2e9e44; padding: 4px 14px; }
+.box.answer .box-title { color: #2e9e44; margin: 4px 0 0; }
+.box.note .box-title, .box.example .box-title { color: var(--soft); }
+.box .cat-heading { margin: 0; }
+.lesson p.why { color: var(--soft); margin: 2px 0 8px 14px; }
+.lesson canvas.big { max-width: 100%; display: block; margin: 10px auto; }
+.notes-page ol, .notes-page ul { padding-left: 24px; }
+.chapter-row { white-space: normal; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; justify-content: flex-start; padding: 8px 6px; min-height: 42px; background: none; border-radius: 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+.chapter-row .text { flex: 1; line-height: 1.35; }
+.chapter-row small, .lecture small { color: var(--soft); font-weight: 400; }
+.chapter-row > svg { width: 16px; height: 16px; color: var(--soft); flex: none; }
+.lesson .number { color: var(--accent); font-size: 13px; flex: none; min-width: 38px; }
+.guide-part, .class-group, .lecture { margin-bottom: 16px; }
+.guide-part h4, .class-group h4, .lecture h4 { margin: 6px 0; }
+.book-section h4 { color: var(--soft); font-size: 14px; }
+.book-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 14px; }
+.book-row { white-space: normal; min-width: 0; display: flex; align-items: baseline; gap: 8px; text-align: left; justify-content: flex-start; padding: 5px 4px; min-height: 34px; background: none; font-weight: 400; font-size: 14.5px; }
+.book-row .text { flex: 1; line-height: 1.35; }
+.lesson-title input { width: 84px; background: var(--back); color: inherit; border: 1px solid var(--line); border-radius: var(--rs); padding: 0 10px; min-height: 36px; font: inherit; }
+.lesson-title input.wrong { border-color: #ff5a5a; }
+.page-link { display: inline; min-height: 0; padding: 0 2px; background: none; color: var(--accent); font: inherit; border-radius: 3px; }
+.nears { display: flex; justify-content: space-between; gap: 10px; margin: 20px 0 6px; max-width: 860px; }
+.near { flex: 0 1 48%; justify-content: flex-start; text-align: left; gap: 8px; }
+.near:last-child { justify-content: flex-end; text-align: right; }
+.near svg { width: 16px; height: 16px; flex: none; }
+.figure.art canvas { max-width: 100%; }
+.figure.art { grid-column: span 2; }
 .lesson-state { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; color: var(--soft); }
 .lesson-text p, .lesson li, .stepwise p { margin: 5px 0; line-height: 1.5; }
 .lesson ol, .lesson ul { margin: 0; padding-left: 22px; }

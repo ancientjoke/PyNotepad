@@ -2,7 +2,7 @@
 
 import { uid } from "./geometry.js";
 import { newFigure } from "./figures.js";
-import { textHeight } from "./render.js";
+import { fontOf, textHeight } from "./render.js";
 import { button, dialog, h, withSubs } from "./ui.js";
 
 let engine = null;
@@ -49,8 +49,45 @@ export function formula(tex, { size = 17, display = true } = {}) {
   return element;
 }
 
-/** Lines of texts, { tex } and { code } as elements. */
-export const linesOf = (lines, size = 17) => lines.map((line) => (line.tex ? h("div", { class: "tex-line" }, formula(line.tex, { size })) : line.code !== undefined ? h("pre", { class: "code" }, line.code) : h("p", {}, withSubs(line.text ?? line))));
+/**
+ * The pieces of a text: [{ s } or { tex }], with b (bold) and i (italic) between ** and __.
+ * Formulas stand between $ signs; a lonely $ is just a $.
+ */
+export function pieces(text) {
+  const out = [];
+  let b = false, i = false;
+  text.split(/\$((?!\s)[^$]*?[^$\s])\$(?![\w])/).forEach((part, k) => {
+    if (k % 2) { out.push({ tex: part, b, i }); return; }
+    for (const s of part.split(/(\*\*|__)/)) { if (s === "**") b = !b; else if (s === "__") i = !i; else if (s) out.push({ s, b, i }); }
+  });
+  return out;
+}
+const small = (text) => text.replace(/(?<![\w\\])([A-Za-z\u0370-\u03ff])_([A-Za-z0-9]{1,5})(?![\w(])/g, "$1$2");
+/** A text with formulas in its lines, **bold**, __italic__ and names with small letters. */
+export function rich(text, size = 17) {
+  return pieces(text).flatMap(({ s, tex, b, i }) => {
+    const inner = tex === undefined ? withSubs(s) : [formula(tex, { size: size * 0.97, display: false })];
+    return b ? [h("b", {}, i ? h("i", {}, inner) : inner)] : i ? [h("i", {}, inner)] : inner;
+  });
+}
+/** The title of a box, if it has none of its own. */
+export const titleOf = (box) => box.title || { idea: "The idea", trap: "Careful", answer: "Answer" }[box.box] || "";
+const STYLES = { a: "lower-alpha", i: "lower-roman" };
+/** One line of notes as an element: a text, { tex }, { code }, { table }, { list }, { head } or { box, lines }. */
+export function lineOf(line, size = 17, draw = null) {
+  const inner = (list) => list.map((l) => lineOf(l, size, draw));
+  if (typeof line === "string") return h("p", {}, rich(line, size));
+  const own = draw?.(line);
+  if (own) return own;
+  if (line.tex) return h("div", { class: "tex-line" }, formula(line.tex, { size }));
+  if (line.code !== undefined) return h("pre", { class: "code" }, line.code);
+  if (line.table) return h("div", { class: "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
+  if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
+  if (line.head) return h("h4", {}, rich(line.head, size));
+  if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines));
+  return h("p", { class: line.soft ? "why" : "" }, rich(line.text, line.soft ? size - 2 : size));
+}
+export const linesOf = (lines, size = 17, draw = null) => lines.map((line) => lineOf(line, size, draw));
 
 /** A formula as something on the page: an outline that stays sharp and can be edited again. */
 export async function formulaItem(tex, { size = 20, color = "#1e1e1e", display = true } = {}) {
@@ -58,19 +95,80 @@ export async function formulaItem(tex, { size = 20, color = "#1e1e1e", display =
   return { id: uid(), t: "fig", tex, own: { w: f.w, h: f.h, d: f.d, f: f.d, flat: true, ...(f.words.length ? { t: f.words } : {}) }, x: 0, y: 0, w: f.w * k, h: f.h * k, c: color, w0: 1 };
 }
 
-/** Texts, formulas, figures ({ fig }) and headings ({ head }) below each other, as items: for explanations and solutions. */
+const measure = document.createElement("canvas").getContext("2d");
+/** Words and formulas in lines of a width: { t: texts, d: outline of the formulas, w, h } */
+async function flow(text, width, size, bold = false, x0 = 0, y0 = 0) {
+  const { typeset } = await maths(), k = (size * 1.08) / 16, rows = [[]], t = [];
+  let x = 0, d = "", most = 0;
+  const put = (entry, w, space) => { if (x && x + space + w > width) { rows.push([]); x = 0; } if (!x) space = 0; rows[rows.length - 1].push({ ...entry, x: x + space, w }); x += space + w; most = Math.max(most, x); };
+  let space = 0;
+  for (const part of pieces(text)) {
+    const b = bold || part.b;
+    if (part.tex !== undefined) { const f = typeset(part.tex, false); put({ f }, f.w * k, space); space = 0; continue; }
+    measure.font = fontOf({ size, b });
+    const gap = measure.measureText(" ").width;
+    for (const word of small(part.s).split(/(\s+)/)) { if (!word) continue; if (/^\s+$/.test(word)) { space = gap; continue; } put({ s: word, b, gap }, measure.measureText(word).width, space); space = 0; }
+  }
+  let y = y0;
+  for (const row of rows) {
+    const up = Math.max(size * 0.95, ...row.map((e) => (e.f ? e.f.up * k : 0))), down = Math.max(size * 0.32, ...row.map((e) => (e.f ? (e.f.h - e.f.up) * k : 0))), base = y + up;
+    for (const e of row) {
+      if (e.s) { const last = t[t.length - 1]; if (last && last.row === row && last.b === e.b && Math.abs(last.end + e.gap - e.x) < 0.01) { last.s += ` ${e.s}`; last.end = e.x + e.w; } else t.push({ row, b: e.b, s: e.s, x: e.x, y: base - size * 0.36, end: e.x + e.w }); } else d += placed(e.f.d, k, x0 + e.x, base - e.f.up * k);
+    }
+    y = base + down + size * 0.12;
+  }
+  return { t: t.map((e) => [e.s, x0 + e.x, e.y, size, "left", e.b]), d, w: most, h: y - y0 };
+}
+/** An outline at another place and in another size. */
+const placed = (d, k, x, y) => d.replace(/([MLQCZ])([^MLQCZ]*)/g, (_, c, rest) => c + (rest.match(/-?[\d.]+/g) || []).map((n, i) => Math.round((n * k + (i % 2 ? y : x)) * 100) / 100).join(" "));
+const picture = (w, height, lines, d, t, color) => ({ id: uid(), t: "fig", own: { w, h: height, d: lines || d || "M0 0", parts: [...(lines ? [[null, 1, lines]] : []), ...(d ? [[null, 1, d, true]] : [])], t, flat: true, line: true }, x: 0, y: 0, w, h: height, c: color, w0: 1.2 });
+/** A table as one thing on the page; long cells get several lines. */
+export async function tableItem(rows, { plain = false, width = 460, size = 13.5, color = "#1e1e1e" } = {}) {
+  const n = Math.max(...rows.map((r) => r.length)), wanted = [];
+  for (let c = 0; c < n; c++) { let w = 24; for (const [i, r] of rows.entries()) w = Math.max(w, (await flow(r[c] || "", 1e4, size, !i && !plain)).w); wanted.push(w + 16); }
+  // Narrow columns get what they need, the wide ones share the rest
+  let free = width, open = wanted.map((w, i) => [w, i]).sort((a, b) => a[0] - b[0]);
+  const wide = [];
+  while (open.length) { const [w, i] = open.shift(); wide[i] = Math.min(w, free / (open.length + 1)); free -= wide[i]; }
+  const all = wide.reduce((a, b) => a + b, 0), t = [];
+  let y = 0, d = "", lines = `M0 0H${all}`;
+  for (const [i, r] of rows.entries()) {
+    let x = 0, high = 0;
+    for (let c = 0; c < n; c++) { const f = await flow(r[c] || "", wide[c] - 15, size, !i && !plain, x + 8, y + 5); t.push(...f.t); d += f.d; high = Math.max(high, f.h); x += wide[c]; }
+    y += high + 10;
+    lines += `M0 ${y}H${all}${i ? "" : `M0 ${y + 1.5}H${all}`}`;
+  }
+  let x = 0;
+  for (const w of [0, ...wide]) { x += w; lines += `M${Math.round(x * 10) / 10} 0V${y}`; }
+  return picture(all, y, lines, d, t, color);
+}
+
+/** Notes below each other, as items: for explanations and solutions. */
 export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "" } = {}) {
   const items = [];
   const write = (text, big = false, bold = big) => { const item = { id: uid(), t: "text", x, y, w: width, h: 0, text, size: big ? size * 1.25 : size, c: color, ...(bold ? { b: true } : {}) }; item.h = textHeight(item); items.push(item); y += item.h + 6; };
-  if (title) write(title, true);
-  for (const line of lines) {
-    if (line.head) { y += 8; write(line.head, false, true); continue; }
-    if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * 0.7) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; continue; }
-    if (!line.tex) { write(line.code ?? (line.text ?? line).replace(/(?<![\w\\])([A-Za-z\u0370-\u03ff])_([A-Za-z0-9]{1,5})(?![\w(])/g, "$1$2")); continue; }
+  const say = async (text, bold = false) => {
+    const parts = pieces(text);
+    if (parts.length === 1 && parts[0].s) return write(small(parts[0].s), false, bold || parts[0].b);
+    const f = await flow(text, width, size, bold);
+    items.push({ ...picture(f.w, f.h, "", f.d, f.t, color), x, y: y + 3 });
+    y += f.h + 9;
+  };
+  const add = async (line) => {
+    if (line.head) { y += 8; await say(line.head, true); return; }
+    if (line.own) { const k = Math.min(1.2, width / line.own.w); items.push({ id: uid(), t: "fig", own: line.own, x: x + (width - line.own.w * k) / 2, y: y + 4, w: line.own.w * k, h: line.own.h * k, c: color, w0: 1.4 }); y += line.own.h * k + 14; return; }
+    if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); return; }
+    if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
+    if (line.table) { const item = await tableItem(line.table, { plain: line.plain, width, size: size * 0.86, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
+    if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * (item.own ? 1 : 0.7)) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; return; }
+    if (line.code !== undefined) { write(line.code); return; }
+    if (!line.tex) { await say(line.text ?? line); return; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);
     items.push({ ...item, x: x + 20, y: y + 2, w: item.w * k, h: item.h * k });
     y += item.h * k + 12;
-  }
+  };
+  if (title) write(title, true);
+  for (const line of lines) await add(line);
   return items;
 }
 

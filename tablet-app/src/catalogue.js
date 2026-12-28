@@ -6,12 +6,14 @@ import { noteOf } from "./catalog/notes.js";
 import { build as buildReady, READY, readyCircuit } from "./catalog/ready.js";
 import { figure, FIGURES, GROUPS } from "./figures.js";
 import { formula, formulaItem, sheet } from "./formulas.js";
-import { allCourses } from "./material.js";
-import { addCourse, askCourse, materialPage, pagesAbout } from "./materialpage.js";
-import { courseOverview, EXPLORERS, explorer, lessonPage } from "./lesson.js";
+import { allCourses, materialOf, topicsIn } from "./material.js";
+import { addCourse, askCourse, materialPage, pagesAbout, uploadInto } from "./materialpage.js";
+import { bring, notesOf, packOf, plainNotes } from "./pack.js";
+import { bookPage, chapterPage, topicParts, weekPage, weeksWith } from "./weeks.js";
+import { courseOverview, EXPLORERS, explorer, lessonPage, pictures } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
 import { boundsOf } from "./ink.js";
-import { union } from "./geometry.js";
+import { uid, union } from "./geometry.js";
 import { Logic } from "./logic.js";
 import { newFigure } from "./figures.js";
 import { Practice, progress } from "./practice.js";
@@ -46,21 +48,37 @@ function truthOf(id) {
  */
 export function catalogue(ws, start = null) {
   return (body) => {
-    const state = { place: "ELEC2300", tab: "learn", ...settings.catalogue, query: "", detail: start, explore: null }, dark = () => settings.theme !== "light";
+    const state = { place: "ELEC2300", tab: "learn", ...settings.catalogue, query: "", detail: start, explore: null, chapter: null }, dark = () => settings.theme !== "light";
     const keep = (values) => { Object.assign(state, values); settings.catalogue = { place: state.place, tab: state.tab }; };
     const courses = h("nav", { class: "cat-courses", "aria-label": "Courses" }), side = h("nav", { class: "cat-side", "aria-label": "Topics" }), main = h("div", { class: "cat-main" }), tabs = h("div", { class: "cat-tabs" });
-    const search = h("input", { type: "search", placeholder: "Search this catalogue", "aria-label": "Search the Catalogue", oninput: () => { state.query = search.value; state.detail = state.explore = null; if (state.tab === "practice") keep({ tab: "figures" }); show(); } });
+    const search = h("input", { type: "search", placeholder: "Search this catalogue", "aria-label": "Search the Catalogue", oninput: () => { state.query = search.value; state.detail = state.explore = state.chapter = null; if (state.tab === "practice") keep({ tab: "figures" }); show(); } });
     let watch = null;
     const lazily = (canvas, paint) => { canvas.paint = paint; watch.observe(canvas); return canvas; };
     const fresh = () => { watch?.disconnect(); watch = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) { watch.unobserve(target); target.paint(target); } }, { root: main, rootMargin: "200px" }); };
     const used = (id) => { settings.recentFigures = [id, ...settings.recentFigures.filter((o) => o !== id)].slice(0, 24); };
-    const picture = (id, w, height, big = false) => { const canvas = h("canvas", { width: w * 2, height: height * 2, class: big ? "big" : "", style: { width: `${w}px`, height: `${height}px` } }); (readyCircuit(id) ? drawReadyInto : drawFigureInto)(canvas, id, dark(), big ? 40 : 22); return canvas; };
+    const picture = (id, w, height, big = false) => { const canvas = h("canvas", { width: w * 2, height: height * 2, class: big ? "big" : "", style: { width: `${w}px`, height: `${height}px` } }); (readyCircuit(id) ? drawReadyInto : drawFigureInto)(canvas, id, dark(), figure(id)?.art ? 8 : big ? 40 : 22); return canvas; };
 
     // Each course is a catalogue of its own, and one has all figures ------------------------------------
     const GENERAL = /^(recent|favorites|ready|group .*)$/;
-    const courseNow = () => { const id = state.place.replace(/ \d+$/, ""); return allCourses().find((c) => c.id === id) || null; };
-    const chosen = () => { const [, course, index] = state.place.match(/^(.*?)(?: (\d+))?$/); return TOPICS.filter((t) => t.course.id === course && (index === undefined || t.index === Number(index))); };
-    const goTo = (place, values = {}) => { search.value = state.query = ""; state.detail = state.explore = null; keep({ place, ...values }); show(); };
+    const PLACE = /^(.*?)(?: (\d+|w\d+|book))?$/; // a course, its topic 3, its week 3, or its workbook
+    const split = () => (allCourses().some((c) => c.id === state.place) ? [state.place] : state.place.match(PLACE).slice(1));
+    const courseNow = () => { const [id] = split(); return allCourses().find((c) => c.id === id) || null; };
+    const special = () => split()[1]?.match(/^(book|w)(\d*)$/)?.slice(1) || null;
+    const chosen = () => { const [course, index] = split(), all = TOPICS.filter((t) => t.course.id === course), of = special(); return of ? all.filter((t) => of[0] === "book" || pack?.book.some((s) => s.week === Number(of[1]) && s.topic === t.index)) : all.filter((t) => index === undefined || t.index === Number(index)); };
+    // What belongs to the course besides the topics: { pack, docs, weeks }, read when the course is opened
+    let pack = null, docs = [], weeks = [], readFor = null;
+    const readCourse = async (again = false) => {
+      const now = courseNow();
+      if (!now || (readFor === now.id && !again)) return;
+      if (readFor !== now.id) { pack = null; docs = []; weeks = []; }
+      readFor = now.id;
+      const [found, material] = await Promise.all([packOf(now.id), materialOf(now.id)]);
+      if (readFor !== now.id) return;
+      const before = `${Boolean(pack)}${weeks}`;
+      pack = found; docs = material; weeks = weeksWith(pack, docs);
+      if (`${Boolean(pack)}${weeks}` !== before || special()) { if (!state.query && !state.detail && !state.explore && state.tab === "learn") show(); else showSide(); }
+    };
+    const goTo = (place, values = {}) => { search.value = state.query = ""; state.detail = state.explore = state.chapter = null; keep({ place, ...values }); show(); };
     const courseMenu = (anchor) => {
       const now = courseNow(), hidden = settings.hiddenCourses || [];
       menu(anchor, [
@@ -77,8 +95,9 @@ export function catalogue(ws, start = null) {
       const entry = (id, name, n) => button([h("span", { class: "text" }, name), n !== null && h("span", { class: "count" }, String(n))], () => goTo(id), { class: state.place === id && !state.query ? "on" : "", "aria-pressed": String(state.place === id && !state.query) });
       const parts = general
         ? [entry("recent", "Recent", settings.recentFigures.filter((id) => figure(id) || readyCircuit(id)).length), entry("favorites", "Favorites", settings.favoriteFigures.length), entry("ready", "Ready circuits", READY.length), ...GROUPS.map((g) => entry(`group ${g}`, g, FIGURES.filter((f) => f.g === g).length))]
-        : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length)))].filter(Boolean);
-      side.hidden = !general && !now.topics.length;
+        : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length))),
+          weeks.length > 0 && h("p", { class: "info" }, "By week"), ...weeks.map((n) => entry(`${now.id} w${n}`, `Week ${n}`, null)), pack && entry(`${now.id} book`, "Workbook", null)].filter(Boolean);
+      side.hidden = !general && !now.topics.length && !weeks.length;
       const top = side.scrollTop;
       side.replaceChildren(...parts);
       side.scrollTop = top;
@@ -87,11 +106,13 @@ export function catalogue(ws, start = null) {
     };
 
     // Cards ------------------------------------------------------------------------------------------------
+    /** Parts follow the pen to their place; circuits and illustrations come to a free place at once. */
+    const place_ = (id) => { used(id); if (readyCircuit(id)) ws.placeReady(id); else if (figure(id).art) ws.placeItems([{ ...newFigure(id, settings.shape.c), id: uid() }]); else ws.useFigure(id); };
     const card = (id) => {
-      const ready = readyCircuit(id), f = ready || figure(id), canvas = lazily(h("canvas", ready ? { width: 440, height: 240 } : { width: 220, height: 132 }), (c) => (ready ? drawReadyInto : drawFigureInto)(c, id, dark()));
-      const place = button([canvas, h("span", {}, f.n)], () => { used(id); if (ready) ws.placeReady(id); else ws.useFigure(id); }, { "aria-label": f.n, title: f.n });
-      if (!ready) ws.draggable(place, id);
-      return h("div", { class: ready ? "figure ready" : "figure" }, place, iconButton("info", `About ${f.n}`, () => { state.detail = id; show(); }), settings.favoriteFigures.includes(id) && h("i", { class: "starred", "aria-hidden": "true" }, "\u2605"));
+      const ready = readyCircuit(id), f = ready || figure(id), canvas = lazily(h("canvas", ready ? { width: 440, height: 240 } : f.art ? { width: 560, height: Math.round((560 * f.h) / f.w) } : { width: 220, height: 132 }), (c) => (ready ? drawReadyInto : drawFigureInto)(c, id, dark(), f.art ? 6 : undefined));
+      const place = button([canvas, h("span", {}, f.n)], () => place_(id), { "aria-label": f.n, title: f.n });
+      if (!ready && !f.art) ws.draggable(place, id);
+      return h("div", { class: ready ? "figure ready" : f.art ? "figure ready art" : "figure" }, place, iconButton("info", `About ${f.n}`, () => { state.detail = id; show(); }), settings.favoriteFigures.includes(id) && h("i", { class: "starred", "aria-hidden": "true" }, "\u2605"));
     };
     const grid = (ids) => h("div", { class: "figure-grid" }, ids.map(card));
     const row = ([name, tex, about]) => button([h("span", { class: "formula-name" }, name), formula(tex, { size: 18 }), about && h("small", {}, about)], () => putFormula(tex), { class: "formula-row", "aria-label": name });
@@ -102,7 +123,7 @@ export function catalogue(ws, start = null) {
       const course = chosen();
       if (course.length) {
         return main.append(...course.flatMap(({ topic, course: c, index }) => {
-          const ids = [...topic.ready, ...topic.figs];
+          const art = topic.figs.filter((id) => figure(id).art), ids = [...art, ...topic.ready, ...topic.figs.filter((id) => !art.includes(id))];
           return ids.length ? [heading(course.length > 1 ? button(topic.n, () => { keep({ place: `${c.id} ${index}` }); show(); }, { class: "plain" }) : topic.n, course.length === 1 && h("span", { class: "info" }, `${topic.formulas.length} formulas, ${topic.cards.length} questions`)), grid(ids)] : [];
         }));
       }
@@ -127,29 +148,52 @@ export function catalogue(ws, start = null) {
       if (formulas.length) main.append(heading("Formulas"), h("div", { class: "formula-list" }, formulas.slice(0, 40).map(row)));
       const none = main.childElementCount ? null : h("p", { class: "info" }, "Nothing found.");
       if (none) main.append(none);
-      const now = courseNow(), mark = turn;
+      const now = courseNow(), mark = turn, where = now && pack;
+      if (where) plainNotes(now.id).then((texts) => {
+        if (mark !== turn) return;
+        const hits = where.chapters.filter((c) => hit(`${c.title} ${c.sheet || ""} ${texts[c.id]}`)).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 14);
+        if (hits.length) { none?.remove(); main.prepend(heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))); }
+      }, () => {});
       if (now) materialPage({ ...materialUse(now), query: state.query.trim() }).then((page) => { if (mark === turn && page) { none?.remove(); main.prepend(page); } });
     };
 
     // The material of a course --------------------------------------------------------------------------------
-    const materialUse = (now) => ({ app: ws.app, course: now.id, refresh: () => show(), open: (doc, page) => ws.openMaterial(doc.id, page), snippets: (doc) => ws.materialPieces(doc.id), exam: async (doc) => ws.app.newExam({ title: doc.title, doc: await ws.app.load(doc.id) }, doc.folder) });
+    /** The document itself; what comes with the app is taken over first. */
+    const real = async (doc) => (doc.file ? bring(ws.app, doc.course, doc.file).catch((error) => { ws.app.failed("The file could not be opened", error); return null; }) : doc);
+    const openDoc = async (doc, page = null) => { const have = await real(doc); if (have) { ws.openMaterial(have.id, page); readCourse(true); } };
+    const openFile = (id, page) => openDoc({ file: pack.file(id), course: pack.course }, page);
+    const materialUse = (now) => ({ app: ws.app, course: now.id, refresh: () => { show(); readCourse(true); }, open: openDoc, real, snippets: (doc) => ws.materialPieces(doc.id), exam: async (doc) => ws.app.newExam({ title: doc.title, doc: await ws.app.load(doc.id) }, doc.folder) });
     const showMaterial = () => {
-      const now = courseNow(), mark = turn, index = state.place === now.id ? null : Number(state.place.match(/\d+$/)[0]), wait = h("p", { class: "info" }, "Looking through the material...");
+      const now = courseNow(), mark = turn, of = special(), index = of || state.place === now.id ? null : Number(state.place.match(/\d+$/)[0]), week = of?.[0] === "w" ? Number(of[1]) : null, wait = h("p", { class: "info" }, "Looking through the material...");
       main.append(wait);
-      materialPage({ ...materialUse(now), topic: index, query: state.query.trim() }).then((page) => { if (mark === turn) main.replaceChildren(page || h("p", { class: "info" }, "Nothing found in the material.")); });
+      materialPage({ ...materialUse(now), topic: index, week, query: state.query.trim() }).then((page) => { if (mark === turn) main.replaceChildren(page || h("p", { class: "info" }, "Nothing found in the material.")); });
     };
 
+    /** Figures inside of notes: as wide as there is room, each with its own proportions. */
+    const fitted = (id) => { const ready = readyCircuit(id), f = ready ? null : figure(id), room = Math.max(240, main.clientWidth - 26), wide = Math.min(room, f?.art ? 640 : ready ? 560 : 420), high = f ? (wide * f.h) / f.w : wide * 0.52, k = Math.min(1, 360 / high); return picture(id, Math.round(wide * k), Math.round(high * k) + (f?.art ? 0 : 10), true); };
+    const drawing = (own) => { const room = Math.max(240, main.clientWidth - 60), k = Math.min(room / own.w, 1.3), canvas = h("canvas", { class: "big", width: Math.round(own.w * k * 2) + 16, height: Math.round(own.h * k * 2) + 16, style: { width: `${Math.round(own.w * k) + 8}px`, height: `${Math.round(own.h * k) + 8}px` } }), ctx = canvas.getContext("2d"); ctx.setTransform(2 * k, 0, 0, 2 * k, 8, 8); drawItem(ctx, { t: "fig", own, x: 0, y: 0, w: own.w, h: own.h, c: "#1e1e1e", w0: 1.4 }, { dark: dark(), pixels: 2 * k }); return canvas; };
+    const openChapter = (id) => { if (!state.chapter) state.from = main.scrollTop; search.value = state.query = ""; state.detail = null; state.chapter = id; show(); };
+    const reader = () => ({ drawing, picture: fitted, about: (id) => { state.back = main.scrollTop; state.detail = id; show(); }, grow: () => body.dispatchEvent(new Event("growwindow")) });
+
     // Learning -----------------------------------------------------------------------------------------------
+    /** Pages about weeks, the workbook and the guides get these: */
+    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeItems(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, back: () => { state.chapter = null; show(); main.scrollTop = state.from || 0; } }; return { ...use, draw: pictures(use) }; };
+    const showChapter = () => {
+      const mark = turn, id = state.chapter;
+      notesOf(courseNow().id).then((all) => { if (mark === turn) main.replaceChildren(chapterPage(weekUse(), id, all[id])); }, (error) => ws.app.failed("The guide could not be read", error));
+    };
     const showLearn = () => {
       const course = chosen(), put = (items) => ws.placeItems(items), go = (values) => { keep(values); show(); };
       if (state.explore) { main.append(h("div", { class: "detail-head" }, iconButton("back", "Back to the Course", () => { state.explore = null; show(); }), h("h2", {}, EXPLORERS[state.explore].n)), explorer(state.explore, put)); return; }
-      const topics = course;
+      const topics = course, of = special();
+      if (state.chapter && pack) return showChapter();
+      if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }
       if (topics.length > 1) return main.append(...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
-      main.append(lessonPage(entry, { picture, put, formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, main.clientWidth));
+      main.append(lessonPage(entry, { ...reader(), put, formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, pack ? topicParts(weekUse(), entry.index) : []));
       const mark = turn, box = h("div", {});
-      main.querySelector(".check-list").previousElementSibling.before(box);
-      pagesAbout(ws.app, entry.course.id, entry.index).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });
+      main.querySelector(".check-list").closest("section").before(box);
+      pagesAbout(ws.app, entry.course.id, entry.index, docs.filter((d) => !d.file && !d.pack)).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });
     };
 
     // One figure with its explanation ------------------------------------------------------------------------
@@ -157,10 +201,10 @@ export function catalogue(ws, start = null) {
       const ready = readyCircuit(id), f = ready || figure(id), star = settings.favoriteFigures.includes(id), topics = topicsOf(id), wide = Math.min(520, main.clientWidth - 30), note = ready ? ready.about : noteOf(id);
       const table = !ready && f.g === "Digital logic" && !f.flat ? truthOf(id) : null, formulas = topics[0]?.topic.formulas.slice(0, 4) || [], near = topics[0] ? [...topics[0].topic.ready, ...topics[0].topic.figs].filter((o) => o !== id).slice(0, 8) : [];
       main.append(
-        h("div", { class: "detail-head" }, iconButton("back", "Back to the Catalogue", () => { state.detail = null; show(); }), h("h2", {}, f.n), iconButton("star", star ? `Remove ${f.n} from favorites` : `Add ${f.n} to favorites`, () => { settings.favoriteFigures = star ? settings.favoriteFigures.filter((o) => o !== id) : [...settings.favoriteFigures, id]; show(); }, { class: star ? "on" : "" })),
-        picture(id, wide, ready ? Math.round(wide * 0.56) : Math.round(wide * 0.4), true),
+        h("div", { class: "detail-head" }, iconButton("back", "Back to the Catalogue", () => { state.detail = null; show(); if (state.back) { main.scrollTop = state.back; state.back = 0; } }), h("h2", {}, f.n), iconButton("star", star ? `Remove ${f.n} from favorites` : `Add ${f.n} to favorites`, () => { settings.favoriteFigures = star ? settings.favoriteFigures.filter((o) => o !== id) : [...settings.favoriteFigures, id]; show(); }, { class: star ? "on" : "" })),
+        f.art ? fitted(id) : picture(id, wide, ready ? Math.round(wide * 0.56) : Math.round(wide * 0.4), true),
         ...[note && h("p", { class: "note" }, withSubs(note))].filter(Boolean),
-        h("div", { class: "detail-actions" }, button("Put on the Page", () => { used(id); if (ready) ws.placeReady(id); else ws.useFigure(id); }, { class: "main" }), ready && ready.id !== "mageq" && button([icon("play"), "Put and Try It"], () => { used(id); ws.placeReady(id, true); }),
+        h("div", { class: "detail-actions" }, button("Put on the Page", () => place_(id), { class: "main" }), ready && ready.id !== "mageq" && button([icon("play"), "Put and Try It"], () => { used(id); ws.placeReady(id, true); }),
           note && button("With Explanation", async () => { const items = ready ? buildReady(id, settings.shape.c) : [{ ...newFigure(id, settings.shape.c), id: "f" }], box = items.reduce((b, i) => union(b, boundsOf(i)), null); used(id); ws.placeItems([...items, ...(await sheet([note], { title: f.n, y: box.y + box.h + 24, width: Math.max(300, Math.min(460, box.w)), color: settings.shape.c }))]); })),
         ...(table ? [heading("Truth table"), h("table", { class: "truth" }, h("tr", {}, [...table.inputs, ...outputsOf(id, table)].map((n) => h("th", {}, n))), table.rows.map((r) => h("tr", {}, r.map((v, i) => h("td", { class: `${v ? "one" : ""} ${i === table.inputs.length ? "first" : ""}` }, v ? "1" : "0")))))] : []),
         ...(formulas.length ? [heading("Formulas of this topic"), h("div", { class: "formula-list" }, formulas.map(row))] : []),
@@ -177,15 +221,16 @@ export function catalogue(ws, start = null) {
       turn++;
       const now = courseNow();
       if (!now && !GENERAL.test(state.place)) keep({ place: allCourses()[0].id }); // a course that was removed
-      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length) state.tab = "material";
+      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length && !(special() && weeks.length)) state.tab = "material"; else if (special()?.[0] === "book" && state.tab !== "learn" && !state.query) state.tab = "learn";
       fresh();
       main.replaceChildren();
       main.scrollTop = 0;
       const p = progress(chosen().length ? chosen() : TOPICS);
       const own = !courseNow()?.topics.length;
       tabs.hidden = own;
-      if (!own) tabs.replaceChildren(segments([["learn", "Learn"], ["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"], ["material", "Material"]], state.tab, (tab) => { state.detail = state.explore = null; search.value = state.query = ""; keep({ tab }); show(); }));
+      if (!own) tabs.replaceChildren(segments([["learn", "Learn"], ["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"], ["material", "Material"]], state.tab, (tab) => { state.detail = state.explore = state.chapter = null; search.value = state.query = ""; keep({ tab }); show(); }));
       showSide();
+      readCourse();
       if (state.detail) showDetail(state.detail);
       else if (state.tab === "material") showMaterial();
       else if (state.query.trim()) found();

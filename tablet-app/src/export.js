@@ -176,10 +176,10 @@ class PdfPainter {
     trace(item, path);
     const ops = [setStrokingColor(colorOf(item.c)), setFillingColor(colorOf(item.c)), setLineWidth(item.w0 * (f.k || 1)), setLineCap(1), setLineJoin(1), ...(f.parts ? [] : [...path.ops, f.f ? fill() : stroke()])];
     const at = placeIn(item, f), words = (f.t || []).map(([text, x, y, size, align, b, c]) => ({ text, place: at(x, y), size: size * at.scale, align: item.r || item.m ? "center" : align, b, c }));
-    for (const [c, width, d, filled] of f.parts || []) {
+    for (const [c, width, d, filled, strength = 1] of f.parts || []) {
       const part = new PdfPath();
       traceFigure(item, d, part);
-      ops.push(setStrokingColor(colorOf(c || item.c)), setFillingColor(colorOf(c || item.c)), setLineWidth(width * at.scale), ...part.ops, filled ? fill() : stroke());
+      ops.push(setStrokingColor(colorOf(c || item.c)), setFillingColor(colorOf(c || item.c)), setLineWidth(width * at.scale), ...(strength < 1 ? [pushGraphicsState(), this.transparency(page, strength)] : []), ...part.ops, filled ? fill() : stroke(), ...(strength < 1 ? [popGraphicsState()] : []));
     }
     if (item.cap) words.push(item.w >= item.h ? { text: item.cap, place: [item.x + item.w / 2, item.y - 9], size: 13, align: "center" } : { text: item.cap, place: [item.x + item.w + 4, item.y + item.h / 2], size: 13, align: "left" });
     for (const { text, place: [x, y], size, align, b, c } of words) {

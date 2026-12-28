@@ -40,6 +40,9 @@ export function toggleWindow(id, title, { w, h: height, least = [240, 180], righ
   put();
   addEventListener("resize", put);
   // What is inside can ask for a window that lies or stands
+  // For reading: as large as the screen, and back
+  let small = null;
+  body.addEventListener("growwindow", () => { if (small) { Object.assign(place, small); small = null; } else { small = { ...place }; Object.assign(place, { x: 8, y: 8, w: 1e5, h: 1e5 }); } root.classList.toggle("large", Boolean(small)); put(); tell(); });
   body.addEventListener("turnwindow", (e) => { [place.w, place.h] = e.detail.wide ? [Math.max(place.w, 780), 440] : [Math.min(place.w, 400), 800]; put(); settings.windows = { ...settings.windows, [id]: { ...place } }; tell(); });
   const left = build(body, () => entry.close());
   tell();

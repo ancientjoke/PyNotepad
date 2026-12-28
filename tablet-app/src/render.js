@@ -217,10 +217,10 @@ export function drawItem(ctx, item, env = {}) {
 }
 
 const inParts = new WeakMap();
-/** A picture with several colors: [color or null for that of the item, width, path, filled] */
+/** A picture with several colors: [color or null for that of the item, width, path, filled, how strongly] */
 function partsOf(item) {
   let parts = inParts.get(item);
-  if (!parts) inParts.set(item, (parts = item.own.parts.map(([c, width, d, fill]) => [c, width, traceFigure(item, d), fill])));
+  if (!parts) inParts.set(item, (parts = item.own.parts.map(([c, width, d, fill, strength]) => [c, width, traceFigure(item, d), fill, strength])));
   return parts;
 }
 
@@ -233,11 +233,13 @@ function drawFigure(ctx, item, env) {
   ctx.lineCap = ctx.lineJoin = "round";
   if (item.o) ctx.globalAlpha = item.o;
   if (item.own?.parts) {
-    for (const [c, width, path, fill] of partsOf(item)) {
+    for (const [c, width, path, fill, strength = 1] of partsOf(item)) {
+      ctx.globalAlpha = strength * (item.o || 1);
       ctx.strokeStyle = ctx.fillStyle = c ? shown(c, env) : color;
       ctx.lineWidth = width * at.scale;
       if (fill) ctx.fill(path); else ctx.stroke(path);
     }
+    ctx.globalAlpha = item.o || 1;
   } else if (!item.own || item.own.line) ctx.stroke(pathOf(item));
   if (f.f) ctx.fill(pathOf(item));
   for (const [text, x, y, size, align, bold, c] of f.t || []) {

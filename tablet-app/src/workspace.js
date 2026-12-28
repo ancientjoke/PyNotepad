@@ -531,7 +531,7 @@ export class Workspace {
   /** Wire and the parts one needs most, in one row. Tapping chooses, dragging places at once. */
   partsBar(stamp) {
     const { recentFigures: recent, favoriteFigures: favorites } = settings, wide = this.root.clientWidth, room = wide > 1180 ? wide - 2 * 226 : wide - 24, fits = Math.max(4, Math.floor((room - (stamp ? 352 : 268)) / 52));
-    const chosen = stamp?.fig, list = [...new Set([...favorites, ...COMMON, ...recent])];
+    const chosen = stamp?.fig, list = [...new Set([...favorites, ...COMMON, ...recent])].filter((id) => figure(id) && !figure(id).art);
     if (chosen && !list.includes(chosen)) list.unshift(chosen);
     const chip = (id) => {
       const canvas = h("canvas", { width: 96, height: 72 }), on = id === chosen, item = button([canvas], () => this.useFigure(id), { class: on ? "part on" : "part", title: figure(id).n, "aria-label": figure(id).n, "aria-pressed": String(on) });
@@ -671,7 +671,7 @@ export class Workspace {
   partsOf(group) {
     const own = FIGURES.filter((f) => f.g === { Circuit: "Circuit components", Logic: "Digital logic", Computer: "Computer architecture", Diagram: "Diagrams" }[group]).map((f) => f.id);
     if (group === "Diagram") return [...new Set(["process", "decision", "start", "io", "state", "state2", ...own])];
-    return group === "Mine" ? [...new Set([...settings.favoriteFigures, ...settings.recentFigures])].filter((id) => figure(id)) : [...new Set([...COMMON.filter((id) => own.includes(id)), ...own])];
+    return group === "Mine" ? [...new Set([...settings.favoriteFigures, ...settings.recentFigures])].filter((id) => figure(id) && !figure(id).art) : [...new Set([...COMMON.filter((id) => own.includes(id)), ...own])];
   }
 
   // What follows a part ------------------------------------------------------------------------------

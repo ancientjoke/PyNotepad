@@ -3,7 +3,10 @@
 //
 // formulas: [name, LaTeX, what the letters mean]; cards: [question, answer, LaTeX of the answer]
 
+import { addFigures } from "../figures.js";
 import { CSSE2310 } from "./csse2310.js";
+import { DEPTH } from "./depth.js";
+import { ILLUSTRATIONS } from "./illustrations.js";
 
 const t = String.raw;
 const topic = (n, figs, ready, formulas, cards, tasks = "") => ({ n, figs: figs.split(" ").filter(Boolean), ready: ready.split(" ").filter(Boolean), formulas, cards, tasks: tasks.split(" ").filter(Boolean) });
@@ -497,6 +500,11 @@ const LIST = [
 ];
 
 /** Every topic with its course: { course, topic, index } */
+// What the notes in depth show belongs to the figures of the topic as well
+addFigures(ILLUSTRATIONS);
+const ART = new Set(ILLUSTRATIONS.map((f) => f.id)), shown = (d) => [...d.parts.flat(), ...d.more.flatMap((m) => [...m.ask, ...m.working])].flatMap((l) => (l.fig && ART.has(l.fig) ? [l.fig] : []));
+for (const [id, depth] of Object.entries(DEPTH)) { const [course, index] = id.split(" "), topic = [...LIST, CSSE2310].find((c) => c.id === course).topics[index]; topic.figs = [...new Set([...shown(depth), ...topic.figs])]; topic.week = depth.week; }
+
 /** In the order in which they are shown. */
 export const COURSES = ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"].map((id) => [...LIST, CSSE2310].find((c) => c.id === id));
 export const TOPICS = COURSES.flatMap((course) => course.topics.map((topic, index) => ({ course, topic, index, id: `${course.id} ${index}` })));
