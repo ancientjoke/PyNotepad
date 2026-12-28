@@ -26,7 +26,8 @@ export function notesOf(course) {
   if (!notes.has(course)) notes.set(course, read(`${course}/guides.json`));
   return notes.get(course);
 }
-const wordsOf = (line) => (typeof line === "string" ? line.replace(/\$|\*\*|__/g, "") : Array.isArray(line) ? line.map(wordsOf).join(" ") : [line.title, line.head, line.text, line.table?.flat().join(" "), wordsOf(line.lines || []), wordsOf(line.list || [])].filter(Boolean).join(" ").replace(/\$|\*\*|__/g, ""));
+/** What is written in notes, without signs. */
+export const wordsOf = (line) => (typeof line === "string" ? line.replace(/\$|\*\*|__/g, "") : Array.isArray(line) ? line.map(wordsOf).join(" ") : [line.title, line.head, line.text, line.table?.flat().join(" "), wordsOf(line.lines || []), wordsOf(line.list || [])].filter(Boolean).join(" ").replace(/\$|\*\*|__/g, ""));
 /** The guides as plain texts, for the search. */
 export const plainNotes = async (course) => Object.fromEntries(Object.entries(await notesOf(course)).map(([id, lines]) => [id, wordsOf(lines).replace(/\s+/g, " ")]));
 

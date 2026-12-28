@@ -182,6 +182,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     y += f.h + 9;
   };
   const add = async (line) => {
+    if (line.explore) return; // only in the catalogue one can move the sliders
     if (line.head) { y += 8; await say(line.head, true); heads.add(items[items.length - 1]); return; }
     if (line.own) { const k = Math.min(1.2, width / line.own.w); items.push({ id: uid(), t: "fig", own: line.own, x: x + (width - line.own.w * k) / 2, y: y + 4, w: line.own.w * k, h: line.own.h * k, c: color, w0: 1.4 }); y += line.own.h * k + 14; return; }
     if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); return; }

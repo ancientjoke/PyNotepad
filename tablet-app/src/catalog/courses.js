@@ -505,6 +505,10 @@ addFigures(ILLUSTRATIONS);
 const ART = new Set(ILLUSTRATIONS.map((f) => f.id)), shown = (d) => [...d.parts.flat(), ...d.more.flatMap((m) => [...m.ask, ...m.working])].flatMap((l) => (l.fig && ART.has(l.fig) ? [l.fig] : []));
 for (const [id, depth] of Object.entries(DEPTH)) { const [course, index] = id.split(" "), topic = [...LIST, CSSE2310].find((c) => c.id === course).topics[index]; topic.figs = [...new Set([...shown(depth), ...topic.figs])]; topic.week = depth.week; }
 
+// Those of MATH1052 belong to a chapter (m18gradient: chapter 18), and each chapter to a topic
+const CHAPTERS = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6, 7, 8, 8], math = LIST.find((c) => c.id === "MATH1052");
+for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^m(\d+)[a-z]/)?.[1]; if (chapter) math.topics[CHAPTERS[chapter - 1]].figs.unshift(id); }
+
 /** In the order in which they are shown. */
 export const COURSES = ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"].map((id) => [...LIST, CSSE2310].find((c) => c.id === id));
 export const TOPICS = COURSES.flatMap((course) => course.topics.map((topic, index) => ({ course, topic, index, id: `${course.id} ${index}` })));

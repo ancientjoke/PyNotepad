@@ -39,7 +39,7 @@ function jump(element) {
 export const contents = (parts) => h("nav", { class: "lesson-nav", "aria-label": "On This Page" }, parts.map(([name, element]) => button([name].flat(), () => jump(element), { class: "chip" })));
 
 /** Pictures in notes: `use.picture(id)` draws a figure in the right size, a tap on it tells more. */
-export const pictures = (use) => (line) => (line.fig ? button([use.picture(line.fig)], () => use.about(line.fig), { class: "lesson-figure", "aria-label": `About ${figure(line.fig)?.n || line.fig}` }) : line.own ? use.drawing(line.own) : null);
+export const pictures = (use) => (line) => (line.fig ? button([use.picture(line.fig)], () => use.about(line.fig), { class: "lesson-figure", "aria-label": `About ${figure(line.fig)?.n || line.fig}` }) : line.own ? use.drawing(line.own) : line.explore ? h("div", { class: "in-text" }, h("b", { class: "box-title" }, `Try it: ${EXPLORERS[line.explore].n}`), explorer(line.explore, use.put)) : null);
 export const notes = (list, use) => linesOf(list, 17, use.draw || pictures(use));
 
 /** An example: what is asked, then the working step by step. */
@@ -49,14 +49,15 @@ export function example(name, { ask, working }, use, put) {
 
 /**
  * `use`: { picture(id), about(id), put(items), practise(what), figures(), ready(id), formula([...]), grow() },
- * `more`: further parts, such as the lectures about the topic: [[short name, element] ...]
+ * `more`: further parts, such as the lectures about the topic: [[short name, element] ...]; `first`: those at the top
  */
-export function lessonPage(entry, use, more = []) {
+export function lessonPage(entry, use, more = [], first = []) {
   const { topic, course } = entry, lesson = lessonOf(entry.id), depth = DEPTH[entry.id], color = settings.shape.c, p = progress([entry]), parts = [];
   const put = async (lines, name) => use.put(await sheet(lines, { title: name ? `${topic.n}: ${name}` : `${course.id}: ${topic.n}`, width: 540, color }));
   const part = (name, short, ...children) => { const s = h("section", {}, name && heading(name, children[0]), ...children.slice(1).filter(Boolean)); parts.push([short, s]); return s; };
   const page = h("article", { class: "lesson" }, h("div", { class: "lesson-title" }, h("h2", {}, topic.n), topic.week && h("span", { class: "info" }, /^\d/.test(topic.week) ? `Week ${topic.week}` : ""), use.grow && iconButton("full", "Read Large", use.grow)), h("div", { class: "lesson-state" }, h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } })), h("small", {}, `${p.known} of ${p.all} cards known`)));
   const body = h("div", { class: "lesson-body" });
+  for (const [short, element] of first) { parts.push([short, element]); body.append(element); }
   if (lesson) {
     body.append(part("The idea", "Idea", button("On the Page", () => put(lesson.idea, "the idea"), { class: "chip" }), h("div", { class: "lesson-text" }, notes(lesson.idea, use))));
     if (depth) depth.parts.forEach(([name, ...lines], i) => body.append(part(`${i + 1}. ${name}`, name.length > 26 ? `${name.slice(0, 24)}\u2026` : name, button("On the Page", () => put(lines, name), { class: "chip" }), h("div", { class: "lesson-text" }, notes(lines, use)))));

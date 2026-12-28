@@ -19,7 +19,7 @@ export async function every_course_is_a_catalogue_of_its_own() {
   for (const [name, first, count] of [["CSSE2010", "Numbers and codes", 10], ["CSSE2310", "Shell, commands, scripts", 12], ["ELEC2300", "Electric field and potential", 12], ["ELEC2400", "Circuit analysis", 10], ["MATH1052", "First-order ODEs", 9]]) {
     await course(t, name);
     const list = await t.page.locator(".cat-side button").allTextContents();
-    assert.deepEqual([list[0], list[1], list.length], ["Whole course", first, count + 1]);
+    assert.deepEqual([list[0], list[1], list.filter((n) => !n.startsWith("Week")).length], ["Whole course", first, count + 1]);
     await topic(t, first);
     assert.equal(await t.page.locator(".lesson h2").textContent(), first);
     assert.ok(await t.page.locator(".lesson li").count() > 5, "steps and mistakes");
@@ -246,16 +246,17 @@ const beside = (t) => t.page.evaluate(() => { const side = npp.workspace.panes.f
 export async function a_course_by_week() {
   const t = await open({ material: await guidePack() });
   await course(t, "MATH1052"); await t.page.waitForSelector(".cat-side button:has-text('Week 1')");
-  assert.deepEqual((await t.page.locator(".cat-side button").allTextContents()).slice(-3), ["Week 1", "Week 2", "Workbook"]);
+  assert.deepEqual((await t.page.locator(".cat-side button").allTextContents()).slice(-4), ["Week 1", "Week 2", "Week 3", "Workbook"]);
   await topic(t, "Week 2"); await t.wait(200);
-  assert.deepEqual(await t.page.locator(".lesson h3").allTextContents(), ["Lectures", "Applied classes and problem sheets", "Explanations from your study guides", "Topics of the catalogue"]);
-  assert.deepEqual(await t.page.locator(".chapter-row").allTextContents(), ["Q1A constant", "Springs"]);
+  assert.deepEqual(await t.page.locator(".lesson h3").allTextContents(), ["Lectures", "Explained in depth", "Applied classes and problem sheets", "Explanations from your study guides", "Topics of the catalogue"]);
+  const ofGuides = () => t.page.locator(".class-group .chapter-row, .guide-part .chapter-row");
+  assert.deepEqual(await ofGuides().allTextContents(), ["Q1A constant", "Springs"]);
   // A question with its working, and back to the week
-  await t.page.locator(".chapter-row").first().click(); await t.wait(250);
+  await ofGuides().first().click(); await t.wait(250);
   assert.match(await t.page.locator(".lesson h2").textContent(), /^Q1\. A constant/); assert.match(await t.page.locator(".box.answer").textContent(), /kangaroo/);
   await t.click("Back to the List"); await t.wait(200); assert.equal(await t.page.locator(".lesson h2").textContent(), "Week 2: Second-order equations");
   // A chapter: formulas, a drawing, and page numbers that lead to the workbook (only those that exist)
-  await topic(t, "Week 1"); await t.wait(200); await t.page.locator(".chapter-row").first().click(); await t.wait(250);
+  await topic(t, "Week 1"); await t.wait(200); await ofGuides().first().click(); await t.wait(250);
   assert.deepEqual(await t.page.locator(".page-link").allTextContents(), ["p. 13", "p. 11"]);
   assert.ok(await t.page.locator(".notes-page canvas.big").count() === 1 && await t.page.locator(".notes-page i").count() === 1 && await t.page.locator(".notes-page .tex").count() >= 4);
   await t.page.locator(".lesson > .detail-actions").getByRole("button", { name: "On the Page" }).click(); await t.wait(500);
@@ -270,6 +271,9 @@ export async function a_course_by_week() {
   assert.deepEqual(await beside(t), ["Lecture 1", 2]);
   const docs = await t.page.evaluate(async () => { const d = await new Promise((r) => { const q = indexedDB.open("notepadppp"); q.onsuccess = () => { q.result.transaction("docs").objectStore("docs").getAll().onsuccess = (e) => r(e.target.result); }; }); return d.filter((x) => x.pack).map((x) => [x.title, x.pack, x.course, x.part]); });
   assert.deepEqual(docs, [["Lecture 1", "MATH1052 L1", "MATH1052", "lecture"]]);
+  // The explained chapters lead to the workbook as well
+  await t.click("Catalogue"); await t.wait(300); await topic(t, "Week 1"); await t.wait(200); await t.page.locator(".deep .chapter-row").first().click(); await t.wait(300);
+  assert.ok((await t.page.locator(".page-link").allTextContents()).includes("p. 13") && await t.page.getByRole("button", { name: "Open the Workbook" }).isVisible());
   await done(t);
 }
 
@@ -293,5 +297,31 @@ export async function material_of_the_app_is_found_like_uploads() {
   // Something of the pack for a new exam or its pages: it is taken over first
   await topic(t, "Whole course"); await t.page.waitForSelector(".material-row >> nth=3");
   await t.page.getByRole("button", { name: "More for Problem Sheet 1" }).click(); await t.page.locator(".popover button", { hasText: "Open Alone" }).click(); await t.page.waitForFunction(() => npp.workspace.editor?.doc?.meta.title === "Problem Sheet 1");
+  await done(t);
+}
+
+export async function math1052_explained_in_depth() {
+  const t = await open();
+  await course(t, "MATH1052"); await t.page.waitForSelector(".deep");
+  assert.equal(await t.page.locator(".deep .chapter-row").count(), 25);
+  await topic(t, "First-order ODEs"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep .chapter-row").count(), 6);
+  await t.page.locator(".deep .chapter-row", { hasText: "Euler" }).click(); await t.wait(400);
+  assert.match(await t.page.locator(".lesson h2").textContent(), /^3\. Euler\u2019s method/); assert.match(await t.page.locator(".lesson .info").first().textContent(), /Workbook 1\.3 \u00b7 pages 30\u201334 \u00b7 Week 1/);
+  assert.ok(await t.page.locator(".lesson-nav button").count() >= 4 && await t.page.locator(".box.question").count() >= 2 && await t.page.locator(".lesson .tex").count() > 40);
+  assert.ok(!/\$|\*\*|\\[a-z]/.test(await t.page.locator(".notes-page").evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex").forEach((x) => x.remove()); return c.textContent; })), "no signs are left over");
+  assert.equal(await t.page.getByRole("button", { name: "Open the Workbook" }).count(), 0, "without the lectures there is nothing to open");
+  // The picture in the text can be moved
+  await t.page.locator(".in-text").scrollIntoViewIfNeeded(); await t.wait(200);
+  const says = () => t.page.locator(".in-text .explorer-result").innerText(), before = await says();
+  await t.page.locator(".in-text .explorer-slider input").first().evaluate((e) => { e.value = Number(e.min) + 0.8 * (e.max - e.min); e.dispatchEvent(new Event("input", { bubbles: true })); }); await t.wait(200); assert.notEqual(await says(), before);
+  // One question for the page
+  await t.page.locator(".box.question").first().getByRole("button", { name: "On the Page" }).click(); await t.wait(900);
+  const { items } = await t.state(); apart(items); assert.ok(items.length >= 6 && !items.some((i) => /\$|\*\*/.test(i.text || "")), JSON.stringify(items.map((i) => i.text || i.tex || i.t)));
+  // What was read gets a tick, and the next chapter follows
+  await t.click("Mark as Read"); await t.page.getByRole("button", { name: "Next Chapter" }).click(); await t.wait(300);
+  assert.match(await t.page.locator(".lesson h2").textContent(), /^4\. Separable/);
+  await t.click("Back to the List"); await t.wait(200); assert.equal(await t.page.locator(".deep .info").first().textContent(), "1 of 6 read"); assert.equal(await t.page.locator(".deep .tick").count(), 1);
+  // Every word is found
+  await t.page.locator(".cat-top input").fill("halibut"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.match(await t.page.locator(".cat-main .chapter-row").first().textContent(), /Turning the world into equations/);
   await done(t);
 }

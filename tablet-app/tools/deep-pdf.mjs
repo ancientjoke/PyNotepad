@@ -1,0 +1,78 @@
+// The chapters of a course as a book: node tools/deep-pdf.mjs MATH1052 out.pdf
+// Needs a finished build (www/maths.js) and Playwright with Chromium.
+import { writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { withFormulas } from "../src/catalog/art.js";
+import { DEEP } from "../src/catalog/deep.js";
+import { ILLUSTRATIONS } from "../src/catalog/illustrations.js";
+import { NOTES_1052 } from "../src/catalog/notes-1052.js";
+import { traceFigure } from "../src/figures.js";
+
+const [course = "MATH1052", out = "book.pdf"] = process.argv.slice(2), here = new URL("..", import.meta.url).pathname;
+const { typeset } = await import(`${here}www/maths.js`), pictures = new Map(withFormulas(ILLUSTRATIONS, typeset).map((f) => [f.id, f]));
+const esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const made = new Map();
+/** A formula as a drawing; the same outline is used again where it occurs again. */
+const maths = (tex, size, block) => {
+  const f = typeset(tex, block), k = size / 16, key = `${block}${tex}`;
+  if (!made.has(key)) made.set(key, { id: `f${made.size}`, d: f.d });
+  return `<svg class="${block ? "block" : "inline"}" viewBox="0 0 ${f.w} ${f.h}" style="width:${(f.w * k).toFixed(2)}pt;height:${(f.h * k).toFixed(2)}pt;vertical-align:${(-(f.h - f.up) * k).toFixed(2)}pt"><use href="#${made.get(key).id}"/></svg>`;
+};
+const SIZE = 10.4;
+/** Texts with formulas and **bold**; a sign after a formula stays with it. */
+const rich = (text, size = SIZE) => {
+  let html = "";
+  text.split(/\$((?!\s)[^$]*?[^$\s])\$(?![\w])/).forEach((part, i, all) => {
+    if (i % 2) { const sign = all[i + 1]?.match(/^[.,;:!?)]+/)?.[0]; if (sign) all[i + 1] = all[i + 1].slice(sign.length); html += sign ? `<span class="keep">${maths(part, size * 1.02, false)}${sign}</span>` : maths(part, size * 1.02, false); } else html += esc(part);
+  });
+  return html.replace(/\*\*(.+?)\*\*/gs, "<b>$1</b>").replace(/__(.+?)__/gs, "<i>$1</i>");
+};
+class Path { d = ""; moveTo(x, y) { this.d += `M${x} ${y}`; } lineTo(x, y) { this.d += `L${x} ${y}`; } quadraticCurveTo(...v) { this.d += `Q${v.join(" ")}`; } bezierCurveTo(...v) { this.d += `C${v.join(" ")}`; } arc(x, y, r) { this.d += `M${x + r} ${y}A${r} ${r} 0 1 0 ${x - r} ${y}A${r} ${r} 0 1 0 ${x + r} ${y}`; } closePath() { this.d += "Z"; } }
+const drawing = (id) => {
+  const f = pictures.get(id), item = { own: f, x: 0, y: 0, w: f.w, h: f.h }, paths = f.parts.map(([c, w, d, fill, o]) => { const p = new Path(); traceFigure(item, d, p); return fill ? `<path d="${p.d}" fill="${c || "#1b1d20"}" opacity="${o || 1}"/>` : `<path d="${p.d}" fill="none" stroke="${c || "#1b1d20"}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`; }).join("");
+  const texts = f.t.map(([s, x, y, size, align, bold, c]) => `<text x="${x}" y="${y}" font-size="${size}" fill="${c || "#1b1d20"}" font-weight="${bold ? 700 : 400}" text-anchor="${{ left: "start", center: "middle", right: "end" }[align]}" dominant-baseline="central">${esc(s)}</text>`).join("");
+  return `<figure><svg viewBox="0 0 ${f.w} ${f.h}" style="width:${Math.min(430, f.w * 0.92)}pt">${paths}${texts}</svg><figcaption><b>${esc(f.n)}.</b> ${esc(NOTES_1052[id] || "")}</figcaption></figure>`;
+};
+const names = { surface: "Surface, contours, gradient", ode: "Slope field and Euler's method", spring: "Spring with damper and force", field: "Vector field and work" };
+const block = (line) => {
+  if (typeof line === "string") return `<p>${rich(line)}</p>`;
+  if (line.tex) return `<div class="tex">${maths(line.tex, SIZE * 1.12, true)}</div>`;
+  if (line.head) return `<h2>${rich(line.head, 13)}</h2>`;
+  if (line.fig) return drawing(line.fig);
+  if (line.explore) return `<p class="app">In the app, a picture that you can move stands here: <b>${names[line.explore]}</b>.</p>`;
+  if (line.list) { const tag = line.numbered ? "ol" : "ul"; return `<${tag}>${line.list.map((l) => `<li>${rich(l)}</li>`).join("")}</${tag}>`; }
+  if (line.table) return `<table>${line.table.map((r, i) => `<tr>${r.map((c) => (i || line.plain ? `<td>${rich(c, 9.6)}</td>` : `<th>${rich(c, 9.6)}</th>`)).join("")}</tr>`).join("")}</table>`;
+  if (line.box) return `<section class="box ${line.box}"><h3>${rich(line.title || "", 10.8)}</h3>${line.lines.map(block).join("")}</section>`;
+  throw new Error(JSON.stringify(line));
+};
+const chapters = DEEP[course], PARTS = [[1, "Ordinary differential equations"], [12, "Functions of several variables"], [15, "Derivatives in several variables"], [22, "Curves and fields"]];
+const body = chapters.map((c) => `<article id="c${c.number}"><header><span class="no">${c.number}</span><h1>${rich(c.title, 19)}</h1><p class="where">${c.n ? `Workbook ${c.n}, pages ${c.from}\u2013${c.to}` : c.number === 25 ? "Looking back" : "Later in the course: your workbook may use another order or other numbers"}</p></header>${c.lines.map(block).join("")}</article>`).join("");
+const css = `
+@page { size: A4; margin: 20mm 21mm 19mm; }
+* { box-sizing: border-box; } body { font: ${SIZE}pt/1.58 Inter, Roboto, "Segoe UI", Arial, sans-serif; color: #1b1d20; margin: 0; }
+p { margin: 0 0 7pt; orphans: 3; widows: 3; } svg.inline { display: inline-block; } svg { fill: #1b1d20; } .keep { white-space: nowrap; }
+.tex { margin: 9pt 0 10pt 16pt; break-inside: avoid; } h2 { font-size: 13pt; line-height: 1.3; margin: 17pt 0 5pt; break-after: avoid; } h3 { font-size: 10.8pt; line-height: 1.45; margin: 0 0 6pt; break-after: avoid; }
+ul, ol { margin: 0 0 8pt; padding-left: 17pt; } li { margin-bottom: 3pt; break-inside: avoid; }
+article { break-before: page; } header { border-bottom: 1.4pt solid #1e66f5; margin-bottom: 13pt; padding-bottom: 7pt; } header .no { font-size: 11pt; font-weight: 700; color: #1e66f5; } h1 { font-size: 20pt; line-height: 1.22; margin: 1pt 0 3pt; } .where { color: #69727d; font-size: 9pt; margin: 0; }
+figure { margin: 12pt 0; text-align: center; break-inside: avoid; } figure svg { fill: none; max-width: 100%; } figcaption { font-size: 8.8pt; line-height: 1.45; color: #535b65; margin: 4pt auto 0; max-width: 400pt; text-align: left; }
+.box { border-left: 2.6pt solid #7d8794; background: #f5f6f8; padding: 9pt 13pt 4pt; margin: 12pt 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; } .box.idea { border-color: #1e66f5; background: #f1f5fe; } .box.idea h3 { color: #1e66f5; } .box.trap { border-color: #f77f00; background: #fff6ec; } .box.trap h3 { color: #b45c00; } .box.question { border-color: #7c3aed; background: #f8f5fe; } .box.question h3 { color: #6427c8; } .box.recipe { border-color: #2e9e44; background: #f1f9f3; } .box.recipe h3 { color: #237a35; }
+.box.idea, .box.trap, .box.recipe { break-inside: avoid; }
+.box h3 svg { fill: currentColor; } table { break-inside: avoid; border-collapse: collapse; margin: 4pt 0 11pt; font-size: 9.6pt; line-height: 1.4; } tr { break-inside: avoid; } th, td { text-align: left; padding: 3.5pt 13pt 3.5pt 0; border-bottom: .6pt solid #cfd4da; vertical-align: top; } th { border-bottom: 1.2pt solid #9aa3ad; }
+.app { color: #535b65; font-size: 9.2pt; border: .6pt solid #cfd4da; padding: 5pt 9pt; }
+.cover { height: 252mm; display: flex; flex-direction: column; justify-content: center; } .cover h1 { font-size: 36pt; } .cover p { font-size: 12.5pt; color: #535b65; max-width: 400pt; } .cover .line { width: 62pt; border-top: 4pt solid #1e66f5; margin: 14pt 0; }
+.contents { break-before: page; } .contents h2 { margin-top: 13pt; } .contents a { display: flex; color: inherit; text-decoration: none; padding: 2.6pt 0; } .contents a b { width: 24pt; color: #1e66f5; } .contents a span { flex: 1; } .contents a i { font-style: normal; color: #535b65; }`;
+const book = (pages) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${course} explained</title><style>${css}</style></head><body><div class="cover"><h1>${course} explained</h1><div class="line"></div><p>Multivariate calculus and ordinary differential equations: every topic of the course from the idea up, with the reason for each step.</p><p>Chosen questions from the lectures, the problem sheets and the applied classes are taken apart line by line. Page numbers refer to the workbook.</p></div><nav class="contents"><h1>Contents</h1>${chapters.map((c) => `${PARTS.filter(([n]) => n === c.number).map(([, n]) => `<h2>${n}</h2>`).join("")}<a href="#c${c.number}"><b>${c.number}</b><span>${rich(c.title)}</span><i>${pages[c.number] || ""}</i></a>`).join("")}</nav>${body}<svg width="0" height="0" style="position:absolute"><defs>${[...made.values()].map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</defs></svg></body></html>`;
+
+const { chromium } = createRequire(import.meta.url)("playwright"), browser = await chromium.launch(), page = await browser.newPage();
+const print = async (pages) => { await page.setContent(book(pages), { waitUntil: "load" }); await page.evaluate(() => document.fonts.ready); return page.pdf({ preferCSSPageSize: true, printBackground: true, outline: true, tagged: true, displayHeaderFooter: true, headerTemplate: "<span></span>", footerTemplate: `<div style="width:100%;font:8px Arial;color:#7d8794;padding:0 21mm;display:flex;justify-content:space-between"><span>${course} explained</span><span class="pageNumber"></span></div>` }); };
+// First to find out on which page each chapter begins, then with these numbers in the contents
+const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"), first = await getDocument({ data: new Uint8Array(await print({})), verbosity: 0 }).promise, pages = {};
+for (const { title, dest } of (await first.getOutline()).flatMap((o) => [o, ...o.items])) {
+  const c = chapters.find((x) => !pages[x.number] && x.title.replace(/\s/g, "") === title.replace(/\s/g, "")), to = typeof dest === "string" ? await first.getDestination(dest) : dest;
+  if (c && to) pages[c.number] = (await first.getPageIndex(to[0])) + 1;
+}
+if (Object.keys(pages).length !== chapters.length) throw new Error(`only ${Object.keys(pages).length} chapters were found`);
+const pdf = await print(pages);
+writeFileSync(out, pdf);
+await browser.close();
+console.log(`${out}: ${first.numPages} pages, ${Math.round(pdf.length / 1024)} KB, ${made.size} different formulas`);

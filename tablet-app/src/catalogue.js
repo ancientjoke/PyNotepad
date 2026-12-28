@@ -8,8 +8,8 @@ import { figure, FIGURES, GROUPS } from "./figures.js";
 import { formula, formulaItem, sheet } from "./formulas.js";
 import { allCourses, materialOf, topicsIn } from "./material.js";
 import { addCourse, askCourse, materialPage, pagesAbout, uploadInto } from "./materialpage.js";
-import { bring, notesOf, packOf, plainNotes } from "./pack.js";
-import { bookPage, chapterPage, topicParts, weekPage, weeksWith } from "./weeks.js";
+import { bring, notesOf, packOf, plainNotes, wordsOf } from "./pack.js";
+import { bookPage, chapterPage, deepParts, topicParts, weekPage, weeksWith } from "./weeks.js";
 import { courseOverview, EXPLORERS, explorer, lessonPage, pictures } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
 import { boundsOf } from "./ink.js";
@@ -71,17 +71,17 @@ export function catalogue(ws, start = null) {
     const special = () => split()[1]?.match(/^(book|w)(\d*)$/)?.slice(1) || null;
     const chosen = () => { const [course, index] = split(), all = TOPICS.filter((t) => t.course.id === course), of = special(); return of ? all.filter((t) => of[0] === "book" || pack?.book.some((s) => s.week === Number(of[1]) && s.topic === t.index)) : all.filter((t) => index === undefined || t.index === Number(index)); };
     // What belongs to the course besides the topics: { pack, docs, weeks }, read when the course is opened
-    let pack = null, docs = [], weeks = [], readFor = null;
+    let pack = null, docs = [], weeks = [], deep = [], readFor = null;
     const readCourse = async (again = false) => {
       const now = courseNow();
       if (!now || (readFor === now.id && !again)) return;
-      if (readFor !== now.id) { pack = null; docs = []; weeks = []; }
+      if (readFor !== now.id) { pack = null; docs = []; weeks = []; deep = []; }
       readFor = now.id;
-      const [found, material] = await Promise.all([packOf(now.id), materialOf(now.id)]);
+      const [found, material, texts] = await Promise.all([packOf(now.id), materialOf(now.id), now.id === "MATH1052" ? import("./catalog/deep.js").then((m) => m.DEEP[now.id]) : []]);
       if (readFor !== now.id) return;
-      const before = `${Boolean(pack)}${weeks}`;
-      pack = found; docs = material; weeks = weeksWith(pack, docs);
-      if (`${Boolean(pack)}${weeks}` !== before || special()) { if (!state.query && !state.detail && !state.explore && state.tab === "learn") show(); else showSide(); }
+      const before = `${Boolean(pack)}${weeks}${deep.length}`;
+      pack = found; docs = material; deep = texts; weeks = weeksWith(pack, docs, deep);
+      if (`${Boolean(pack)}${weeks}${deep.length}` !== before || special()) { if (!state.query && !state.detail && !state.explore && state.tab === "learn") show(); else showSide(); }
     };
     const goTo = (place, values = {}) => { search.value = state.query = ""; state.detail = state.explore = state.chapter = null; keep({ place, ...values }); show(); };
     const courseMenu = (anchor) => {
@@ -144,10 +144,11 @@ export function catalogue(ws, start = null) {
 
     /** The chapters of the study guides with all the words of the search. */
     const inGuides = async () => {
-      const now = courseNow(), where = now && pack, all = words(state.query), hit = (text) => all.every((w) => text.toLowerCase().includes(w));
-      if (!where || !all.length) return null;
+      const now = courseNow(), where = now && pack, all = words(state.query), inDepth = now ? deep.filter((c) => { const text = `${c.title} ${wordsOf(c.lines)}`.toLowerCase(); return all.length && all.every((w) => text.includes(w)); }).slice(0, 8) : [], hit = (text) => all.every((w) => text.toLowerCase().includes(w));
+      const first = inDepth.length ? [heading("Explained in depth"), h("div", {}, inDepth.map((c) => button([h("span", { class: "number" }, String(c.number)), h("span", { class: "text" }, c.title), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : [];
+      if (!where || !all.length) return first.length ? first : null;
       const texts = await plainNotes(now.id).catch(() => ({})), hits = where.chapters.filter((c) => hit(`${c.title} ${c.sheet || ""} ${texts[c.id]}`)).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 14);
-      return hits.length ? [heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : null;
+      return hits.length || first.length ? [...first, ...(hits.length ? [heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : [])] : null;
     };
     const found = () => {
       const all = words(state.query), hit = (text) => all.every((w) => text.toLowerCase().includes(w)), score = (name) => (name.toLowerCase().startsWith(all[0]) ? 0 : hit(name) ? 1 : 2), here = new Set(chosen().flatMap((t) => (courseNow()?.topics || [t.topic]).flatMap((o) => [...o.figs, ...o.ready]))), far = (id) => (here.size && !here.has(id) ? 3 : 0);
@@ -185,20 +186,21 @@ export function catalogue(ws, start = null) {
 
     // Learning -----------------------------------------------------------------------------------------------
     /** Pages about weeks, the workbook and the guides get these: */
-    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeNotes(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, back: () => { state.chapter = null; show(); main.scrollTop = state.from || 0; } }; return { ...use, draw: pictures(use) }; };
+    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, deep, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeNotes(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, back: () => { state.chapter = null; show(); main.scrollTop = state.from || 0; } }; return { ...use, draw: pictures(use) }; };
     const showChapter = () => {
-      const mark = turn, id = state.chapter;
+      const mark = turn, id = state.chapter, own = deep.find((c) => c.id === id);
+      if (own) return main.append(chapterPage(weekUse(), id, own.lines));
       notesOf(courseNow().id).then((all) => { if (mark === turn) main.replaceChildren(chapterPage(weekUse(), id, all[id])); }, (error) => ws.app.failed("The guide could not be read", error));
     };
     const showLearn = () => {
       const course = chosen(), put = (items) => ws.placeItems(items), go = (values) => { keep(values); show(); };
       if (state.explore) { main.append(h("div", { class: "detail-head" }, iconButton("back", "Back to the Course", () => { state.explore = null; show(); }), h("h2", {}, EXPLORERS[state.explore].n)), explorer(state.explore, put)); return; }
       const topics = course, of = special();
-      if (state.chapter && pack) return showChapter();
+      if (state.chapter && (pack || deep.length)) return showChapter();
       if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }
-      if (topics.length > 1) return main.append(...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
+      if (topics.length > 1) return main.append(...deepParts(weekUse(), deep).map(([, element]) => element), ...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
-      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, pack ? topicParts(weekUse(), entry.index) : []));
+      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, topicParts(weekUse(), entry.index), deepParts(weekUse(), deep.filter((c) => c.topic === entry.index))));
       const mark = turn, box = h("div", {});
       main.querySelector(".check-list").closest("section").before(box);
       pagesAbout(ws.app, entry.course.id, entry.index, docs.filter((d) => !d.file && !d.pack)).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });

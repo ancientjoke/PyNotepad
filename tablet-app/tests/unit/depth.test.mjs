@@ -7,8 +7,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { withFormulas } from "../../src/catalog/art.js";
 import { COURSES } from "../../src/catalog/courses.js";
+import { DEEP } from "../../src/catalog/deep.js";
 import { DEPTH } from "../../src/catalog/depth.js";
 import { ILLUSTRATIONS } from "../../src/catalog/illustrations.js";
+import { lines as read } from "../../src/catalog/md.js";
 import { noteOf } from "../../src/catalog/notes.js";
 import { readyCircuit } from "../../src/catalog/ready.js";
 import { figure, newFigure } from "../../src/figures.js";
@@ -46,7 +48,7 @@ test("each topic of the three courses has notes in depth", () => {
 test("illustrations: explained, used, and nothing reaches out of the picture", () => {
   const list = withFormulas(ILLUSTRATIONS, typeset), used = new Set(COURSES.flatMap((c) => c.topics.flatMap((t) => t.figs)));
   assert.equal(new Set(list.map((f) => f.id)).size, list.length);
-  assert.ok(list.length >= 98);
+  assert.ok(list.length >= 129);
   for (const f of list) {
     assert.ok(noteOf(f.id).length > 40, `${f.id} has an explanation`);
     assert.ok(used.has(f.id), `${f.id} belongs to a topic`);
@@ -104,4 +106,33 @@ $k>0$ & cools \& settles\\ \hline
   assert.deepEqual(a.lines[1], { box: "recipe", title: "Recipe: solve it", lines: [{ list: [["Separate:", { tex: "\\int\\frac{1}{y}\\,\\mathrm{d} y = -kt" }], "Integrate."], numbered: "a" }] });
   assert.deepEqual(a.lines[2], { box: "example", title: "Worked example with numbers", lines: ["**Step 1.** Put in $t=0$.", { box: "answer", lines: ["$T = 20$"] }] });
   assert.deepEqual(b.lines[0], { table: [["Case", "Meaning"], ["$k>0$", "cools & settles"]] });
+});
+
+test("MATH1052 explained in depth: every chapter is complete and can be shown", () => {
+  const chapters = DEEP.MATH1052, shown = new Set(), { topics } = COURSES.find((c) => c.id === "MATH1052");
+  assert.equal(chapters.length, 25);
+  assert.deepEqual([...new Set(chapters.map((c) => c.topic))], topics.map((_, i) => i), "each topic of the course has a chapter, in order");
+  const walk = (lines, where) => {
+    for (const line of lines) {
+      if (typeof line === "string") { check([line], where); assert.ok((line.match(/\*\*/g) || []).length % 2 === 0, `${where}: bold without an end in "${line.slice(0, 80)}"`); }
+      else if (line.head) check([line.head], where);
+      else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
+      else if (line.list) walk(line.list, where);
+      else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore), where);
+      else { if (line.fig) shown.add(line.fig); check([line], where); }
+    }
+  };
+  for (const c of chapters) {
+    const where = `${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question");
+    walk(c.lines, where);
+    assert.ok(heads.length >= 4 && (c.number === 25 || (questions.length >= 2 && heads[heads.length - 1].head === "What to take along")), where);
+    assert.ok(c.number > 14 ? !c.week : c.week && c.from < c.to, `${where}: pages of the workbook`);
+    assert.ok(JSON.stringify(c.lines).split(/\s+/).length > 700, `${where} is long enough`);
+  }
+  assert.deepEqual(ILLUSTRATIONS.filter((f) => /^m\d/.test(f.id) && !shown.has(f.id)).map((f) => f.id), [], "each picture has its place in a text");
+});
+
+test("the signs of the chapters", () => {
+  assert.deepEqual(read("a\nb\n\n$$ x\n= 1 $$\n- one\n- two $|x|$\n\n:::trap Mind\n1. first\n\n| $|a|$ | b |\n|---|---|\n| 1 | 2 |\n:::\n![fig]"), ["a b", { tex: "x = 1" }, { list: ["one", "two $|x|$"] }, { box: "trap", title: "Mind", lines: [{ list: ["first"], numbered: "1" }, { table: [["$|a|$", "b"], ["1", "2"]] }] }, { fig: "fig" }]);
+  assert.throws(() => read(":::idea\nno end"), /without an end/);
 });
