@@ -65,10 +65,19 @@ export function pieces(text) {
 const small = (text) => text.replace(/(?<![\w\\])([A-Za-z\u0370-\u03ff])_([A-Za-z0-9]{1,5})(?![\w(])/g, "$1$2");
 /** A text with formulas in its lines, **bold**, __italic__ and names with small letters. */
 export function rich(text, size = 17) {
-  return pieces(text).flatMap(({ s, tex, b, i }) => {
-    const inner = tex === undefined ? withSubs(s) : [formula(tex, { size: size * 0.97, display: false })];
-    return b ? [h("b", {}, i ? h("i", {}, inner) : inner)] : i ? [h("i", {}, inner)] : inner;
-  });
+  const out = [];
+  for (const { s, tex, b, i } of pieces(text)) {
+    let inner = tex === undefined ? s : [formula(tex, { size: size * 0.97, display: false })];
+    if (tex === undefined) {
+      // A full stop stays with the formula before it
+      const sign = out.length && out[out.length - 1].matches?.(".tex") && s.match(/^[.,;:!?)\]\u201d\u2019]+/)?.[0];
+      if (sign) { out.push(h("span", { class: "together" }, out.pop(), sign)); inner = s.slice(sign.length); }
+      if (!inner) continue;
+      inner = withSubs(inner);
+    }
+    out.push(...(b ? [h("b", {}, i ? h("i", {}, inner) : inner)] : i ? [h("i", {}, inner)] : inner));
+  }
+  return out;
 }
 /** The title of a box, if it has none of its own. */
 export const titleOf = (box) => box.title || { idea: "The idea", trap: "Careful", answer: "Answer" }[box.box] || "";
@@ -100,7 +109,7 @@ const measure = document.createElement("canvas").getContext("2d");
 async function flow(text, width, size, bold = false, x0 = 0, y0 = 0) {
   const { typeset } = await maths(), k = (size * 1.08) / 16, rows = [[]], t = [];
   let x = 0, d = "", most = 0;
-  const put = (entry, w, space) => { if (x && x + space + w > width) { rows.push([]); x = 0; } if (!x) space = 0; rows[rows.length - 1].push({ ...entry, x: x + space, w }); x += space + w; most = Math.max(most, x); };
+  const put = (entry, w, space) => { if (x && x + space + w > width && (space || !/^[.,;:!?)\]]+$/.test(entry.s))) { rows.push([]); x = 0; } if (!x) space = 0; rows[rows.length - 1].push({ ...entry, x: x + space, w }); x += space + w; most = Math.max(most, x); };
   let space = 0;
   for (const part of pieces(text)) {
     const b = bold || part.b;

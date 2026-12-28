@@ -56,7 +56,12 @@ export function catalogue(ws, start = null) {
     const lazily = (canvas, paint) => { canvas.paint = paint; watch.observe(canvas); return canvas; };
     const fresh = () => { watch?.disconnect(); watch = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) { watch.unobserve(target); target.paint(target); } }, { root: main, rootMargin: "200px" }); };
     const used = (id) => { settings.recentFigures = [id, ...settings.recentFigures.filter((o) => o !== id)].slice(0, 24); };
-    const picture = (id, w, height, big = false) => { const canvas = h("canvas", { width: w * 2, height: height * 2, class: big ? "big" : "", style: { width: `${w}px`, height: `${height}px` } }); (readyCircuit(id) ? drawReadyInto : drawFigureInto)(canvas, id, dark(), figure(id)?.art ? 8 : big ? 40 : 22); return canvas; };
+    const picture = (id, w, height, big = false, later = false) => {
+      const canvas = h("canvas", { width: w * 2, height: height * 2, class: big ? "big" : "", style: { width: `${w}px`, height: `${height}px` } }), paint = () => (readyCircuit(id) ? drawReadyInto : drawFigureInto)(canvas, id, dark(), figure(id)?.art ? 8 : big ? 40 : 22);
+      if (later) return lazily(canvas, paint); // long notes: only what one sees
+      paint();
+      return canvas;
+    };
 
     // Each course is a catalogue of its own, and one has all figures ------------------------------------
     const GENERAL = /^(recent|favorites|ready|group .*)$/;
@@ -173,8 +178,8 @@ export function catalogue(ws, start = null) {
     };
 
     /** Figures inside of notes: as wide as there is room, each with its own proportions. */
-    const fitted = (id) => { const ready = readyCircuit(id), f = ready ? null : figure(id), room = Math.max(240, main.clientWidth - 26), wide = Math.min(room, f?.art ? 640 : ready ? 560 : 420), high = f ? (wide * f.h) / f.w : wide * 0.52, k = Math.min(1, 360 / high); return picture(id, Math.round(wide * k), Math.round(high * k) + (f?.art ? 0 : 10), true); };
-    const drawing = (own) => { const room = Math.max(240, main.clientWidth - 60), k = Math.min(room / own.w, 1.3), canvas = h("canvas", { class: "big", width: Math.round(own.w * k * 2) + 16, height: Math.round(own.h * k * 2) + 16, style: { width: `${Math.round(own.w * k) + 8}px`, height: `${Math.round(own.h * k) + 8}px` } }), ctx = canvas.getContext("2d"); ctx.setTransform(2 * k, 0, 0, 2 * k, 8, 8); drawItem(ctx, { t: "fig", own, x: 0, y: 0, w: own.w, h: own.h, c: "#1e1e1e", w0: 1.4 }, { dark: dark(), pixels: 2 * k }); return canvas; };
+    const fitted = (id) => { const ready = readyCircuit(id), f = ready ? null : figure(id), room = Math.max(240, main.clientWidth - 26), wide = Math.min(room, f?.art ? 640 : ready ? 560 : 420), high = f ? (wide * f.h) / f.w : wide * 0.52, k = Math.min(1, 360 / high); return picture(id, Math.round(wide * k), Math.round(high * k) + (f?.art ? 0 : 10), true, true); };
+    const drawing = (own) => { const room = Math.max(240, main.clientWidth - 60), k = Math.min(room / own.w, 1.3), canvas = h("canvas", { class: "big", width: Math.round(own.w * k * 2) + 16, height: Math.round(own.h * k * 2) + 16, style: { width: `${Math.round(own.w * k) + 8}px`, height: `${Math.round(own.h * k) + 8}px` } }), paint = () => { const ctx = canvas.getContext("2d"); ctx.setTransform(2 * k, 0, 0, 2 * k, 8, 8); drawItem(ctx, { t: "fig", own, x: 0, y: 0, w: own.w, h: own.h, c: "#1e1e1e", w0: 1.4 }, { dark: dark(), pixels: 2 * k }); }; return lazily(canvas, paint); };
     const openChapter = (id) => { if (!state.chapter) state.from = main.scrollTop; search.value = state.query = ""; state.detail = null; state.chapter = id; keep({ tab: "learn" }); show(); };
     const reader = () => ({ drawing, picture: fitted, about: (id) => { state.back = main.scrollTop; state.detail = id; show(); }, grow: () => body.dispatchEvent(new Event("growwindow")) });
 
@@ -224,7 +229,7 @@ export function catalogue(ws, start = null) {
       turn++;
       const now = courseNow();
       if (!now && !GENERAL.test(state.place)) keep({ place: allCourses()[0].id }); // a course that was removed
-      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length && !(special() && weeks.length)) state.tab = "material"; else if (special()?.[0] === "book" && state.tab !== "learn" && !state.query) state.tab = "learn";
+      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length && !(special() && weeks.length)) state.tab = "material"; else if (special()?.[0] === "book" && state.tab !== "learn") keep({ place: courseNow().id }); // the workbook has no figures of its own
       fresh();
       main.replaceChildren();
       main.scrollTop = 0;

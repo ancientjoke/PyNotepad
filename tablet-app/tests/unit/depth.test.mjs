@@ -79,7 +79,7 @@ test("study guides in LaTeX become notes", (t) => {
 \begin{document}
 \maketitle
 \section{Cooling (p.\,42)} % a remark
-The \textbf{rate $\ddt{T}$} is ---as a rule--- \emph{proportional} to 5\% of it, see~\ref{sec:b}.
+The \textbf{rate $\ddt{T}$} is ---as a rule--- \emph{proportional} to 5\% of it at $20^\circ$C, see~\ref{sec:b}.
 \begin{recipe}{Recipe: solve it}
 \begin{enumerate}[label=(\alph*)]
 \item Separate: \[ \int\frac{1}{y}\dd y = -kt \]
@@ -100,7 +100,7 @@ $k>0$ & cools \& settles\\ \hline
   try { execFileSync("python3", ["-I", new URL("../../tools/guides.py", import.meta.url).pathname, out, guide], { stdio: "pipe" }); } catch (e) { if (e.code === "ENOENT") return t.skip("no python here"); throw e; }
   const [{ sections: [a, b] }] = JSON.parse(readFileSync(out));
   assert.deepEqual([a.title, a.n, b.title, b.n], ["Cooling (p. 42)", 1, "Table", 2]);
-  assert.equal(a.lines[0], "The **rate $\\frac{\\mathrm{d}T}{\\mathrm{d}t}$** is \u2013as a rule\u2013 __proportional__ to 5% of it, see\u00a02.");
+  assert.equal(a.lines[0], "The **rate $\\frac{\\mathrm{d}T}{\\mathrm{d}t}$** is \u2013as a rule\u2013 __proportional__ to 5% of it at $20^\\circ\\text{C}$, see\u00a02.");
   assert.deepEqual(a.lines[1], { box: "recipe", title: "Recipe: solve it", lines: [{ list: [["Separate:", { tex: "\\int\\frac{1}{y}\\,\\mathrm{d} y = -kt" }], "Integrate."], numbered: "a" }] });
   assert.deepEqual(a.lines[2], { box: "example", title: "Worked example with numbers", lines: ["**Step 1.** Put in $t=0$.", { box: "answer", lines: ["$T = 20$"] }] });
   assert.deepEqual(b.lines[0], { table: [["Case", "Meaning"], ["$k>0$", "cools & settles"]] });

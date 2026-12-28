@@ -53,7 +53,7 @@ export function chapterPage(use, id, lines) {
   const { pack } = use, all = pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, "");
   const put = async (list, name) => use.put(await sheet(list, { title: name, width: 540, color: settings.shape.c }));
   const box = (line) => (line.box === "example" || line.box === "question") && h("div", { class: `box ${line.box}` }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(titleOf(line), 15)), button("On the Page", () => put(line.lines, titleOf(line)), { class: "chip" })), notes(line.lines, use));
-  const heads = lines.filter((l) => l.head), body = h("div", { class: "lesson-body notes-page" }, linesOf(lines, 17, (line) => box(line) || use.draw(line))), names = heads.map((l, i) => [l.head.replace(/\$[^$]*\$/g, "\u2026").replace(/\*\*|__/g, "").slice(0, 26), body.querySelectorAll(":scope > h4")[i]]).filter(([n]) => n.trim());
+  const heads = lines.filter((l) => l.head), body = h("div", { class: "lesson-body notes-page" }, linesOf(lines, 17, (line) => box(line) || use.draw(line))), names = [...body.querySelectorAll(":scope > h4")].map((e, i) => [h("span", { class: "text" }, rich(heads[i].head.replace(/\*\*|__/g, ""), 13)), e]);
   // "p. 23" leads to that page of the workbook
   for (const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), list = []; ;) {
     const node = walker.nextNode();

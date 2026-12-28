@@ -103,8 +103,11 @@ class Guide:
                 while s[end] != "$" or s[end - 1] == "\\":
                     end += 1
                 inner = self.maths(s[i + 1:end])
-                out.append(f"${inner}$" if inner else "")
                 i = end + 1
+                # Letters right behind it belong to it: 20 degrees C, the nth
+                letters = re.match(r"[A-Za-z]*", s[i:]).group(0) if inner else ""
+                out.append(f"${inner}\\text{{{letters}}}$" if letters else f"${inner}$" if inner else "")
+                i += len(letters)
             elif c == "{":
                 i, inner = group(s, i)
                 out.append(f"**{self.text(inner).strip()}**" if re.match(r"\s*(\\\w+\s*)*\\bfseries", inner) else self.text(inner))

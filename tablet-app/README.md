@@ -38,7 +38,9 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 
 **Courses: the catalogue**
 - One catalogue each for CSSE2010, CSSE2310, ELEC2300, ELEC2400 and MATH1052, by topic. The *+* behind them adds your own courses or hides some.
-- *Learn* explains each topic: the idea, how to go about it, an example that shows its working step by step, what goes wrong often, and questions. Everything can be put on the page.
+- *Learn* explains each topic: the idea, how to go about it, examples that show their working step by step, what goes wrong often, and questions. Everything can be put on the page: long notes go on in the next column, or on new pages.
+- ELEC2300, ELEC2400 and CSSE2310 in depth: 34 topics with 169 sections of explanation and derivation, 60 more worked examples, 85 applications with numbers, and 98 coloured illustrations with their formulas in them. A tap on a picture explains it, *Read Large* fills the screen.
+- *By week*: what you upload goes to its week by its name ("Week 5 slides.pdf") or by hand. If the app was built with a pack of course material, a week also shows its lectures by page of the workbook, applied classes and problem sheets with their solutions, and study guides as pages with real formulas. "p. 23" in a guide opens that page of the workbook beside your note.
 - *Try it out*: 14 pictures that follow your finger, such as a surface with contours and gradient, slope fields with Euler's method, a spring, phasors, the load line of a transistor, a rectifier, a DC motor, subnets and page replacement.
 - *Figures* with explanations and truth tables; *Formulas* go to the page with one tap. *Insert > Formula (LaTeX)* makes your own.
 - *Practise*: 96 kinds of exercises with new numbers each time, hints and full working; cards that come back until you know them.
@@ -46,7 +48,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *Put and Try It* with a ready circuit, or *Try It* with circuits you drew: switch the inputs of logic, see truth table, formulas and Karnaugh map, step through counters; for electronics see voltages and currents, the frequency response, and the nodal analysis written out.
 
 **Circuits and computer architecture**
-- The *Catalogue* (bottom right) has 340 symbols and diagrams, and 39 ready circuits; see below. Choose a figure, then tap where you want it.
+- The *Catalogue* (bottom right) has 438 symbols, diagrams and illustrations, and 39 ready circuits; see below. Choose a figure, then tap where you want it.
 - *Circuit* opens a panel at the side with parts and gates, so that one hand chooses and the other one draws (it can move to the right side). Tap to place a part, or drag to draw it with its wires, from one pin to the other. Over a wire, a part turns by itself and cuts the wire.
 - Drag from a pin for a wire: corners that you draw stay, a straight drag finds its own way. Move a part and its wires come along. Dots where wires meet come and go by themselves.
 - Select a figure to turn, mirror or label it (`R1 = 4.7 kΩ`).
@@ -124,6 +126,15 @@ The app is in `android/app/build/outputs/apk/release`.
 
 Android only accepts an update that is signed with the same key as the installed app. Put your `notepadppp.keystore` and `key.properties` into `android/` before building. Both are ignored by git: never publish them.
 
+### Course material inside of the app
+
+The folder `material/` is not in this repository, because lectures and problem sheets belong to the university. Whatever is in it becomes part of the app: `material/<course>/` with an `index.json`, the notes in `guides.json`, and PDFs. Without it the app works the same, just without lectures.
+
+- `tools/guides.py` turns study guides written in LaTeX into notes, with their drawings as outlines (needs `pdflatex` and `pdftocairo`).
+- `tools/pack1052.py` makes the pack for MATH1052 (needs `pymupdf`).
+
+Keep an app that was built with such a pack to yourself.
+
 ## How it is made
 
 | Part | Where |
@@ -132,8 +143,9 @@ Android only accepts an update that is signed with the same key as the installed
 | Painting | `src/render.js`, `src/pdf.js`, `src/atlas.js` |
 | Figures and circuits | `src/figures.js`, `src/circuit.js` |
 | What is in the catalogue: courses, lessons, figures, exercises | `src/catalog/` |
+| Notes in depth and illustrations | `src/catalog/depth-*.js`, `src/catalog/art*.js` |
 | Catalogue, topics, practice, things to try out | `src/catalogue.js`, `src/lesson.js`, `src/practice.js`, `src/explore.js` |
-| Course material | `src/material.js`, `src/materialpage.js` |
+| Course material, by week, packs | `src/material.js`, `src/materialpage.js`, `src/weeks.js`, `src/pack.js`, `tools/` |
 | Trying out circuits: connections, logic, voltages and currents | `src/tryout.js`, `src/netlist.js`, `src/logic.js`, `src/solver.js` |
 | Formulas in LaTeX | `src/formulas.js`, `src/maths.js` |
 | Notes beside each other | `src/tabs.js` |
