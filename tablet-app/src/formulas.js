@@ -174,10 +174,10 @@ export function split(items, tall) {
 export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "" } = {}) {
   const items = [];
   const write = (text, big = false, bold = big) => { const item = { id: uid(), t: "text", x, y, w: width, h: 0, text, size: big ? size * 1.25 : size, c: color, ...(bold ? { b: true } : {}) }; item.h = textHeight(item); items.push(item); y += item.h + 6; };
-  const say = async (text, bold = false) => {
+  const say = async (text, bold = false, big = false) => {
     const parts = pieces(text);
-    if (parts.length === 1 && parts[0].s) return write(small(parts[0].s), false, bold || parts[0].b);
-    const f = await flow(text, width, size, bold);
+    if (parts.length === 1 && parts[0].s) return write(small(parts[0].s), big, bold || parts[0].b);
+    const f = await flow(text, width, big ? size * 1.25 : size, bold);
     items.push({ ...picture(f.w, f.h, "", f.d, f.t, color), x, y: y + 3 });
     y += f.h + 9;
   };
@@ -194,7 +194,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     items.push({ ...item, x: x + 20, y: y + 2, w: item.w * k, h: item.h * k });
     y += item.h * k + 12;
   };
-  if (title) { write(title, true); heads.add(items[0]); }
+  if (title) { await say(title, true, true); heads.add(items[0]); }
   for (const line of lines) await add(line);
   return items;
 }

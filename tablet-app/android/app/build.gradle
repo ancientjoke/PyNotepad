@@ -30,8 +30,8 @@ android {
     lint { checkReleaseBuilds false }
 }
 
-// The web part goes into the app as it is
-def web = tasks.register("copyWeb", Copy) {
+// The web part goes into the app as it is; files of earlier builds are taken out
+def web = tasks.register("copyWeb", Sync) {
     from rootProject.file("../www")
     into layout.buildDirectory.dir("web/www")
     doFirst { if (!rootProject.file("../www/index.html").exists()) throw new GradleException("Run 'npm run build' first.") }

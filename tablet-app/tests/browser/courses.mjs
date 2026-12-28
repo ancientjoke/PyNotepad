@@ -260,6 +260,7 @@ export async function a_course_by_week() {
   assert.ok(await t.page.locator(".notes-page canvas.big").count() === 1 && await t.page.locator(".notes-page i").count() === 1 && await t.page.locator(".notes-page .tex").count() >= 4);
   await t.page.locator(".lesson > .detail-actions").getByRole("button", { name: "On the Page" }).click(); await t.wait(500);
   const { items } = await t.state(); apart(items);
+  assert.ok(!items.some((i) => /\$/.test(i.text || "")), "no formula stays as LaTeX, not even in the title");
   assert.ok(items.some((i) => i.tex === "y = Ce^t") && items.some((i) => i.own?.parts?.some(([c]) => c === "#d62828")));
   await t.page.locator(".page-link").first().click(); await t.page.waitForFunction(() => npp.workspace.panes.length === 2); await t.wait(500);
   assert.deepEqual(await beside(t), ["Lecture 1", 3]);
