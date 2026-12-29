@@ -1,16 +1,21 @@
 // Reads the chapters in catalog/1052: plain text with a few signs, turned into the lines that
 // src/formulas.js shows.
 //
-//   # 1.2 | Title | topic | week | 21-29        the first line
+//   # 1.2 | Title | topic | week | 21-29 | Part | Short        the first line; Part: a part of the book begins
 //   ## Heading
 //   $$ formula $$      - item      1. item      | a | b |      ![figure]      !explore id
 //   :::question Title ... :::                   a box
+//   :::task Title | marks | 13 ... --- ... :::  a question and, after the line, its full solution; 13: see chapter 13
+//   > a remark beside the working
 
 /** The cells of a row; a | inside of a formula does not count. */
 const cells = (row) => row.trim().replace(/^\||\|$/g, "").split(/\|(?=(?:[^$]*\$[^$]*\$)*[^$]*$)/).map((c) => c.trim());
 
 /** Typographic quotation marks, but not inside of formulas or code. */
-const quoted = (text) => text.split(/(\$[^$]*\$)/).map((part, i) => (i % 2 ? part : part.replace(/"/g, (_, at) => { const before = at ? part[at - 1] : i ? "$" : " "; return /[\s(\u2013]/.test(before) ? "\u201c" : "\u201d"; }).replace(/'/g, "\u2019"))).join("");
+const quoted = (text) => text.split(/(\$[^$]*\$)/).map((part, i, all) => (i % 2 ? part : part.replace(/"/g, (_, at) => { const before = at ? part[at - 1] : i ? "$" : " "; const next = part[at + 1] ?? (i < all.length - 1 ? "$" : " "); return /[\s(\u2013]/.test(before) || (/[*_]/.test(before) && /[\w$]/.test(next)) ? "\u201c" : "\u201d"; }).replace(/'/g, "\u2019"))).join("");
+
+/** Is the text in braces one group, or do they belong to different ones, as in \\boxed{a} = \\frac{b}{c}? */
+const whole = (s) => { let depth = 0; for (let i = 0; i < s.length; i++) { if (s[i] === "\\") i++; else if (s[i] === "{") depth++; else if (s[i] === "}" && --depth < 0) return false; } return !depth; };
 
 export function lines(text) {
   const out = [], stack = [out], rows = text.replace(/\r/g, "").split("\n");
@@ -24,9 +29,19 @@ export function lines(text) {
       let tex = s.slice(2);
       while (!tex.trimEnd().endsWith("$$")) { if (++i >= rows.length) throw new Error(`a formula without an end: ${s}`); tex += ` ${rows[i].trim()}`; }
       const inner = tex.trimEnd().slice(0, -2).trim(), framed = inner.match(/^\\boxed\{(?:\\ )?(.*?)(?:\\ )?\}$/s); // the most important ones get a frame
-      top().push(framed ? { tex: framed[1].trim(), framed: true } : { tex: inner });
+      top().push(framed && whole(framed[1]) ? { tex: framed[1].trim(), framed: true } : { tex: inner });
     } else if (s === ":::") { flush(); if (stack.length < 2) throw new Error("a box ends that never began"); stack.pop(); }
-    else if (s.startsWith(":::")) { flush(); const [, box, title] = s.match(/^:::(\w+)\s*(.*)$/), inner = []; top().push({ box, ...(title ? { title: quoted(title) } : {}), lines: inner }); stack.push(inner); }
+    else if (s.startsWith(":::")) {
+      flush();
+      const [, box, first] = s.match(/^:::(\w+)\s*(.*)$/), [title, marks, see] = box === "task" ? cells(first) : [first], inner = [];
+      top().push({ box, ...(title ? { title: quoted(title) } : {}), ...(marks ? { marks: Number(marks) } : {}), ...(see ? { see: Number(see) } : {}), lines: inner });
+      stack.push(inner);
+    } else if (s === "---") {
+      flush();
+      const task = stack.length > 1 && stack[stack.length - 2].at(-1);
+      if (task?.box !== "task" || task.work) throw new Error("a solution without a question");
+      stack[stack.length - 1] = task.work = [];
+    } else if (s.startsWith("> ")) { flush(); top().push({ box: "mind", lines: [quoted(s.slice(2))] }); }
     else if (s.startsWith("## ")) { flush(); top().push({ head: quoted(s.slice(3)) }); }
     else if (/^!\[\w+\]$/.test(s)) { flush(); top().push({ fig: s.slice(2, -1) }); }
     else if (s.startsWith("!explore ")) { flush(); top().push({ explore: s.slice(9) }); }
@@ -49,8 +64,8 @@ export function lines(text) {
   return out;
 }
 
-/** A chapter: { n, title, topic, week, from, to, lines } */
+/** A chapter: { n, title, topic, week, from, to, part, short, lines } */
 export function chapter(text) {
-  const [first, ...rest] = text.split("\n"), [n, title, topic, week, pages = ""] = first.replace(/^#\s*/, "").split("|").map((s) => s.trim()), [from, to] = pages.split("-").map(Number);
-  return { ...(n ? { n } : {}), title: quoted(title), topic: Number(topic), ...(week ? { week: Number(week) } : {}), ...(from ? { from, to } : {}), lines: lines(rest.join("\n")) };
+  const [first, ...rest] = text.split("\n"), [n, title, topic, week, pages = "", part, short] = first.replace(/^#\s*/, "").split("|").map((s) => s.trim()), [from, to] = pages.split("-").map(Number);
+  return { ...(n ? { n } : {}), title: quoted(title), ...(topic === "-" ? {} : { topic: Number(topic) }), ...(week ? { week: Number(week) } : {}), ...(from ? { from, to } : {}), ...(part ? { part } : {}), ...(short ? { short } : {}), lines: lines(rest.join("\n")) };
 }

@@ -48,7 +48,7 @@ test("each topic of the three courses has notes in depth", () => {
 test("illustrations: explained, used, and nothing reaches out of the picture", () => {
   const list = withFormulas(ILLUSTRATIONS, typeset), used = new Set(COURSES.flatMap((c) => c.topics.flatMap((t) => t.figs)));
   assert.equal(new Set(list.map((f) => f.id)).size, list.length);
-  assert.ok(list.length >= 129);
+  assert.ok(list.length >= 138);
   for (const f of list) {
     assert.ok(noteOf(f.id).length > 40, `${f.id} has an explanation`);
     assert.ok(used.has(f.id), `${f.id} belongs to a topic`);
@@ -110,13 +110,20 @@ $k>0$ & cools \& settles\\ \hline
 
 test("MATH1052 explained in depth: every chapter is complete and can be shown", () => {
   const chapters = DEEP.MATH1052, shown = new Set(), { topics } = COURSES.find((c) => c.id === "MATH1052");
-  assert.equal(chapters.length, 25);
-  assert.deepEqual([...new Set(chapters.map((c) => c.topic))], topics.map((_, i) => i), "each topic of the course has a chapter, in order");
+  assert.equal(chapters.length, 30);
+  assert.deepEqual([...new Set(chapters.filter((c) => c.number < 26).map((c) => c.topic))], topics.map((_, i) => i), "each topic of the course has a chapter, in order");
+  const tasks = [], wordsIn = (lines) => JSON.stringify(lines).split(/\s+/).length;
   const walk = (lines, where) => {
     for (const line of lines) {
-      if (typeof line === "string") { check([line], where); assert.ok((line.match(/\*\*/g) || []).length % 2 === 0, `${where}: bold without an end in "${line.slice(0, 80)}"`); }
+      if (typeof line === "string") { check([line], where); assert.ok((line.match(/\*\*/g) || []).length % 2 === 0, `${where}: bold without an end in "${line.slice(0, 80)}"`); assert.ok(!/(^|[^*])\*([^*]|$)|\u201d\w|\s\u201d/.test(line.split(PIECES).map((s, i) => (i % 2 ? "x" : s)).join("")), `${where}: a wrong sign in "${line.slice(0, 80)}"`); }
       else if (line.head) check([line.head], where);
-      else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
+      else if (line.box === "mind") walk(line.lines, where);
+      else if (line.box === "task") {
+        tasks.push([line, where]);
+        assert.ok(line.title && line.lines.length && line.work?.length >= 3 && chapters[line.see - 1], `${where}: ${line.title}`);
+        assert.ok(wordsIn(line.work) > 60, `${where}: ${line.title} is explained, not only calculated`);
+        check([line.title], where); walk(line.lines, where); walk(line.work, where);
+      } else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
       else if (line.list) walk(line.list, where);
       else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore), where);
       else { if (line.fig) shown.add(line.fig); check([line], where); }
@@ -125,15 +132,22 @@ test("MATH1052 explained in depth: every chapter is complete and can be shown", 
   for (const c of chapters) {
     const where = `${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question");
     walk(c.lines, where);
-    assert.ok(heads.length >= 4 && (c.number === 25 || (questions.length >= 2 && heads[heads.length - 1].head === "What to take along")), where);
+    const solved = c.lines.filter((l) => l.box === "task"), last = heads.slice(-2).map((l) => l.head);
+    if (c.number < 25) assert.ok(heads.length >= 4 && questions.length >= 2 && solved.length >= 2 && last[0] === "What to take along" && last[1] === "Questions with full solutions", where);
     assert.ok(c.number > 14 ? !c.week : c.week && c.from < c.to, `${where}: pages of the workbook`);
     assert.ok(JSON.stringify(c.lines).split(/\s+/).length > 700, `${where} is long enough`);
   }
+  const marks = (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks);
+  assert.deepEqual([27, 28, 29].map((n) => [marks(n).length, marks(n).reduce((a, b) => a + b, 0)]), [[10, 100], [8, 100], [10, 100]], "each paper is complete");
+  assert.ok(tasks.length >= 109);
   assert.deepEqual(ILLUSTRATIONS.filter((f) => /^m\d/.test(f.id) && !shown.has(f.id)).map((f) => f.id), [], "each picture has its place in a text");
 });
 
 test("the signs of the chapters", () => {
   assert.deepEqual(read("a\nb\n\n$$ x\n= 1 $$\n- one\n- two $|x|$\n\n:::trap Mind\n1. first\n\n| $|a|$ | b |\n|---|---|\n| 1 | 2 |\n:::\n![fig]"), ["a b", { tex: "x = 1" }, { list: ["one", "two $|x|$"] }, { box: "trap", title: "Mind", lines: [{ list: ["first"], numbered: "1" }, { table: [["$|a|$", "b"], ["1", "2"]] }] }, { fig: "fig" }]);
   assert.deepEqual(read("$$ \\boxed{\\ a = \\frac{b}{c}\\ } $$"), [{ tex: "a = \\frac{b}{c}", framed: true }]);
+  assert.deepEqual(read(":::task Limits | 10 | 14\nDoes it exist?\n---\n**No.**\n> Look twice\n:::"), [{ box: "task", title: "Limits", marks: 10, see: 14, lines: ["Does it exist?"], work: ["**No.**", { box: "mind", lines: ["Look twice"] }] }]);
+  assert.deepEqual(read("$$ \\boxed{a} = \\frac{b}{c} $$"), [{ tex: "\\boxed{a} = \\frac{b}{c}" }], "only a whole formula gets the frame");
   assert.throws(() => read(":::idea\nno end"), /without an end/);
+  assert.throws(() => read("a\n\n---\nb"), /without a question/);
 });

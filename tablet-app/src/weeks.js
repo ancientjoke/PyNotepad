@@ -2,7 +2,7 @@
 // the study guides, all from the pack of the course and from what was uploaded.
 
 import { linesOf, rich, sheet, titleOf } from "./formulas.js";
-import { contents, notes } from "./lesson.js";
+import { contents, jump, notes } from "./lesson.js";
 import { settings } from "./settings.js";
 import { button, h, iconButton } from "./ui.js";
 import { icon } from "./icons.js";
@@ -19,7 +19,24 @@ const bookSection = (use, section) => h("div", { class: "book-section" }, h("h4"
 const readKey = (use, chapter) => `${use.course} ${chapter.id}`;
 const deepRow = (use, chapter) => button([h("span", { class: "number" }, String(chapter.number)), h("span", { class: "text" }, chapter.title, chapter.n && h("small", {}, ` ${chapter.n}, p. ${chapter.from}\u2013${chapter.to}`)), settings.read?.[readKey(use, chapter)] ? h("span", { class: "tick", "aria-label": "Read" }, "\u2713") : null, icon("next")], () => use.chapter(chapter.id), { class: "chapter-row", "aria-label": `${chapter.number}. ${chapter.title}` });
 /** The part of a page that lists them, or nothing. */
-export const deepParts = (use, list) => (list.length ? [["In depth", h("section", { class: "deep" }, heading("Explained in depth", h("span", { class: "info" }, `${list.filter((c) => settings.read?.[readKey(use, c)]).length} of ${list.length} read`)), h("div", {}, list.map((c) => deepRow(use, c))))]] : []);
+export const deepParts = (use, list) => (list.length ? [["In depth", h("section", { class: "deep" }, heading("Explained in depth", h("span", { class: "info" }, `${list.filter((c) => settings.read?.[readKey(use, c)]).length} of ${list.length} read`)), h("div", {}, list.flatMap((c) => [c.part && list.length > 12 && h("h4", {}, c.part), deepRow(use, c)])))]] : []);
+/** All questions with a full solution: { chapter, at (which one of the chapter), task, about (the chapter that explains it) } */
+export const tasksOf = (deep) => deep.flatMap((chapter) => chapter.lines.filter((l) => l.box === "task").map((task, at) => ({ chapter, at, task, about: deep.find((c) => c.number === task.see) || chapter })));
+/** Those about one topic, with where they come from. Past papers come first. */
+export const taskParts = (use, topic) => {
+  const list = tasksOf(use.deep).filter((t) => t.about.topic === topic).sort((a, b) => Boolean(b.chapter.short) - Boolean(a.chapter.short));
+  return list.length ? [["Solved questions", h("section", { class: "solved" }, heading("Questions with full solutions", h("span", { class: "info" }, String(list.length))), h("div", {}, list.map(({ chapter, at, task }) => button([h("span", { class: "text" }, h("small", { class: "from" }, chapter.short || `Chapter ${chapter.number}`), rich(task.title, 15)), task.marks ? h("small", {}, `${task.marks} marks`) : null, icon("next")], () => use.chapter(chapter.id, { at }), { class: "chapter-row" }))))]] : [];
+};
+/** A question whose solution opens with a tap. */
+function taskBox(line, chapter, use, put) {
+  const name = `${chapter.short ? `${chapter.short}, ` : ""}${line.title}`, see = line.see !== chapter.number && use.deep.find((c) => c.number === line.see), work = h("div", { class: "work" });
+  let open = false;
+  const set = (to) => { open = to; if (open && !work.firstChild) work.append(...notes(line.work, use)); work.hidden = !open; more.textContent = open ? "Hide the Solution" : "Full Solution"; more.setAttribute("aria-expanded", String(open)); }, more = button("", () => { set(!open); if (!open) jump(element); }, { class: "main" });
+  const element = h("div", { class: "box task" }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(line.title, 16)), line.marks && h("span", { class: "info" }, `${line.marks} marks`)), notes(line.lines, use),
+    h("div", { class: "detail-actions" }, more, button("Solve on the Page", () => put(line.lines, name)), button("With Solution", () => put([...line.lines, { head: "Solution" }, ...line.work], name)), see && button(`Chapter ${see.number}`, () => use.chapter(see.id, { link: true }), { "aria-label": `Chapter ${see.number}: ${see.title}` })), work);
+  set(Boolean(settings.solutions));
+  return Object.assign(element, { set });
+}
 
 /** Guides with their chapters. */
 const byGuide = (use, chapters) => [...new Set(chapters.map((c) => c.guide))].map((id) => h("div", { class: "guide-part" }, h("div", { class: "cat-heading" }, h("h4", {}, use.pack.file(id).title), button("PDF", () => use.file(id, chapters.find((c) => c.guide === id).page), { class: "chip", "aria-label": `${use.pack.file(id).title} as PDF` })), h("div", {}, chapters.filter((c) => c.guide === id).map((c) => chapterRow(use, c)))));
@@ -58,24 +75,26 @@ export function bookPage(use) {
 
 /** One chapter, of a guide or of the course explained in depth. `lines`: what is in it. */
 export function chapterPage(use, id, lines) {
-  const { pack } = use, deep = use.deep.some((c) => c.id === id), all = deep ? use.deep : pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = deep ? null : pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, ""), place = (page) => pack?.place(page);
+  const { pack } = use, deep = use.deep.some((c) => c.id === id), all = deep ? use.deep : pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = deep ? null : pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, ""), place = (page) => pack?.place(page), paper = chapter.short && pack?.files.find((f) => f.part === "exam" && f.title.endsWith(chapter.short));
   const put = async (list, name) => use.put(await sheet(list, { title: name, width: 540, color: settings.shape.c }));
-  const box = (line) => (line.box === "example" || line.box === "question") && h("div", { class: `box ${line.box}` }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(titleOf(line), 15)), button("On the Page", () => put(line.lines, titleOf(line)), { class: "chip" })), notes(line.lines, use));
-  const heads = lines.filter((l) => l.head), body = h("div", { class: "lesson-body notes-page" }, linesOf(lines, 17, (line) => box(line) || use.draw(line))), names = [...body.querySelectorAll(":scope > h4")].map((e, i) => [h("span", { class: "text" }, rich(heads[i].head.replace(/\*\*|__/g, ""), 13)), e]);
-  // "p. 23" leads to that page of the workbook
+  const tasks = [], task = (line) => { const e = taskBox(line, chapter, use, put); tasks.push(e); return e; };
+  const box = (line) => line.box === "task" ? task(line) : (line.box === "example" || line.box === "question") && h("div", { class: `box ${line.box}` }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(titleOf(line), 15)), button("On the Page", () => put(line.lines, titleOf(line)), { class: "chip" })), notes(line.lines, use));
+  const heads = lines.filter((l) => l.head), body = h("div", { class: "lesson-body notes-page" }, linesOf(lines, 17, (line) => box(line) || use.draw(line))), names = tasks.length > 7 ? tasks.map((e, i) => [String(i + 1), e]) : [...body.querySelectorAll(":scope > h4")].map((e, i) => [h("span", { class: "text" }, rich(heads[i].head.replace(/\*\*|__/g, ""), 13)), e]);
+  // "p. 23" leads to that page of the workbook, "chapter 7" to that chapter
   for (const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), list = []; ;) {
     const node = walker.nextNode();
-    if (node) { if (/\bpp?\.\s*\d{2,3}/.test(node.data) && !node.parentElement.closest("svg, .tex")) list.push(node); continue; }
-    for (const text of list) text.replaceWith(...text.data.split(/(\bpp?\.\s*\d{2,3}(?:\u2013\d{2,3})?)/).map((s, i) => { const to = i % 2 && place(Number(s.match(/\d+/)[0])); return to ? button(s, () => use.file(to.file.id, to.at), { class: "page-link", "aria-label": `Workbook page ${s.match(/\d+/)[0]}` }) : s; }));
+    if (node) { if (/\bpp?\.\s*\d{2,3}|\b[Cc]hapter \d/.test(node.data) && !node.parentElement.closest("svg, .tex, button")) list.push(node); continue; }
+    for (const text of list) text.replaceWith(...text.data.split(/(\bpp?\.\s*\d{2,3}(?:\u2013\d{2,3})?|\b[Cc]hapter \d+)/).map((s, i) => { const other = i % 2 && deep && /^c/i.test(s) && use.deep.find((c) => c.number === Number(s.match(/\d+/)[0]) && c.id !== id); if (other) return button(s, () => use.chapter(other.id, { link: true }), { class: "page-link", "aria-label": `Chapter ${other.number}: ${other.title}` }); const to = i % 2 && s[0] === "p" && place(Number(s.match(/\d+/)[0])); return to ? button(s, () => use.file(to.file.id, to.at), { class: "page-link", "aria-label": `Workbook page ${s.match(/\d+/)[0]}` }) : s; }));
     break;
   }
   const near = (step, label) => { const c = all[at + step]; return c && (deep || c.guide === chapter.guide) && button([step < 0 && icon("back"), h("span", { class: "text" }, rich(`${deep ? `${c.number}. ` : c.q ? `Q${c.q} ` : ""}${c.title}`, 14)), step > 0 && icon("next")], () => use.chapter(c.id), { class: "near", "aria-label": label }); };
   const key = readKey(use, chapter), done = deep && button("", () => { const read = { ...(settings.read || {}) }; if (read[key]) delete read[key]; else read[key] = 1; settings.read = read; tell(); }, { class: "chip" }), tell = () => { done.textContent = settings.read?.[key] ? "\u2713 Read" : "Mark as Read"; };
   if (done) tell();
+  const everySolution = () => { const b = button("", () => { settings.solutions = !settings.solutions; for (const e of tasks) e.set(settings.solutions); say(); }), say = () => { b.textContent = settings.solutions ? "Hide All Solutions" : "Show All Solutions"; }; say(); return b; };
   return h("article", { class: deep ? "lesson long" : "lesson" },
-    h("div", { class: "lesson-title" }, iconButton("back", "Back to the List", use.back), h("h2", {}, rich(`${deep ? `${chapter.number}. ` : chapter.q ? `Q${chapter.q}. ` : ""}${chapter.title}`, 20)), use.grow && iconButton("full", "Read Large", use.grow)),
-    h("p", { class: "info" }, (deep ? [chapter.n && `Workbook ${chapter.n}`, chapter.from && `pages ${chapter.from}\u2013${chapter.to}`, chapter.week ? `Week ${chapter.week}` : "Later in the course"] : [chapter.sheet, guide.title, `Week ${chapter.week}`]).filter(Boolean).join(" \u00b7 ")),
-    h("div", { class: "detail-actions" }, button("On the Page", () => put(lines, title), {}), guide && button("Open the PDF", () => use.file(guide.id, chapter.page)), place(chapter.from) && button("Open the Workbook", () => { const to = place(chapter.from); use.file(to.file.id, to.at); }), chapter.sheet && pack.files.filter((f) => f.group === chapter.sheet && f.role === "questions").map((f) => button("Questions", () => use.file(f.id, 0)))),
+    h("div", { class: "lesson-title" }, iconButton("back", use.backTo || "Back to the List", use.back), h("h2", {}, rich(`${deep ? `${chapter.number}. ` : chapter.q ? `Q${chapter.q}. ` : ""}${chapter.title}`, 20)), use.grow && iconButton("full", "Read Large", use.grow)),
+    h("p", { class: "info" }, (deep ? [chapter.n && `Workbook ${chapter.n}`, chapter.from && `pages ${chapter.from}\u2013${chapter.to}`, chapter.week ? `Week ${chapter.week}` : chapter.topic === undefined ? "The exam" : "Later in the course", tasks.length > 0 && `${tasks.length} questions with full solutions`] : [chapter.sheet, guide.title, `Week ${chapter.week}`]).filter(Boolean).join(" \u00b7 ")),
+    h("div", { class: "detail-actions" }, button("On the Page", () => put(lines, title), {}), tasks.length > 0 && everySolution(), paper && button("Open the Paper", () => use.file(paper.id, 0)), guide && button("Open the PDF", () => use.file(guide.id, chapter.page)), place(chapter.from) && button("Open the Workbook", () => { const to = place(chapter.from); use.file(to.file.id, to.at); }), chapter.sheet && pack.files.filter((f) => f.group === chapter.sheet && f.role === "questions").map((f) => button("Questions", () => use.file(f.id, 0)))),
     names.length > 2 && contents(names), body,
     done && h("div", { class: "detail-actions" }, done),
     h("div", { class: "nears" }, near(-1, "Previous Chapter") || h("i"), near(1, "Next Chapter") || h("i")));

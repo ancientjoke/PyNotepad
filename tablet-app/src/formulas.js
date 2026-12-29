@@ -68,9 +68,11 @@ export function rich(text, size = 17) {
   const out = [];
   for (const { s, tex, b, i } of pieces(text)) {
     let inner = tex === undefined ? s : [formula(tex, { size: size * 0.97, display: false })];
+    const last = out[out.length - 1];
+    if (tex !== undefined && typeof last === "string" && /[(\u201c\u2018]$/.test(last)) { out[out.length - 1] = last.slice(0, -1); inner = [h("span", { class: "together" }, last.slice(-1), ...inner)]; } // so does an opening sign
     if (tex === undefined) {
       // A full stop stays with the formula before it
-      const sign = out.length && out[out.length - 1].matches?.(".tex") && s.match(/^[.,;:!?)\]\u201d\u2019]+/)?.[0];
+      const sign = out.length && out[out.length - 1].matches?.(".tex, .together") && s.match(/^[.,;:!?)\]\u201d\u2019]+/)?.[0];
       if (sign) { out.push(h("span", { class: "together" }, out.pop(), sign)); inner = s.slice(sign.length); }
       if (!inner) continue;
       inner = withSubs(inner);
@@ -96,7 +98,7 @@ export function lineOf(line, size = 17, draw = null) {
   if (line.table) return h("div", { class: "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
   if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
   if (line.head) return h("h4", {}, rich(line.head, size));
-  if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines));
+  if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines), line.work && [h("b", { class: "box-title" }, "Solution"), ...inner(line.work)]);
   return h("p", { class: line.soft ? "why" : "" }, rich(line.text, line.soft ? size - 2 : size));
 }
 export const linesOf = (lines, size = 17, draw = null) => lines.map((line) => lineOf(line, size, draw));
@@ -188,7 +190,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     if (line.explore) return; // only in the catalogue one can move the sliders
     if (line.head) { y += 8; await say(line.head, true); heads.add(items[items.length - 1]); return; }
     if (line.own) { const k = Math.min(1.2, width / line.own.w); items.push({ id: uid(), t: "fig", own: line.own, x: x + (width - line.own.w * k) / 2, y: y + 4, w: line.own.w * k, h: line.own.h * k, c: color, w0: 1.4 }); y += line.own.h * k + 14; return; }
-    if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); return; }
+    if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); if (line.work) { y += 4; await say("Solution", true); heads.add(items[items.length - 1]); for (const l of line.work) await add(l); } return; }
     if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
     if (line.table) { const item = await tableItem(line.table, { plain: line.plain, width, size: size * 0.86, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * (item.own ? 1 : 0.7)) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; return; }

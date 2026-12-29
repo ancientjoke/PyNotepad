@@ -9,8 +9,8 @@ import { formula, formulaItem, sheet } from "./formulas.js";
 import { allCourses, materialOf, topicsIn } from "./material.js";
 import { addCourse, askCourse, materialPage, pagesAbout, uploadInto } from "./materialpage.js";
 import { bring, notesOf, packOf, plainNotes, wordsOf } from "./pack.js";
-import { bookPage, chapterPage, deepParts, topicParts, weekPage, weeksWith } from "./weeks.js";
-import { courseOverview, EXPLORERS, explorer, lessonPage, pictures } from "./lesson.js";
+import { bookPage, chapterPage, deepParts, taskParts, topicParts, weekPage, weeksWith } from "./weeks.js";
+import { courseOverview, EXPLORERS, explorer, jump, lessonPage, pictures } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
 import { boundsOf } from "./ink.js";
 import { uid, union } from "./geometry.js";
@@ -181,15 +181,16 @@ export function catalogue(ws, start = null) {
     /** Figures inside of notes: as wide as there is room, each with its own proportions. */
     const fitted = (id) => { const ready = readyCircuit(id), f = ready ? null : figure(id), room = Math.max(240, main.clientWidth - 26), wide = Math.min(room, f?.art ? 640 : ready ? 560 : 420), high = f ? (wide * f.h) / f.w : wide * 0.52, k = Math.min(1, 360 / high); return picture(id, Math.round(wide * k), Math.round(high * k) + (f?.art ? 0 : 10), true, true); };
     const drawing = (own) => { const room = Math.max(240, main.clientWidth - 60), k = Math.min(room / own.w, 1.3), canvas = h("canvas", { class: "big", width: Math.round(own.w * k * 2) + 16, height: Math.round(own.h * k * 2) + 16, style: { width: `${Math.round(own.w * k) + 8}px`, height: `${Math.round(own.h * k) + 8}px` } }), paint = () => { const ctx = canvas.getContext("2d"); ctx.setTransform(2 * k, 0, 0, 2 * k, 8, 8); drawItem(ctx, { t: "fig", own, x: 0, y: 0, w: own.w, h: own.h, c: "#1e1e1e", w0: 1.4 }, { dark: dark(), pixels: 2 * k }); }; return lazily(canvas, paint); };
-    const openChapter = (id) => { if (!state.chapter) state.from = main.scrollTop; search.value = state.query = ""; state.detail = null; state.chapter = id; keep({ tab: "learn" }); show(); };
+    /** `at`: which question to go to; `link`: it was a link in a chapter, so back leads there again */
+    const openChapter = (id, { at = null, link = false } = {}) => { if (!state.chapter) state.from = main.scrollTop; state.trail = link ? [...(state.trail || []), [state.chapter, main.scrollTop]] : []; state.at = at; search.value = state.query = ""; state.detail = null; state.chapter = id; keep({ tab: "learn" }); show(); };
     const reader = () => ({ drawing, picture: fitted, about: (id) => { state.back = main.scrollTop; state.detail = id; show(); }, grow: () => body.dispatchEvent(new Event("growwindow")) });
 
     // Learning -----------------------------------------------------------------------------------------------
     /** Pages about weeks, the workbook and the guides get these: */
-    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, deep, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeNotes(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, back: () => { state.chapter = null; show(); main.scrollTop = state.from || 0; } }; return { ...use, draw: pictures(use) }; };
+    const weekUse = () => { const now = courseNow(), use = { ...reader(), pack, docs, deep, course: now.id, topics: topicsIn(now.id), file: openFile, open: openDoc, chapter: openChapter, topic: (i) => goTo(`${now.id} ${i}`), put: (items) => ws.placeNotes(items), upload: async () => { if (await uploadInto(ws.app, now.id, null, Number(special()?.[1]) || null)) readCourse(true); }, ...(state.trail?.length ? { backTo: `Back to Chapter ${deep.find((c) => c.id === state.trail[state.trail.length - 1][0])?.number}` } : {}), back: () => { const [before, top] = state.trail?.pop() || []; state.chapter = before || null; show(); main.scrollTop = before ? top : state.from || 0; } }; return { ...use, draw: pictures(use) }; };
     const showChapter = () => {
       const mark = turn, id = state.chapter, own = deep.find((c) => c.id === id);
-      if (own) return main.append(chapterPage(weekUse(), id, own.lines));
+      if (own) { main.append(chapterPage(weekUse(), id, own.lines)); if (state.at !== null && state.at !== undefined) jump(main.querySelectorAll(".box.task")[state.at]); state.at = null; return; }
       notesOf(courseNow().id).then((all) => { if (mark === turn) main.replaceChildren(chapterPage(weekUse(), id, all[id])); }, (error) => ws.app.failed("The guide could not be read", error));
     };
     const showLearn = () => {
@@ -200,7 +201,7 @@ export function catalogue(ws, start = null) {
       if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }
       if (topics.length > 1) return main.append(...deepParts(weekUse(), deep).map(([, element]) => element), ...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
-      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, topicParts(weekUse(), entry.index), deepParts(weekUse(), deep.filter((c) => c.topic === entry.index))));
+      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, topicParts(weekUse(), entry.index), [...deepParts(weekUse(), deep.filter((c) => c.topic === entry.index)), ...taskParts(weekUse(), entry.index)]));
       const mark = turn, box = h("div", {});
       main.querySelector(".check-list").closest("section").before(box);
       pagesAbout(ws.app, entry.course.id, entry.index, docs.filter((d) => !d.file && !d.pack)).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });

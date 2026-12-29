@@ -338,6 +338,15 @@ sub { font-size: .72em; line-height: 0; }
 .box.answer { border-color: #2e9e44; padding: 4px 14px; }
 .box.answer .box-title { color: #2e9e44; margin: 4px 0 0; }
 .box.note .box-title, .box.example .box-title { color: var(--soft); }
+.box.task { scroll-margin-top: 58px; border: 1px solid var(--line); border-left: 3px solid var(--accent); background: none; }
+.box.task > .detail-actions { margin: 10px 0 2px; }
+.box.task .work { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 4px; }
+.box.task .box { margin: 10px 0; }
+.box.mind { border-color: #ff9f45; padding: 1px 12px; }
+.lesson.long .box.mind { padding: 1px 14px; margin: 10px 0; }
+.box.mind p { font-size: 15.5px; }
+.deep h4 { margin: 14px 0 2px; color: var(--soft); font-size: 14px; }
+.chapter-row .from { display: block; }
 .box .cat-heading { margin: 0; }
 .lesson p.why { color: var(--soft); margin: 2px 0 8px 14px; }
 .lesson canvas.big { max-width: 100%; display: block; margin: 10px auto; }

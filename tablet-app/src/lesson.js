@@ -29,11 +29,18 @@ export function stepwise(lines, { size = 17, after = null, next = "Next Step", f
 
 const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3", {}, name), extra);
 
-/** Bring a part of a long page to the top. Formulas above it may still come and push it away. */
-function jump(element) {
-  const box = element.closest(".cat-main"), go = () => { element.scrollIntoView({ block: "start" }); return box.scrollTop; };
-  let at = go();
-  for (const ms of [60, 200, 500]) setTimeout(() => { if (element.isConnected && Math.abs(box.scrollTop - at) < 2) at = go(); }, ms);
+/** Bring a part of a long page to the top, and keep it there while formulas above it still come. */
+export function jump(element) {
+  const box = element.closest(".cat-main"), above = [...box.querySelectorAll(".tex")].filter((f) => element.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_PRECEDING), end = performance.now() + 4000;
+  let mine = true;
+  const stop = () => { mine = false; }, signs = ["pointerdown", "wheel", "keydown"], go = () => {
+    if (mine && element.isConnected) element.scrollIntoView({ block: "start" }); else mine = false;
+    if (mine && performance.now() < end && above.some((f) => !f.firstChild)) return setTimeout(go, 60);
+    if (mine) setTimeout(() => { if (mine && element.isConnected) element.scrollIntoView({ block: "start" }); }, 90);
+    setTimeout(() => signs.forEach((s) => box.removeEventListener(s, stop)), 100);
+  };
+  signs.forEach((s) => box.addEventListener(s, stop, { passive: true }));
+  go();
 }
 /** Buttons that lead to the parts of a long page. `parts`: [name, element] */
 export const contents = (parts) => h("nav", { class: "lesson-nav", "aria-label": "On This Page" }, parts.map(([name, element]) => button([name].flat(), () => jump(element), { class: "chip" })));

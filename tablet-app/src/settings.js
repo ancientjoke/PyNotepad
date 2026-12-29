@@ -35,7 +35,7 @@ const DEFAULTS = {
   sideWidth: 46, // percent
   recentFigures: [], favoriteFigures: [],
   catalogue: { place: "ELEC2300", tab: "learn" }, // what the catalogue shows
-  courses: [], hiddenCourses: [], read: {}, // courses that were added, and those of the app that are not wanted
+  courses: [], hiddenCourses: [], read: {}, solutions: false, // courses that were added, and those of the app that are not wanted
   learn: {}, // cards of the catalogue: { key: [how often known, when it comes back] }
   practice: "tasks",
   dock: false, // favorite pens at the side

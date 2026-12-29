@@ -57,6 +57,8 @@ FILES = [
     ("G3", "MATH1052_Week2_Concepts_Explained.pdf", "Week 2 Concepts Explained", [2], "notes", 0, "", ""),
     ("G4", "MATH1052_Week4_Applied_Class1_Review.pdf", "Week 4 Applied Class 1 Review", [4], "notes", 1, "", ""),
     ("G5", "MATH1052_Week4_Applied_Class2_Review.pdf", "Week 4 Applied Class 2 Review", [4], "notes", 1, "", ""),
+    ("E1", "Exam Summer 2025.pdf", "Exam Summer 2025", [], "exam", None, "", ""),
+    ("E2", "Exam Semester 1 2026.pdf", "Exam Semester 1 2026", [], "exam", None, "", ""),
     ("A1", "MATH1052_Assignment1_Solutions.pdf", "Assignment 1 Solutions", [], "assignment", 0, "", ""),
     ("DB", "MATH1052 Databank.pdf", "Databank", [], "notes", None, "", ""),
     ("FP", "MATH1052 Formulas and procedures.pdf", "Formulas and Procedures", [], "notes", None, "", ""),

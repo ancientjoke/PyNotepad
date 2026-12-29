@@ -303,7 +303,7 @@ export async function material_of_the_app_is_found_like_uploads() {
 export async function math1052_explained_in_depth() {
   const t = await open();
   await course(t, "MATH1052"); await t.page.waitForSelector(".deep");
-  assert.equal(await t.page.locator(".deep .chapter-row").count(), 25);
+  assert.equal(await t.page.locator(".deep .chapter-row").count(), 30); assert.deepEqual(await t.page.locator(".deep h4").allTextContents(), ["Ordinary differential equations", "Functions of several variables", "Derivatives in several variables", "Curves and fields", "The exam"]);
   await topic(t, "First-order ODEs"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep .chapter-row").count(), 6);
   await t.page.locator(".deep .chapter-row", { hasText: "Euler" }).click(); await t.wait(400);
   assert.match(await t.page.locator(".lesson h2").textContent(), /^3\. Euler\u2019s method/); assert.match(await t.page.locator(".lesson .info").first().textContent(), /Workbook 1\.3 \u00b7 pages 30\u201334 \u00b7 Week 1/);
@@ -323,5 +323,36 @@ export async function math1052_explained_in_depth() {
   await t.click("Back to the List"); await t.wait(200); assert.equal(await t.page.locator(".deep .info").first().textContent(), "1 of 6 read"); assert.equal(await t.page.locator(".deep .tick").count(), 1);
   // Every word is found
   await t.page.locator(".cat-top input").fill("halibut"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.match(await t.page.locator(".cat-main .chapter-row").first().textContent(), /Turning the world into equations/);
+  await done(t);
+}
+
+export async function math1052_questions_with_full_solutions() {
+  const t = await open();
+  await course(t, "MATH1052"); await topic(t, "Limits"); await t.page.waitForSelector(".solved");
+  const rows = await t.page.locator(".solved .chapter-row").allTextContents();
+  assert.ok(rows.length >= 6 && /^Summer 2025Question 3.*10 marks$/.test(rows[0]) && /^Semester 1 2026Question 2.*12 marks$/.test(rows[1]) && rows.some((r) => r.startsWith("Chapter 14")), rows.join("\n"));
+  // A question of a past paper: the solution comes with a tap, with a remark beside it and a picture
+  await t.page.locator(".solved .chapter-row").nth(1).click(); await t.wait(900);
+  assert.match(await t.page.locator(".lesson h2").textContent(), /^28\. Past paper: Semester 1 2026/); assert.equal(await t.page.locator(".box.task").count(), 8);
+  const q = t.page.locator(".box.task").nth(1), top = () => q.evaluate((e) => e.getBoundingClientRect().top - e.closest(".cat-main").getBoundingClientRect().top);
+  assert.ok(await top() >= 0 && await top() < 160, `${await top()}`);
+  assert.equal(await q.locator(".work").isVisible(), false); await q.getByRole("button", { name: "Full Solution" }).click(); await t.wait(500);
+  assert.ok(await q.locator(".work .tex").count() > 25 && await q.locator(".work .box.mind").count() === 1 && await q.locator(".work .lesson-figure").count() === 1);
+  assert.ok(!/\$|\*\*|\\[a-z]/.test(await q.evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex").forEach((x) => x.remove()); return c.textContent; })), "no signs are left over");
+  // To the chapter that explains it, and back to the same place
+  const before = await top();
+  await q.getByRole("button", { name: /^Chapter 14: Limits/ }).first().click(); await t.wait(400); assert.match(await t.page.locator(".lesson h2").textContent(), /^14\. Limits/);
+  await t.click("Back to Chapter 28"); await t.wait(400); assert.match(await t.page.locator(".lesson h2").textContent(), /^28\./); assert.ok(Math.abs(await top() - before) < 900);
+  // The question alone for the page, to solve it by hand, and with everything
+  await q.getByRole("button", { name: "Solve on the Page" }).click(); await t.wait(700);
+  const alone = (await t.state()).items; apart(alone); assert.ok(alone.length >= 2 && alone.length < 8, `${alone.length}`);
+  await q.getByRole("button", { name: "With Solution" }).click(); await t.wait(900);
+  const all = (await t.state()).items; assert.ok(all.length > alone.length + 12 && !all.some((i) => /\$|\*\*/.test(i.text || "")), `${all.length}`);
+  // All solutions at once, also in the next chapter
+  await t.page.getByRole("button", { name: "Show All Solutions" }).click(); await t.wait(600); assert.equal(await t.page.locator(".box.task .work:visible").count(), 8);
+  await t.page.getByRole("button", { name: "Next Chapter" }).click(); await t.wait(700); assert.equal(await t.page.locator(".box.task .work:visible").count(), 10);
+  await t.page.getByRole("button", { name: "Hide All Solutions" }).click(); await t.wait(200); assert.equal(await t.page.locator(".box.task .work:visible").count(), 0);
+  // What is written in a solution is found as well
+  await t.page.locator(".cat-top input").fill("spokes"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.match(await t.page.locator(".cat-main .chapter-row").first().textContent(), /Curves/);
   await done(t);
 }

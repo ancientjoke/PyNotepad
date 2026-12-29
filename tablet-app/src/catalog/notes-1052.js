@@ -32,4 +32,13 @@ export const NOTES_1052 = {
   m23fields: "Each arrow starts at the place it belongs to. The first field flows outwards, the second turns, the third is the gradient of x² − y².",
   m23work: "Only the part of the force along the way does work. Add up these parts over all small pieces of the path.",
   m24paths: "Both paths start at the height 10 and end at 40. Whatever they do in between, together they climb 30.",
+  m27contours: "Question 1 of the Summer 2025 paper. All ellipses have the centre (\u22124, 3) and are twice as wide as high. For the lowest height only the centre is left. The marked points are what belongs into a sketch.",
+  m27circle: "Question 4 of the Summer 2025 paper. The contours of 3x \u2212 5y are parallel lines. The outermost ones that still meet the circle only touch it, and there the gradient points along the radius.",
+  m27tan: "Question 6 of the Summer 2025 paper. The curve follows the slope field, starts flat at the origin and goes to infinity before x reaches the root of \u03c0. The solution exists only between the two dashed lines.",
+  m27family: "Question 8 of the Summer 2025 paper. Between 0 and 1 the solutions fall to 0, above 1 they run away in finite time, below 0 they rise to 0. The two red lines are the constant solutions, and only one of them is in the formula.",
+  m28paths: "Question 2 of the Semester 1 2026 paper. Along each grey line and each blue curve the function goes to 0. Along the red curve it is one half all the way. Two different values, so there is no limit.",
+  m28sections: "Question 3 of the Semester 1 2026 paper. The contour lies in the plane of x and y, the cross-section in the plane of x and z. The labels of the axes are the first thing a marker looks at.",
+  m28drop: "Question 5 of the Semester 1 2026 paper. Two cross-sections of the same surface. Through the critical point it looks like a perfect valley. One step to the side the surface falls without end for large x.",
+  m28mountain: "Question 6 of the Semester 1 2026 paper. The contours of the mountain are tilted ellipses. The circle of all places that can be reached touches one contour from outside (red, the lowest height) and one from inside (green).",
+  m28astroid: "Question 7 of the Semester 1 2026 paper. In the time from 0 to \u03c0/2 the jet flies along the red arc. It is a little longer than the straight line. At the tips the speed is zero, in the middle it is largest.",
 };
