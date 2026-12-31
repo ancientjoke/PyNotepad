@@ -38,19 +38,21 @@ export function quickMenu(ws, editor, point, spot, own) {
       tile("note", "Sticky Note", go(() => { editor.setTool("note"); editor.placeText("note", spot.x, spot.y); ws.showTools(); })),
       tile("eraser", "Eraser", tool("eraser")), tile("lasso", "Lasso", tool("lasso")), tile("shape", "Shape", tool("shape")), tile("tape", "Cover", tool("tape")),
       tile("room", "Make Room", tool("room")), tile("gate", "Circuit", tool("wire")),
+      tile("zoomwrite", "Zoom Writing", go(() => { if (!ws.zoom) ws.toggleZoom(); const [wx, wy] = editor.toWorld(spot.x, spot.y); ws.zoom.moveTo({ x: wx, y: wy }); })), tile("nextline", "Next Line", go(() => ws.flow.next())),
+      tile("box2", "Box", go(() => { editor.landAt(spot); ws.flow.boxMenu(anchor); })), tile("missed", "Missed It", go(() => { editor.landAt(spot); ws.flow.missed(); })),
       tile("formula", "Formula", land(() => ws.editFormula())), tile("table", "Table", land(() => ws.insertTable())), tile("graph", "Graph", land(() => ws.editGraph())),
       tile("element", "My Elements", go(() => { editor.landAt(spot); ws.elements(anchor); })),
       tile("book", "Catalogue", go(() => { ws.openFigures(); ws.showTools(); })), tile("calc", "Calculator", go(() => { ws.openCalculator(); ws.showTools(); })),
       tile("board", "From Library", land(() => ws.insertFromLibrary())), tile("check", "To-Do", go(() => ws.app.openTodo())),
       tile("undo", "Undo", go(() => editor.doc.undo()), { disabled: !editor.doc.undoStack.length }), tile("redo", "Redo", go(() => editor.doc.redo()), { disabled: !editor.doc.redoStack.length }),
       tile("select", "Select All", go(() => ws.selectAll())), tile("fit", board ? "Whole Board" : "Whole Page", go(() => editor.glide(editor.zoomedOut()))),
-    ], innerWidth < 520 ? 4 : 5));
+    ], innerWidth < 520 ? 4 : 6));
   };
   return entry;
 }
 
 /** What was copied last, here or in another app. */
-async function paste(ws, editor, own) {
+export async function paste(ws, editor, own) {
   const other = await readClipboard().catch(() => null);
   if (own.items.length && !(other?.at > own.time)) return void editor.insert(own.items);
   if (other?.file) return ws.insertFiles([other.file]);

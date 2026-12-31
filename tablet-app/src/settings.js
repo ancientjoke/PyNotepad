@@ -22,6 +22,7 @@ const DEFAULTS = {
   darkPdf: false, // PDFs keep their own colors on a dark table
   todo: true, // the to-do note on the home screen
   todoCarry: false, // what was not done moves on to today by itself
+  quickScreen: true, // the highest refresh rate of the screen
   resume: true, // after a break, open the note that was open
   session: null, // that note: { id, view, at }
   awake: false, // the screen stays on while a note is open
@@ -41,6 +42,8 @@ const DEFAULTS = {
   learn: {}, // cards of the catalogue: { key: [how often known, when it comes back] }
   practice: "tasks",
   quick: true, // tapping twice on an empty place opens a menu there
+  boxKinds: [], // own kinds of boxes: [id, name, color]
+  zoomWrite: {}, // the strip to write large in: how large, and its height
   wheel: {}, // the pen wheel: its two pens and its colors, see quick.js
   dock: false, // favorite pens at the side
   favorites: [

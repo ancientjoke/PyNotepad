@@ -28,6 +28,13 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - Marker (with a straight mode), two kinds of eraser, shapes, axes, typed text, checklists, sticky notes, a pointer for presenting.
 - Paper: lined, narrow, grid, dots, blank, Cornell, music, week planner.
 
+**Note helpers** (the lightning in the toolbar, or *More* after tapping twice)
+- *Zoom Writing*: write large in a strip at the lower end of the screen, it lands small and neat on the page. In the shaded part the strip moves on by itself; at the border of the page it goes to the next line. A tap on the page, or the handle of the blue frame, moves it somewhere else. Pull its upper edge to make it taller.
+- *Next Line* copies the line you wrote last below itself, so that you only change what changes in a calculation. With *Lasso Select* it copies what you chose. What is in the way moves down.
+- Boxes for *Definition*, *Formula*, *Example*, *Exam* and your own kinds. A box always keeps a free line at its end and pushes away what is below. Select something and tap *Box* to put one around it. A tap with a finger on the name changes or removes it. *All Boxes* shows them as a list, for example only the formulas of a whole notebook, and copies them to a whiteboard.
+- *Missed It* leaves a gap with the time. While sound is recorded, a tap on the gap later plays that moment, beginning 12 seconds earlier. *Filled In* takes the frame away.
+- *Pin* (after selecting something, or in the menu of a snippet) lets a piece float above the page, also in other notes. Drag and resize it, tap it to go where it is from, hold it for more.
+
 **To-do list**
 - The yellow note at the bottom left of the home screen shows what is open today; tick it off right there. A tap opens a table with this week and the ones after it. On an upright screen each day is a row.
 - Write into a day with the pen, or type (*Type*, or tap an empty line). Each line has its own box to tick. After a full line, the small arrow beside the next one makes both one entry. A tap on the name of a day gives it more room.
@@ -94,7 +101,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *More > Removed Pieces* lists what you deleted since the note was opened, to bring back a single piece.
 
 **The screen as you like it**
-- *More > Design Layout*: drag every bar to where you want it. At the sides bars stand, above and below they lie; buttons choose *Horizontal* or *Vertical*, the size, and what is shown. For all notes, or for this whiteboard only. Upright and lying screens have their own places. Ready layouts are there to start from, also in the settings.
+- *More > Design Layout* works on the real screen. Drag every bar to where you want it: at the sides bars stand, above and below they lie. Tap a bar for its direction, size and more; then its single buttons can be dragged as well, also to sort the tools. *Add Buttons* has over 45 functions to drag onto the screen or into a bar of your own (Zoom Writing, Next Line, boxes, Missed It, pen wheel, paste, calculator, to-do and others). *Preview* shows the result, and you can try it out. *Ready Layouts* has nine to start from, such as *Lecture* and *Exercises*. For all notes or this one only; upright and lying screens have their own places.
 - *More > Choose Tools*: which tools you see, and in which order.
 - *More > Background*: whiteboards are plain; dots, a grid or lines can be chosen for one or for all.
 - *More > Show Hovering Pen* shows where the pen is before it touches the screen. It is off at first. (If your tablet still shows a pointer, switch it off in the settings of Android for the pen.)
@@ -164,7 +171,8 @@ Keep an app that was built with such a pack to yourself.
 | Trying out circuits: connections, logic, voltages and currents | `src/tryout.js`, `src/netlist.js`, `src/logic.js`, `src/solver.js` |
 | Formulas in LaTeX | `src/formulas.js`, `src/maths.js` |
 | Notes beside each other | `src/tabs.js` |
-| Where the bars are, and designing it | `src/layout.js`, `src/designer.js`, `src/toolchoice.js` |
+| Where the bars are, and designing it | `src/layout.js`, `src/designer.js`, `src/actions.js`, `src/toolchoice.js` |
+| Boxes, next line, recordings, pins, writing large | `src/boxes.js`, `src/flow.js`, `src/pins.js`, `src/zoomwrite.js` |
 | Exams, taking over whiteboards | `src/paper.js`, `src/exampanel.js`, `src/chunks.js`, `src/boardpicker.js` |
 | Moving and zooming without painting again | `src/sheet.js` |
 | PDFs in a thread of their own | `src/pdfpaint.js` |

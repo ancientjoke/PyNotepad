@@ -5,7 +5,7 @@ import { intersects, union } from "./geometry.js";
 import { paintedBounds } from "./ink.js";
 
 const CELL = 256, MANY = 60; // items that cover more cells than this are always looked at
-const SPECIAL = ["tape", "alt", "title", "image", "clip", "pdf"];
+const SPECIAL = ["tape", "alt", "title", "image", "clip", "pdf", "box"];
 
 /** Where two lists differ: what was between the same start and the same end. */
 export function difference(before, after) {

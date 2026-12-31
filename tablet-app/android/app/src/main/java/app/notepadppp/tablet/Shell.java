@@ -76,6 +76,11 @@ class Shell {
     }
 
     @JavascriptInterface
+    public void quickScreen(boolean on) {
+        activity.runOnUiThread(() -> activity.quickScreen(on));
+    }
+
+    @JavascriptInterface
     public void penPointer(boolean shown) {
         activity.runOnUiThread(() -> { if (ink.getParent() instanceof WetInk.Frame) ((WetInk.Frame) ink.getParent()).pointer = shown; });
     }

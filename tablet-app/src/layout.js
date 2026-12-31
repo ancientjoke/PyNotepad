@@ -14,7 +14,10 @@ export const BARS = {
   rail: { n: "Bookmarks", a: "rm", v: 1, turns: true },
   parts: { n: "Parts", a: "lm", v: 1, turns: true },
   map: { n: "Overview", a: "lb" },
+  // Bars with buttons that one chose; which ones is kept in `own` of the layout
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`own${i}`, { n: i === 1 ? "My Buttons" : `My Buttons ${i}`, a: "rm", v: 1, turns: true, own: true }])),
 };
+export const OWN = Object.keys(BARS).filter((id) => BARS[id].own);
 const ORDER = Object.keys(BARS), EDGE = 10, GAP = 6;
 export const SIZES = [[0.85, "S"], [1, "M"], [1.2, "L"]];
 
@@ -27,18 +30,22 @@ const roofed = ({ id, bar, h }) => bar.a[1] === "t" && !bar.v && bar.y < 5 && h 
 const base = (side, offset, size, room, edge = EDGE) => (side === "l" || side === "t" ? edge + offset : side === "r" || side === "b" ? room - EDGE - size - offset : (room - size) / 2 + offset);
 const meet = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
-/** `items`: [{ id, bar, w, h }] with the sizes on the screen. Returns { id: { x, y, w, h } } and the height of the roof. */
+/**
+ * `items`: [{ id, bar, w, h }] with the sizes on the screen. A bar can have `rows`: [{ x, y, w, h }] within
+ * it, if it does not fill its corners; the name of the note may stand there. Returns { id: { x, y, w, h } }
+ * and the height of the roof.
+ */
 export function place(items, area, blocked = []) {
   const placed = {}, taken = [...blocked];
   const sorted = [...items].sort((a, b) => roofed(b) - roofed(a) || (b.bar.n || 0) - (a.bar.n || 0) || ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
   let roof = 0, closed = false;
   for (const one of sorted) {
-    const { id, bar, w, h } = one, top = roofed(one) ? 0 : EDGE;
+    const { id, bar, w, h } = one, top = roofed(one) ? 0 : EDGE, rows = !top && one.rows ? one.rows : [{ x: 0, y: 0, w, h }];
     // Everything else stays below the whole width of the roof
     if (top && !closed) { closed = true; if (roof) taken.push({ x: 0, y: 0, w: area.w, h: roof }); }
     const inside = (v, size, room, edge = EDGE) => Math.max(edge, Math.min(v, room - EDGE - size));
     const x = inside(base(bar.a[0], bar.x, w, area.w), w, area.w), y = inside(base(bar.a[1], bar.y, h, area.h, top), h, area.h, top);
-    const free = (px, py) => !taken.some((t) => meet({ x: px, y: py, w, h }, t, top ? GAP - 0.5 : -0.5));
+    const free = (px, py) => !rows.some((r) => taken.some((t) => meet({ x: px + r.x, y: py + r.y, w: r.w, h: r.h }, t, top ? GAP - 0.5 : -0.5)));
     let at = [x, y];
     if (!free(x, y)) {
       const near = (list, size, room, edge = EDGE) => list.filter((v) => v >= edge - 0.5 && v + size <= room - EDGE + 0.5);
@@ -47,7 +54,7 @@ export function place(items, area, blocked = []) {
       at = ways.find(([px, py]) => free(px, py)) || at;
     }
     placed[id] = { x: at[0], y: at[1], w, h };
-    taken.push(placed[id]);
+    taken.push(...rows.map((r) => ({ x: at[0] + r.x, y: at[1] + r.y, w: r.w, h: r.h })));
     if (!top) roof = Math.max(roof, at[1] + h);
   }
   return Object.defineProperty(placed, "roof", { value: roof });
@@ -92,21 +99,24 @@ export const PRESETS = [
   ["right", "Tools Right", flipped(LEFT)],
   ["below", "Tools Below", { tools: { a: "cb", n: 2 }, options: { own: 1, a: "ct", n: 1 } }],
   ["around", "All Around", { tools: { a: "lm", v: 1, n: 3 }, options: { own: 1, a: "cb", n: 2 }, gadgets: { a: "rm", v: 1, n: 1 }, rail: { a: "ct", v: 0 }, map: { a: "rb" }, parts: { a: "rm" } }],
+  ["lecture", "Lecture", { own: { own1: ["record", "missed", "zoom", "definition", "exam", "pin", "todo"] }, own1: { a: "rm", v: 1, n: 1 }, rail: { a: "lm" } }],
+  ["exercises", "Exercises", { own: { own1: ["next", "formula", "pin", "calc", "catalogue", "zoom", "paste"] }, own1: { a: "rm", v: 1, n: 1 }, rail: { a: "lm" } }],
   ["small", "Small", { tools: { a: "lm", v: 1, s: 0.85, n: 2 }, options: { own: 1, a: "ct", s: 0.85 }, title: { s: 0.85 }, actions: { s: 0.85 }, position: { off: 1 }, gadgets: { off: 1 }, rail: { off: 1 }, map: { off: 1 }, dock: { off: 1 } }],
 ];
 
 /** Sizes of the bars for small pictures of a layout, in pixels of a real screen. */
 const TYPICAL = { title: [180, 44], actions: [120, 44], tools: [640, 44], options: [420, 40], position: [190, 44], gadgets: [196, 44], dock: [50, 330], rail: [48, 48], map: [160, 110] };
 export function sketch(layout, area) {
+  const mine = Object.entries(layout?.own || {}).map(([id, list]) => { const bar = barOf(layout, id), long = 48 * list.length; return { id, bar, w: bar.v ? 58 : long, h: bar.v ? long : 50 }; });
   const items = Object.entries(TYPICAL).filter(([id]) => !barOf(layout, id).off && !["dock", "rail"].includes(id)).map(([id, [w, h]]) => {
     const bar = barOf(layout, id), joined = id === "options" && !bar.own, stands = bar.v && w > h;
     return joined ? null : { id, bar, w: (stands ? h : w) * bar.s, h: (stands ? Math.min(w, area.h - 130) : h) * bar.s };
   }).filter(Boolean);
-  return place(items, area);
+  return place([...items, ...mine], area);
 }
 
 /** A ready layout for both ways of holding the tablet. Bars that are switched off stay off. */
 export function readyLayout(preset, on = {}) {
-  const one = () => { const layout = structuredClone(preset) || {}; for (const id of ["dock", "rail", "map"]) if (on[id] === false && layout[id]?.off === undefined) layout[id] = { ...layout[id], off: 1 }; return layout; };
-  return { land: one(), port: one() };
+  const one = () => { const { own, ...layout } = structuredClone(preset) || {}; for (const id of ["dock", "rail", "map"]) if (on[id] === false && layout[id]?.off === undefined) layout[id] = { ...layout[id], off: 1 }; return layout; };
+  return { land: one(), port: one(), ...(preset?.own ? { own: structuredClone(preset.own) } : {}) };
 }

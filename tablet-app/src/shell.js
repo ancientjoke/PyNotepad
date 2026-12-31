@@ -108,6 +108,9 @@ export const nativePen = {
 /** The screen does not turn itself off. */
 export const keepAwake = (on) => native?.keepAwake?.(Boolean(on));
 export const canStayAwake = Boolean(native?.keepAwake);
+/** The highest refresh rate of the screen. */
+export const quickScreen = (on) => native?.quickScreen?.(Boolean(on));
+export const canBeQuick = Boolean(native?.quickScreen);
 /** Whether Android shows its pointer below a pen that hovers. */
 export const penPointer = (shown) => native?.penPointer?.(Boolean(shown));
 

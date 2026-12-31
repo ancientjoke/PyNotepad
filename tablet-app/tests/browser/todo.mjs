@@ -96,10 +96,13 @@ export async function todo_with_fingers_and_upright() {
 
 export async function todo_is_in_the_backup() {
   const t = await start(); await open(t); await word(t, T31, 0, 2); await t.click("Type"); await type(t, T1, 0, "typed"); await t.page.keyboard.press("Enter"); await t.click("Close");
+  // A pin and a box are in it as well
+  await t.click("New Whiteboard"); await t.wait(300); await t.pen(letter(400, 300)); await t.page.evaluate(() => { const w = npp.workspace; w.pins.add(w.doc.items); w.flow.box("formula"); }); await t.wait(200); await t.click("Back"); await t.wait(300);
   const save = async () => { const [d] = await Promise.all([t.page.waitForEvent("download"), t.page.evaluate(() => npp.backup())]); return d.path(); }, path = await save();
   const other = await start(); await open(other); await other.click("Type"); await type(other, T31, 0, "mine"); await other.page.keyboard.press("Enter"); await other.click("Close");
   for (let i = 0; i < 2; i++) { await other.choose(() => other.click("Import"), { name: "backup.zip", mimeType: "application/zip", buffer: (await import("node:fs")).readFileSync(path) }); await other.wait(600); }
   assert.match(await other.page.locator(".todo-note").textContent(), /2 open, 1 later this week/); await open(other); assert.deepEqual([await says(other, T31), await says(other, T1)], [["0 mine", "1 ink:2"], ["0 typed"]], "both lists, nothing twice");
+  assert.equal(await other.page.evaluate(() => npp.workspace.pins.list.length), 1); await other.click("Close"); await other.page.locator(".card").first().click(); await other.wait(400); assert.equal(await other.page.locator(".window.pin").count(), 1); assert.deepEqual((await other.state()).items.map((i) => i.t).sort(), ["box", "pen"]); await other.click("Back"); await other.wait(300); await open(other);
   // Emptying the trash looks through everything that is stored
   await other.click("Close"); await other.page.evaluate(async () => { const doc = await npp.library.docs[0]; await npp.create("board", ""); }); await other.wait(300); await other.click("Back"); await other.wait(300);
   await other.page.evaluate(async () => { const { library } = npp; library.chosen = new Set(library.docs.map((d) => d.id)); await library.change({ deleted: 1000 }); await library.refresh(); }); await other.wait(300); await other.page.reload(); await other.page.waitForSelector(".todo-open"); assert.match(await other.page.locator(".todo-note").textContent(), /2 open/);

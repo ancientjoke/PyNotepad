@@ -479,7 +479,7 @@ export async function line_stays_as_it_was_drawn() {
       const { editor } = npp.workspace, c = document.createElement("canvas");
       [c.width, c.height] = [editor.base.width, 220];
       const x = c.getContext("2d"), at = -(top - 70) * editor.ratio;
-      for (const layer of [editor.base, editor.live, editor.tip]) x.drawImage(layer, 0, at);
+      for (const [layer, dx, dy] of [[editor.base, 0, 0], [editor.live, 0, 0], ...(editor.end.on ? [[editor.end, editor.end.x, editor.end.y]] : [])]) x.drawImage(layer, dx, at + dy);
       return Array.from(x.getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 0));
     }, y - 53);
     const before = await picture();

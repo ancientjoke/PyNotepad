@@ -169,6 +169,8 @@ export function drawItem(ctx, item, env = {}) {
     ctx.stroke(pathOf(item));
   } else if (item.t === "tape") {
     drawCover(ctx, item, env);
+  } else if (item.t === "box") {
+    drawBox(ctx, item, env);
   } else if (item.t === "alt") {
     if (env.frames) drawFrame(ctx, item, env);
   } else if (item.t === "shape") {
@@ -374,6 +376,29 @@ function drawLabel(ctx, { x, y, label, c, of, mark }) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(label, x + w / 2, y + 10.5);
+}
+
+/** A box with a name: a strong line at the left, a thin one around it. Gaps are dashed and can be heard. */
+function drawBox(ctx, item, env) {
+  const { x, y, w, h, k, n } = item, c = shown(item.c, env), gap = k === "gap";
+  ctx.fillStyle = ctx.strokeStyle = c;
+  if (gap) { ctx.globalAlpha = 0.09; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1; }
+  ctx.lineWidth = 1.2;
+  if (gap) ctx.setLineDash([6, 4]);
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]);
+  if (!gap) ctx.fillRect(x - 0.6, y - 0.6, 4, h + 1.2);
+  const words = wordsOf(item);
+  ctx.textBaseline = "top";
+  for (const { text, x: tx, y: ty, size, b } of words) { ctx.font = fontOf({ size, b }); ctx.fillText(text, tx, ty); }
+  if (item.a) { ctx.beginPath(); ctx.moveTo(x + 13, y + 11); ctx.lineTo(x + 24, y + 18); ctx.lineTo(x + 13, y + 25); ctx.closePath(); ctx.lineWidth = 1.6; ctx.lineJoin = "round"; ctx.stroke(); }
+}
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+/** The words on a box, for the screen and for PDFs. */
+export function wordsOf({ x, y, n, k, when, a }) {
+  if (k !== "gap") return [{ text: n, x: x + 12, y: y + 7, size: 11, b: true }];
+  const left = x + (a ? 34 : 12);
+  return [{ text: `${n} at ${when}`, x: left, y: y + 7, size: 11.5, b: true }, ...(a ? [{ text: `Play from ${clock(a[1])}`, x: left, y: y + 22, size: 10.5, b: false }] : [])];
 }
 
 /** A thick line that hides what is below. Lifted, only a trace of it is left. */

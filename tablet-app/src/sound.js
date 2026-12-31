@@ -44,12 +44,12 @@ export class Recorder {
 let player = null;
 
 /** Play a recording in a small bar at the bottom. */
-export async function playing(sound, from = 0) {
+export async function playing(sound, from = 0, more = []) {
   player?.close();
   const { blob } = await store.file(sound.file), url = URL.createObjectURL(blob), audio = new Audio(url);
   const position = h("input", { type: "range", min: 0, max: Math.ceil(sound.length), step: 0.5, value: from, "aria-label": "Position", oninput: () => { audio.currentTime = Number(position.value); } });
   const clock = h("span", {}, time(from)), toggle = button("Pause", () => (audio.paused ? audio.play() : audio.pause()), { class: "chip" });
-  const bar = h("div", { class: "player", role: "group", "aria-label": sound.name }, toggle, position, clock, iconButton("close", "Close Player", () => player.close()));
+  const bar = h("div", { class: "player", role: "group", "aria-label": sound.name }, toggle, button("\u2212 10 s", () => { audio.currentTime = Math.max(0, audio.currentTime - 10); }, { class: "chip" }), position, clock, more.map(([label, action]) => button(label, () => { player?.close(); action(); }, { class: "chip" })), iconButton("close", "Close Player", () => player.close()));
   player = { audio, close: () => { audio.pause(); URL.revokeObjectURL(url); bar.remove(); player = null; } };
   audio.onplay = audio.onpause = audio.onended = () => { toggle.textContent = audio.paused ? "Play" : "Pause"; };
   audio.ontimeupdate = () => { position.value = audio.currentTime; clock.textContent = time(audio.currentTime); };

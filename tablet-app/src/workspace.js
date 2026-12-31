@@ -24,11 +24,15 @@ import { pocket } from "./pocket.js";
 import { calculator, drawFigureInto } from "./gadgets.js";
 import { figure, FIGURES, newFigure, turned } from "./figures.js";
 import { design } from "./designer.js";
-import { barOf, insets, place } from "./layout.js";
+import { barOf, insets, OWN, place } from "./layout.js";
+import { ACTIONS, actionButton, actionsOf, GROUPS } from "./actions.js";
 import { chooseTools, orderedTools, TOOLS } from "./toolchoice.js";
 import { icon } from "./icons.js";
 import { closeWindow, isOpen, toggleWindow } from "./windows.js";
-import { closeWheel, quickMenu } from "./quick.js";
+import { closeWheel, openWheel, paste, quickMenu } from "./quick.js";
+import { Flow } from "./flow.js";
+import { Pins } from "./pins.js";
+import { ZoomStrip } from "./zoomwrite.js";
 import { BLACK, GROUNDS, drawItem, drawPage, drawScene, HEADER, OPEN, shown, textHeight } from "./render.js";
 import { canRecognize, copyText, languageReady, openWeb, penPointer, shareText } from "./shell.js";
 import { onSetting, settings } from "./settings.js";
@@ -72,6 +76,10 @@ export class Workspace {
     this.app = app;
     this.panes = [];
     this.recorder = new Recorder();
+    this.flow = new Flow(this);
+    this.own = Object.fromEntries(OWN.map((id) => [id, h("div", { class: "float own-bar", role: "toolbar", "aria-label": "My Buttons", hidden: true })]));
+    this.pins = new Pins(this);
+    this.zoom = null; // the strip in which one writes large
     this.left = h("div", { class: "float corner-tl" });
     this.right = h("div", { class: "float corner-tr" });
     this.tools = h("div", { class: "tools", role: "toolbar", "aria-label": "Tools" });
@@ -80,7 +88,7 @@ export class Workspace {
     this.nexts = h("div", { class: "nexts" });
     this.tryout = new Tryout(this);
     // A window that is closed by itself switches off its button
-    addEventListener("layers", () => { for (const b of this.root?.querySelectorAll("[data-window]") || []) { const on = isOpen(b.dataset.window); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); } });
+    addEventListener("layers", () => { for (const b of this.root?.querySelectorAll("[data-window]") || []) { const on = isOpen(b.dataset.window); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); } if (this.root && !this.root.hidden && this.doc) this.showOwn(); });
     this.parts = h("aside", { class: "float parts-panel", "aria-label": "Parts", hidden: true });
     this.rail = h("aside", { class: "float rail", "aria-label": "Bookmarks" });
     this.map = h("canvas", { class: "float map", width: 320, height: 220, "aria-label": "Overview" });
@@ -96,15 +104,15 @@ export class Workspace {
     this.apart = h("div", { class: "float options-bar", hidden: true }); // for the options if they are away from the tools
     this.roof = h("div", { class: "roof", hidden: true });
     this.questions = new ExamPanel(this);
-    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.questions.element, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.tryout.layer, this.parts, this.rail, this.map, this.position, this.gadgets, this.examBar, this.panel);
+    this.stage = h("div", { class: "stage" }, this.area, this.roof, this.questions.element, this.left, this.top, this.apart, this.right, this.dock, this.nexts, this.tryout.layer, this.parts, this.rail, this.map, this.position, this.gadgets, ...Object.values(this.own), this.examBar, this.flow.bar, this.panel);
     this.root = h("section", { class: "workspace", hidden: true }, this.stage, this.selectionBar, this.calm);
     this.mapDragging();
     penPointer(settings.penCursor);
     addEventListener("layers", () => this.panes.forEach((p) => p.editor.tellPen()));
     addEventListener("resize", () => { if (!this.root.hidden && this.doc) this.showTools(); });
-    this.bars = { title: this.left, actions: this.right, tools: this.top, options: this.apart, position: this.position, gadgets: this.gadgets, dock: this.dock, rail: this.rail, parts: this.parts, map: this.map };
+    this.bars = { title: this.left, actions: this.right, tools: this.top, options: this.apart, position: this.position, gadgets: this.gadgets, dock: this.dock, rail: this.rail, parts: this.parts, map: this.map, ...this.own };
     const sizes = new ResizeObserver(() => this.arrangeSoon());
-    for (const bar of [...Object.values(this.bars), this.stage, this.examBar, this.panel, this.questions.element]) sizes.observe(bar);
+    for (const bar of [...Object.values(this.bars), this.stage, this.examBar, this.flow.bar, this.panel, this.questions.element]) sizes.observe(bar);
     // Touching the options must not close the keyboard while typing
     this.options.addEventListener("pointerdown", (e) => { if (this.editor?.typing && e.target.tagName !== "INPUT") e.preventDefault(); });
     onSetting((key) => {
@@ -143,7 +151,7 @@ export class Workspace {
     pane.editor = new Editor(host, (id, ready) => this.app.linked(id, ready), {
       change: () => { if (pane === this.active) this.changed(); },
       follow: (link) => this.follow(link),
-      overlays: () => [...this.root.querySelectorAll(".roof, .exam-panel, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages, .wheel")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
+      overlays: () => [...this.root.querySelectorAll(".roof, .exam-panel, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages, .wheel, .zoom-strip, .zoom-grip")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
       quick: (x, y) => {
         if (!settings.quick) return false;
@@ -152,15 +160,22 @@ export class Workspace {
         quickMenu(this, pane.editor, { x: box.left + x, y: box.top + y }, { x, y }, { items: clipboard, time: copiedAt });
         return true;
       },
-      view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.tryout.place(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
+      view: () => { this.placeScrub(pane); if (this.zoom?.main === pane.editor) this.zoom.placeFrame(); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.tryout.place(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
       selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
       label: (item) => this.labelOf(pane.editor, item),
-      tool: () => this.panes.forEach((p) => { p.editor.tool = pane.editor.tool; }),
-      gesture: (kind, worked) => {
-        if (kind === "scratch") toast("Deleted.", { label: "Undo", action: () => pane.editor.doc.undo() });
-        else if (worked) toast(kind === "undo" ? "Undone" : "Redone");
+      tool: () => { const { tool } = pane.editor; this.panes.forEach((p) => { p.editor.tool = tool; }); if (tool !== "stamp") this.used = [tool, ...(this.used || []).filter((t) => t !== tool)].slice(0, 3); this.zoom?.sync(); },
+      gesture: (kind, worked) => this.gestured(pane.editor, kind, worked),
+      box: (item, x, y) => { const b = host.getBoundingClientRect(); this.flow.tapped(item, { x: b.left + x, y: b.top + y }); },
+      tap: (item, x, y) => {
+        if (!this.zoom || this.zoom.main !== pane.editor || item) return false;
+        const [wx, wy] = pane.editor.toWorld(x, y);
+        this.zoom.moveTo({ x: wx, y: wy });
+        return true;
       },
-      margins: () => this.insets ? [this.insets[0], this.insets[1], this.insets[3]] : [this.partsShown && !settings.partsRight && pane === this.active ? this.partsLeft + 150 : !this.panel.hidden ? this.panel.offsetWidth + 16 : this.dockShown && settings.side !== "right" ? 58 : 0, this.railShown && pane.editor?.doc?.marks.length ? 92 : this.partsShown && settings.partsRight && pane === this.active ? 156 : this.dockShown && settings.side === "right" ? 58 : 0],
+      margins: () => {
+        const [left, right, low = 0] = this.insets ? [this.insets[0], this.insets[1], this.insets[3]] : [this.partsShown && !settings.partsRight && pane === this.active ? this.partsLeft + 150 : !this.panel.hidden ? this.panel.offsetWidth + 16 : this.dockShown && settings.side !== "right" ? 58 : 0, this.railShown && pane.editor?.doc?.marks.length ? 92 : this.partsShown && settings.partsRight && pane === this.active ? 156 : this.dockShown && settings.side === "right" ? 58 : 0];
+        return [left, right, low + (this.zoom?.main === pane.editor ? this.zoom.height : 0)];
+      },
       turnCard: (item, step) => this.turnCard(pane.editor, item, step),
       openCard: (item) => this.app.openCard(pane.editor, item),
       snip: (page, box) => this.snipped(pane.editor, page, box),
@@ -168,7 +183,7 @@ export class Workspace {
       sides: () => this.taken,
       room: () => (this.panes.length > 1 || this.root.classList.contains("calm") ? 0 : this.insets ? this.insets[2] : this.tools.childElementCount ? this.top.offsetTop + this.top.offsetHeight : innerWidth > 1180 ? 98 : 152),
       typing: () => this.showTools(),
-      ink: (item) => { this.guideSoon(pane.editor, item); return this.recorder.stamp(item); },
+      ink: (item) => this.inkOf(pane.editor, item),
       versions: (frame) => this.versionBar(pane.editor, frame),
     });
     host.append(scrub);
@@ -177,6 +192,34 @@ export class Workspace {
     this.root.classList.toggle("split", this.panes.length > 1);
     this.root.classList.toggle("with-side", this.panes.some((p) => p.side));
     return pane;
+  }
+
+  /** What a line that was just written becomes. */
+  inkOf(editor, item) {
+    this.guideSoon(editor, item);
+    return this.recorder.stamp(item);
+  }
+
+  gestured(editor, kind, worked) {
+    if (kind === "scratch") toast("Deleted.", { label: "Undo", action: () => editor.doc.undo() });
+    else if (worked) toast(kind === "undo" ? "Undone" : "Redone");
+  }
+
+  /** The strip at the lower end in which one writes large. */
+  toggleZoom() {
+    if (this.zoom) { const { zoom } = this; this.zoom = null; zoom.close(); }
+    else { this.setCalm(false); this.editor.finishText(); this.editor.select([]); this.editor.landing = null; if (!["pen", "marker"].includes(this.editor.tool)) this.editor.setTool("pen"); this.zoom = new ZoomStrip(this); }
+    this.showTools();
+    this.editor?.soon();
+  }
+
+  openWheel() {
+    openWheel(this, { x: innerWidth * 0.7, y: innerHeight * 0.55 });
+  }
+
+  /** An item somewhere else. */
+  shifted(item, dx, dy) {
+    return moved(item, dx, dy);
   }
 
   activate(pane) {
@@ -188,6 +231,7 @@ export class Workspace {
   }
 
   closePane(pane) {
+    if (this.zoom?.main === pane.editor) { const { zoom } = this; this.zoom = null; zoom.close(); }
     pane.editor.destroy();
     pane.root.remove();
     if (pane.side) { this.area.querySelector(".divider")?.remove(); this.root.classList.remove("with-side"); }
@@ -200,6 +244,8 @@ export class Workspace {
 
   closeAll() {
     closeWheel();
+    this.pins.hide();
+    closeWindow("boxes");
     closeWindow("calculator");
     closeWindow("figures");
     this.setCalm(false);
@@ -318,6 +364,7 @@ export class Workspace {
     if (guide && !this.doc.items.some((i) => i.t === "pen" && (i.p ?? null) === (guide.page ?? null))) this.editor.showGuide(null);
     if (this.editor.tool === "tape") this.showOptions();
     this.showRailSoon();
+    this.flow.changed();
     this.undoButton.disabled = !this.doc.undoStack.length;
     this.redoButton.disabled = !this.doc.redoStack.length;
     this.showSelection();
@@ -361,7 +408,7 @@ export class Workspace {
   /** Everything on the board as small boxes, with a frame around what is in view. */
   showMap() {
     const { doc } = this;
-    this.map.hidden = this.designing ? !doc?.isBoard : !settings.map || !doc?.isBoard || doc.meta.kind === "exam" || !doc.items.length || this.panes.length > 1;
+    this.map.hidden = this.editing ? !doc?.isBoard : !settings.map || !doc?.isBoard || doc.meta.kind === "exam" || !doc.items.length || this.panes.length > 1;
     if (this.map.hidden || !doc.items.length) return;
     const { items } = doc;
     if (this.mapped !== items && !this.mapTimer) this.mapTimer = setTimeout(() => { this.mapTimer = null; if (this.doc?.isBoard) { this.mapBoard(); this.showMap(); } }, this.mapped && this.mappedDoc === doc ? 700 : 0);
@@ -434,7 +481,7 @@ export class Workspace {
   }
 
   get railShown() {
-    return (settings.rail || this.designing) && !this.app.paperOf(this.doc) && this.panes.length < 2 && this.wideEnough && !this.root.classList.contains("calm");
+    return (settings.rail || this.editing) && !this.app.paperOf(this.doc) && this.panes.length < 2 && this.wideEnough && !this.root.classList.contains("calm");
   }
 
   /** Bookmarked pages, or places of a whiteboard, as small pictures. */
@@ -636,11 +683,11 @@ export class Workspace {
   }
 
   get dockShown() {
-    return (settings.dock || this.designing) && this.panes.length < 2 && this.wideEnough;
+    return (settings.dock || this.editing) && this.panes.length < 2 && this.wideEnough;
   }
 
   get partsShown() {
-    return (this.designing || ["wire", "stamp"].includes(this.editor?.tool)) && !this.root.classList.contains("calm") && this.wideEnough;
+    return (this.editing?.parts || ["wire", "stamp"].includes(this.editor?.tool)) && !this.root.classList.contains("calm") && this.wideEnough;
   }
   /** Beside the list of pages, if that is open. */
   get partsLeft() {
@@ -805,6 +852,44 @@ export class Workspace {
     return this.stage.clientWidth >= this.stage.clientHeight ? "land" : "port";
   }
 
+  /** While the layout is being designed, all bars can be seen; in its preview only those one will have. */
+  get editing() {
+    return this.designing && !this.designing.preview ? this.designing : null;
+  }
+
+  /** The bars with one's own buttons. */
+  showOwn() {
+    const { layout } = this, side = layout?.[this.held];
+    for (const [id, element] of Object.entries(this.own)) {
+      const list = (layout?.own?.[id] || []).filter((a) => ACTIONS[a]), names = barOf(side, id).names !== 0;
+      element.hidden = !list.length;
+      element.classList.toggle("named", names);
+      element.replaceChildren(...list.map((a) => actionButton(this, a, names)));
+    }
+  }
+
+  actionGroups() { return GROUPS; }
+  actionsOf(group) { return actionsOf(group); }
+
+  /** Back to the tool that was used before this one. */
+  swapTool() {
+    const { editor } = this, [before] = (this.used || []).filter((t) => t !== editor.tool);
+    this.choose(before || (editor.tool === "pen" ? "eraser" : "pen"));
+  }
+
+  newPage() {
+    const { doc, editor } = this;
+    if (doc.isBoard) return editor.glide(editor.zoomedOut());
+    const i = editor.currentPage;
+    doc.addPage(doc.pages[i].id);
+    editor.goToPage(i + 1);
+  }
+
+  /** What was copied last, here or in another app. */
+  paste() {
+    return paste(this, this.editor, { items: clipboard, time: copiedAt });
+  }
+
   /** The layout that counts here, or null for the usual one. */
   get layout() {
     if (this.designing) return this.designing.layout;
@@ -875,7 +960,7 @@ export class Workspace {
       element.classList.toggle("vertical", v);
       element.classList.toggle("at-right", bar.a[0] === "r");
       element.classList.toggle("put-away", Boolean(bar.off));
-      if (element.hidden || (bar.off && !this.designing)) continue;
+      if (element.hidden || bar.off) continue;
       element.style.setProperty("--most", `${(v ? corners[0] : corners[1]) / bar.s}px`);
       if (id === "tools" && v) {
         // If all tools do not fit one below the other, they stand in two rows
@@ -884,7 +969,8 @@ export class Workspace {
       }
       items.push({ id, bar, element, w: element.offsetWidth * bar.s, h: element.offsetHeight * bar.s });
     }
-    const root_ = this.stage.getBoundingClientRect(), blocked = [this.panel, this.examBar, this.questions.element].filter((e) => !e.hidden && e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left - root_.left, y: r.top - root_.top, w: r.width, h: r.height }; });
+    this.besideName(items, area);
+    const root_ = this.stage.getBoundingClientRect(), blocked = [this.panel, this.examBar, this.flow.bar, this.zoom?.root, this.questions.element].filter((e) => e && !e.hidden && e.offsetWidth).map((e) => { const r = e.getBoundingClientRect(); return { x: r.left - root_.left, y: r.top - root_.top, w: r.width, h: r.height }; });
     this.rects = place(items, area, blocked);
     const { roof } = this.rects;
     this.roof.hidden = !roof;
@@ -903,6 +989,21 @@ export class Workspace {
     this.editor?.tellPen();
   }
 
+  /**
+   * The tools at the top have two rows, and the upper one is short: the name of the note and the menu
+   * stand beside it, not above. If the name is long, the tools move over a little.
+   */
+  besideName(items, area) {
+    const [bar, title, menu] = ["tools", "title", "actions"].map((id) => items.find((i) => i.id === id)), { tools, options } = this;
+    tools.style.transform = "";
+    if (!bar || bar.bar.v || bar.bar.a !== "ct" || bar.bar.x || options.hidden || options.parentNode !== this.top) return;
+    const { s } = bar.bar, own = tools.offsetWidth * s, upper = (tools.offsetTop + tools.offsetHeight) * s, left = (bar.w - own) / 2, at = (area.w - bar.w) / 2 + left;
+    const from = title?.bar.a === "lt" && !title.bar.v ? title.w + 14 : 0, to = area.w - (menu?.bar.a === "rt" && !menu.bar.v ? menu.w + 14 : 0), by = Math.max(0, Math.min(from - at, to - own - at, left));
+    if (by) tools.style.transform = `translateX(${Math.round(by / s)}px)`;
+    // Names are a little higher than the upper row, but nothing is drawn there
+    bar.rows = [{ x: left + by, y: 0, w: own, h: upper }, { x: 0, y: Math.max(upper, title?.bar.a === "lt" ? title.h : 0, menu?.bar.a === "rt" ? menu.h : 0) + 1, w: bar.w, h: 8 }];
+  }
+
   design() {
     this.setCalm(false);
     this.panel.hidden = true;
@@ -915,7 +1016,7 @@ export class Workspace {
     dialog("Gestures", h("div", { class: "results" }, h("table", {},
       row("Tap with two fingers", "Undo"), row("Tap with three fingers", "Redo"), row("Hold the pen still at the end of a line", "Clean line, circle, rectangle or triangle"), row("Scribble over writing", "Delete it"),
       row("Button on the pen", "Lasso while it is pressed"), row("Other end of the pen", "Eraser"), row("Tap the active tool again", "Hide or show its options"), row("Tap a cover", "Look below it"),
-      row("Tap twice on an empty place", settings.quick ? "Menu with photo, file, paste, pen wheel and more" : "Whole page or whiteboard"), row("Touch and hold a card, page or favorite pen", "More options"), row("Tap the page number or zoom", "Zoom menu"))), [["Close", true]], "wide");
+      row("Tap twice on an empty place", settings.quick ? "Menu with photo, file, paste, pen wheel and more" : "Whole page or whiteboard"), row("Touch and hold a card, page or favorite pen", "More options"), row("Tap the name of a box, or a gap", "Its kind and content, or the sound of what you missed"), row("Tap the page number or zoom", "Zoom menu"))), [["Close", true]], "wide");
   }
 
   // Links -----------------------------------------------------------------------------------------
@@ -1071,13 +1172,17 @@ export class Workspace {
       iconButton("share", "Share", (e) => this.shareMenu(e.currentTarget)), iconButton("eye", "Hide Tools", () => this.setCalm(true)), iconButton("more", "More", (e) => this.moreMenu(e.currentTarget)),
     ].filter(Boolean));
     this.tools.replaceChildren(this.undoButton, this.redoButton, h("i", { class: "bar-line" }), ...orderedTools().filter(([name]) => (!settings.hiddenTools.includes(name) || name === tool) && !(doc.isBoard && !isPaper && name === "snip")).map(([name, label]) => iconButton(name, label, () => this.choose(name), {
-      class: tool === name ? "on" : "", "aria-pressed": String(tool === name),
+      class: tool === name ? "on" : "", "aria-pressed": String(tool === name), "data-tool": name,
       ...(["pen", "marker", "tape"].includes(name) ? { style: { "--ink": shown(settings[name].c, { dark: settings.theme !== "light" }) } } : {}),
-    })), iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)), h("i", { class: "bar-line" }), iconButton(settings.options ? "up" : "down", settings.options ? "Hide Options" : "Show Options", () => { settings.options = !settings.options; }));
+    })), iconButton("plus", "Insert", (e) => this.insertMenu(e.currentTarget)), iconButton("bolt", "Note Helpers", (e) => this.flow.menu(e.currentTarget)), h("i", { class: "bar-line" }), iconButton(settings.options ? "up" : "down", settings.options ? "Hide Options" : "Show Options", () => { settings.options = !settings.options; }));
     const gadget = (id, picture, label, action) => iconButton(picture, label, () => { action(); this.showTools(); }, { class: isOpen(id) ? "on" : "", "aria-pressed": String(isOpen(id)), "data-window": id });
     this.gadgets.replaceChildren(gadget("figures", "book", "Catalogue", () => this.openFigures()), gadget("calculator", "calc", "Calculator", () => this.openCalculator()), iconButton("graph", "Graph", () => this.editGraph()), iconButton("element", "My Elements", (e) => this.elements(e.currentTarget)),
       iconButton(this.panes.length > 1 ? "single" : "split", this.panes.length > 1 ? "Close Other Side" : "Side by Side", () => this.split()));
     this.showOptions();
+    this.zoom?.sync();
+    this.pins.show();
+    this.flow.showBar();
+    this.showOwn();
     this.showParts();
     this.questions.show();
     this.showDock();
@@ -1094,7 +1199,7 @@ export class Workspace {
     const name = button(doc.meta.title, (e) => this.titleMenu(e.currentTarget), { class: "name", title: "Name and recent notes" });
     if (alone) return name;
     const wide = this.root.clientWidth || innerWidth, free = this.layout ? 360 : wide > 1180 ? wide - (this.toolsWide || 680) - 150 : wide - 230;
-    return tabStrip(this.app, doc, { name, show: () => this.doc && this.showToolsSoon(), side: (id) => this.openSide(id), room: Math.max(2, Math.floor((free - 90) / 124)) });
+    return tabStrip(this.app, doc, { name, show: () => this.doc && this.showToolsSoon(), side: (id) => this.openSide(id), room: Math.max(2, Math.floor((free - 90) / 110)) });
   }
 
   showToolsSoon() {
@@ -1299,7 +1404,6 @@ export class Workspace {
     this.options.dataset.tool = tool;
     this.options.hidden = !settings.options && !this.editor.typing;
     this.options.replaceChildren(...build().filter(Boolean));
-    if (this.recorder.active) this.options.prepend(this.recorder.button, line());
   }
 
   /** For practicing: lift all covers, put them back, or go from one to the next. */
@@ -1535,6 +1639,7 @@ export class Workspace {
       page.pdf && { icon: "pdf", label: "Copy without my notes", action: async () => { clipboard = copied(await cut(false)); toast("Copied. Paste it with Insert."); } },
       page.pdf && { icon: "text", label: "Copy its text", action: async () => { const text = await pdfText({ ...page.pdf, crop: box }); if (text) copyText(text); toast(text ? "Text copied." : "There is no text here."); } },
       this.panes.length > 1 && { icon: "split", label: "Put into the note beside", action: async () => { const items = await cut(true), other = this.panes.find((p) => p.editor !== editor); this.activate(other); other.editor.insert(items); } },
+      { icon: "pin", label: "Pin above the page", action: async () => this.pins.add(await cut(true), { page: page.id, at: box }) },
       { icon: "board", label: "Put on a whiteboard...", action: async () => this.app.sendToBoard(await cut(true)) },
     ]);
   }
@@ -1548,10 +1653,10 @@ export class Workspace {
         const file = await store.addFile(blob, "Recording");
         doc.audio = [...doc.audio, { id, file, name: `Recording ${doc.audio.length + 1}`, length, at: Date.now() }];
         doc.changed({});
-        if (this.doc) this.showOptions();
+        this.flow.showBar();
         toast("Recording saved. Find it under More.");
       });
-      this.showOptions();
+      this.flow.showBar();
     } catch (error) {
       this.app.failed("The microphone cannot be used", error);
     }
@@ -1796,6 +1901,7 @@ export class Workspace {
       sound && button("Play", () => playing(this.doc.audio.find((s) => s.id === sound.a[0]), sound.a[1])),
       only && ["clip", "image"].includes(only.t) && button("Crop", () => this.crop(only)),
       items.some((i) => i.c) && button("Color", (e) => popover(e.currentTarget, (close) => palette(only?.t === "note" ? only.f : items.find((i) => i.c).c, (c) => { editor.recolor(c); close(); }))),
+      button("Pin", () => { this.pins.add(items); editor.select([]); }), button("Box", (e) => this.flow.boxMenu(e.currentTarget)),
       button("Copy", () => { clipboard = copied(items); toast("Copied. Paste it with Insert."); }),
       button("Cut", () => { clipboard = copied(items); editor.deleteSelection(); }),
       !items.some((i) => i.g || i.t === "tape") && button("Versions", () => this.startVersions(items)),

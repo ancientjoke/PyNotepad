@@ -15,7 +15,9 @@ import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.PermissionRequest;
+import android.view.Display;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
@@ -80,6 +82,18 @@ public class MainActivity extends Activity {
         if (state == null) receive(getIntent());
         if (tooOld()) return;
         web.loadUrl(START);
+    }
+
+    /** The highest refresh rate of the screen at its present size, so that ink and page follow sooner. */
+    void quickScreen(boolean on) {
+        Display display = getWindowManager().getDefaultDisplay();
+        Display.Mode now = display.getMode(), best = now;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() == now.getPhysicalWidth() && mode.getPhysicalHeight() == now.getPhysicalHeight() && mode.getRefreshRate() > best.getRefreshRate()) best = mode;
+        }
+        WindowManager.LayoutParams wanted = getWindow().getAttributes();
+        wanted.preferredDisplayModeId = on ? best.getModeId() : 0;
+        getWindow().setAttributes(wanted);
     }
 
     /** Bars of the system in the colors of the app. */

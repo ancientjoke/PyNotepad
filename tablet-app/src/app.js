@@ -19,7 +19,7 @@ import { BLACK, drawPage, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
 import { closeWheel, wheelOpen } from "./quick.js";
 import { Todo } from "./todo.js";
-import { canRecognize, canStayAwake, keepAwake, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
+import { canRecognize, canBeQuick, canStayAwake, keepAwake, quickScreen, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
 import { askText, button, closeTop, dialog, h, pickFiles, segments, toast } from "./ui.js";
 import { Workspace } from "./workspace.js";
@@ -48,12 +48,15 @@ class App {
     document.addEventListener("visibilitychange", () => { if (document.hidden) { this.rememberPlace(); this.saveAll(); } else this.todo.newDay(); });
     window.addEventListener("pagehide", () => { this.rememberPlace(); this.saveAll(); });
     this.dress();
+    quickScreen(settings.quickScreen);
+    onSetting((key) => key === "quickScreen" && quickScreen(settings.quickScreen));
     onSetting((key) => ["motion", "theme", "darkPages"].includes(key) && this.dress());
     matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => this.dress());
     window.nppBack = () => this.back();
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
     await this.todo.load();
+    await this.workspace.pins.load();
     await this.library.refresh();
     const { session } = settings; // before anything is opened
     await this.takeIncoming();
@@ -405,7 +408,7 @@ class App {
     if (closeTop()) return true;
     const { workspace, library } = this;
     if (workspace.designing) {
-      workspace.designing.end(false);
+      workspace.designing.back();
       return true;
     }
     if (workspace.root.hidden) {
@@ -919,6 +922,7 @@ class App {
       await this.todo.saved;
       const { count, folders } = await readBackup(file);
       await this.todo.load();
+      await this.workspace.pins.load();
       settings.folders = [...new Set([...(settings.folders || []), ...folders])];
       await this.library.refresh();
       toast(count === 1 ? "1 document restored." : `${count} documents restored.`);
@@ -989,7 +993,7 @@ class App {
       h("h3", {}, "Writing"),
       check("penCursor", "Show where the pen is while it hovers above the screen"),
       select("touch", "Pressure of my hand:", [["soft", "I write lightly"], ["normal", "Normal"], ["firm", "I press firmly"], ["off", "Ignore, even lines"]]),
-      nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"), check("ahead", "Draw slightly ahead of the pen (less delay)"),
+      nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"), check("ahead", "Draw slightly ahead of the pen (less delay)"), canBeQuick && check("quickScreen", "Highest refresh rate of the screen (smoother, needs a little more power)"),
       select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
       check("scratch", "Scribble over something to delete it"), check("quick", "Tap twice on an empty place for a menu (photo, file, paste, pen wheel)"),

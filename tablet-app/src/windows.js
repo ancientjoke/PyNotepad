@@ -9,9 +9,9 @@ export const isOpen = (id) => open.has(id);
 export const closeWindow = (id) => open.get(id)?.close();
 
 /** Open a window, or close it if it is there. `build(body)` fills it and may return what to do on closing. */
-export function toggleWindow(id, title, { w, h: height, least = [240, 180], right = false, x = 16 }, build, parent) {
+export function toggleWindow(id, title, { w, h: height, least = [240, 180], right = false, x = 16, down = 0, aside = 0 }, build, parent) {
   if (open.has(id)) return closeWindow(id);
-  const kept = settings.windows[id] || {}, place = { x: kept.x ?? (right ? parent.clientWidth - w - 16 : x), y: kept.y ?? Math.max(120, (parseFloat(getComputedStyle(parent).getPropertyValue("--below")) || 0) + 6), w: kept.w ?? w, h: kept.h ?? height };
+  const kept = settings.windows[id] || {}, place = { x: kept.x ?? (right ? parent.clientWidth - w - 16 - aside : x), y: kept.y ?? Math.max(120, (parseFloat(getComputedStyle(parent).getPropertyValue("--below")) || 0) + 6) + down, w: kept.w ?? w, h: kept.h ?? height };
   const body = h("div", { class: "window-body" }), handle = h("div", { class: "window-bar" }, h("span", { class: "grip" }), h("strong", {}, title), iconButton("minus", "Fold", () => { root.classList.toggle("folded"); tell(); }), iconButton("close", `Close ${title}`, () => entry.close()));
   const corner = h("span", { class: "corner", "aria-hidden": "true" }), root = h("div", { class: "window", role: "dialog", "aria-label": title }, handle, body, corner);
   const tell = () => dispatchEvent(new Event("layers")); // the pen may not draw where a window is

@@ -4,6 +4,7 @@ import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, s
 import {
   boundsOf, CALM, paintedBounds, centerPath, connections, eraseFrom, hits, isStroke, moved, opacityOf, penPath, pointsOf, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
 } from "./ink.js";
+import { grown } from "./boxes.js";
 import { connect, dots, follow, inline, isPart, isWire, jointNear, guides, isBlock, lined, nextName, nextTo, route, segmentAt, sidesOf, slid, tidy, twoPins, wireOf, within } from "./circuit.js";
 import { flyBy, knownLines, onPdfPicture } from "./pdf.js";
 import { figure, GRID, newFigure } from "./figures.js";
@@ -44,8 +45,10 @@ export class Editor {
     this.hidden = new Set();
     this.sheet = new Sheet(host, (ctx, view, area) => drawScene(ctx, this.doc, view, ctx.canvas.width, ctx.canvas.height, { ...this.env, area }), () => this.action?.type === "draw");
     this.live = this.canvas("live");
-    this.tip = this.canvas("live"); // the end of the line, and where the pen will be in a moment
-    this.used = false;
+    this.tip = this.canvas("live"); // for the pointer
+    this.end = this.canvas("live"); // small, and follows the pen: the end of the line, and where the pen will be in a moment
+    this.end.style.inset = "0 auto auto 0";
+    for (const canvas of [this.live, this.tip, this.end]) this.shows(canvas, false);
     this.liveBox = null; // the part of the upper layers that is in use, if it is known: [x, y, w, h]
     this.snapView = null; // the view in pixels that is shown, or null if everything has to be painted again
     this.dirty = []; // world rectangles that have to be painted again
@@ -140,6 +143,7 @@ export class Editor {
       canvas.width = Math.max(1, Math.round(this.width * this.ratio));
       canvas.height = Math.max(1, Math.round(this.height * this.ratio));
     }
+    this.end.width = this.end.height = 1; // gets its size with the next line
     this.sheet.size(this.live.width, this.live.height, this.ratio);
     this.snapView = null;
     this.placeEditor();
@@ -162,14 +166,30 @@ export class Editor {
   }
 
   /** Layers without anything on them are hidden, so that the graphics chip has less to do. */
-  get used() {
-    return this.shown_ === true;
+  shows(canvas, on = true) {
+    if (canvas.on === on) return;
+    canvas.on = on;
+    canvas.style.visibility = on ? "" : "hidden";
   }
 
-  set used(on) {
-    if (this.shown_ === on) return;
-    this.shown_ = on;
-    this.live.style.visibility = this.tip.style.visibility = on ? "" : "hidden";
+  /**
+   * The small canvas at the end of the line gets the place where something is to be drawn (in
+   * pixels of the screen). Each picture in which a canvas changes costs a copy of the whole
+   * canvas, so this one is only as large as needed.
+   */
+  endAt(x, y, w, h) {
+    const { end, ratio } = this, fits = x >= end.x && y >= end.y && x + w <= end.x + end.width && y + h <= end.y + end.height;
+    end.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (fits && end.box) end.ctx.clearRect(...end.box);
+    else {
+      const size = (need, now) => (need > now || now > 1100 ? Math.max(384, Math.ceil((need * 1.4) / 128) * 128) : now), [ew, eh] = [size(w, end.width), size(h, end.height)];
+      if (ew !== end.width || eh !== end.height) { [end.width, end.height] = [ew, eh]; Object.assign(end.style, { width: `${ew / ratio}px`, height: `${eh / ratio}px` }); } else end.ctx.clearRect(0, 0, ew, eh);
+      [end.x, end.y] = [Math.round(x + w / 2 - ew / 2), Math.round(y + h / 2 - eh / 2)];
+      end.style.transform = `translate(${end.x / ratio}px, ${end.y / ratio}px)`;
+    }
+    end.box = [x - end.x, y - end.y, w, h];
+    this.shows(end);
+    return end;
   }
 
   /** Whether the place is dark: PDFs can keep their white paper on a dark table. */
@@ -189,7 +209,7 @@ export class Editor {
   /** Pages cannot be lost: they stay in the middle, and there is an end above and below. */
   limited(view) {
     const { doc } = this;
-    if (!doc || doc.isBoard || !this.width) return view;
+    if (!doc || doc.isBoard || !this.width || this.free) return view;
     const { x: left, w, middle } = this.span, all = doc.extent(), half = (all.w * view.scale) / 2, spare = Math.max(0, half + 12 - w / 2);
     const x = clamp(view.x, middle - spare, middle + spare), low = Math.min(this.top, this.height - (all.y + all.h) * view.scale - Math.max(40, (this.events.margins?.()[2] || 0) + 10));
     return { ...view, x, y: clamp(view.y, low, this.top) };
@@ -357,26 +377,27 @@ export class Editor {
       }
       drawItem(ctx, item, env);
       ctx.restore();
-    });
+    }, item.t === "pen" ? ((r) => ({ ...r, x: r.x + origin.x, y: r.y + origin.y }))(paintedBounds(item)) : null);
     if (!done) this.redraw();
   }
 
   liveContext(pageId) {
-    this.used = true;
+    this.shows(this.live);
     const ctx = this.live.ctx, view = this.pixelView(), origin = this.doc.origin(pageId);
     ctx.setTransform(view.scale, 0, 0, view.scale, view.x + origin.x * view.scale, view.y + origin.y * view.scale);
     return ctx;
   }
 
   clearLive() {
-    if (!this.used) return;
     const box = this.liveBox;
     this.liveBox = null;
-    this.used = false;
-    this.live.style.opacity = this.tip.style.opacity = "";
-    for (const canvas of [this.live, this.tip]) {
+    for (const canvas of [this.live, this.tip, this.end]) {
+      if (!canvas.on) continue;
       canvas.ctx.setTransform(1, 0, 0, 1, 0, 0);
-      if (box) canvas.ctx.clearRect(...box); else canvas.ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (box && canvas !== this.end) canvas.ctx.clearRect(...box); else canvas.ctx.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.style.opacity = "";
+      canvas.box = null;
+      this.shows(canvas, false);
     }
   }
 
@@ -490,7 +511,7 @@ export class Editor {
   drawBox(box) {
     const ctx = this.live.ctx, view = this.pixelView(), r = this.ratio;
     const [x, y, w, h] = [box.x * view.scale + view.x, box.y * view.scale + view.y, box.w * view.scale, box.h * view.scale];
-    this.used = true;
+    this.shows(this.live);
     ctx.strokeStyle = "#1f6feb";
     ctx.lineWidth = 1.6 * r;
     ctx.setLineDash([7 * r, 5 * r]);
@@ -501,6 +522,20 @@ export class Editor {
     ctx.arc(x + w, y + h, 9 * r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  }
+
+  /** What of the document can be seen, in its coordinates, without what bars and strips cover. */
+  get seen() {
+    const [x, y] = this.toWorld(0, this.top), [right, bottom] = this.toWorld(this.width, this.height - (this.events.margins?.()[2] || 0));
+    return { x, y, w: right - x, h: Math.max(1, bottom - y) };
+  }
+
+  /** Move the page just as far as needed to see a place. */
+  bring(area, margin = 40) {
+    const view = this.goal || this.view, s = view.scale, low = this.height - (this.events.margins?.()[2] || 0) - margin, high = this.top + Math.min(margin, 10);
+    const by = (from, to, least, most) => (to - from > most - least || from < least ? least - from : to > most ? most - to : 0);
+    const [x, y] = [area.x * s + view.x, area.y * s + view.y], dy = by(y, y + area.h * s, high, low), wide = area.w * s > this.width - 20, dx = wide && !this.doc.isBoard ? 0 : by(x, x + area.w * s, 10, this.width - 10);
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) this.glide(this.limited({ ...view, x: view.x + dx, y: view.y + dy }), 240);
   }
 
   /** Point out a place for a moment. */
@@ -518,7 +553,7 @@ export class Editor {
    * and Android have to agree on that before the pen touches the glass.
    */
   tellPen() {
-    if (!nativePen.there || !this.events.overlays) return;
+    if (!nativePen.there || !this.events.overlays || (Editor.preferred && Editor.preferred !== this)) return;
     clearTimeout(this.telling);
     this.telling = setTimeout(() => {
       const style = this.penStyle(), text = JSON.stringify(style);
@@ -931,30 +966,28 @@ export class Editor {
    * only the last points are cleared and painted again, on a layer of their own.
    */
   paintLive(action) {
-    const { builder, page, ahead } = action, line = builder.now(ahead), env = { ...this.env, dark: action.dark, onPaper: false }, { tip, live } = this;
+    const { builder, page, ahead } = action, line = builder.now(ahead), env = { ...this.env, dark: action.dark, onPaper: false }, { live } = this;
     const view = this.pixelView(), o = this.doc.origin(page), pts = builder.item.pts;
-    this.used = true;
-    tip.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (action.box) tip.ctx.clearRect(...action.box);
-    const place = (ctx) => { ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale); ctx.fillStyle = shown(line.c, env); };
-    let end = line;
+    const place = (ctx, x = 0, y = 0) => { ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale - x, view.y + o.y * view.scale - y); ctx.fillStyle = shown(line.c, env); };
+    const small = (item) => {
+      const b = boundsOf(item), x = Math.floor((b.x + o.x) * view.scale + view.x) - 3, y = Math.floor((b.y + o.y) * view.scale + view.y) - 3, canvas = this.endAt(x, y, Math.ceil(b.w * view.scale) + 7, Math.ceil(b.h * view.scale) + 7);
+      place(canvas.ctx, canvas.x, canvas.y);
+      return canvas;
+    };
     if (line.t === "pen") {
-      live.style.opacity = tip.style.opacity = opacityOf(line) < 1 ? opacityOf(line) : ""; // of the whole line, so that pieces may overlap
-      place(live.ctx);
+      const see = opacityOf(line) < 1 ? opacityOf(line) : ""; // of the whole line, so that pieces may overlap
+      if (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) { this.shows(live); live.style.opacity = see; place(live.ctx); }
       while (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) {
         live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k));
         action.fixed += SETTLE;
       }
-      end = { ...line, pts: line.pts.slice(Math.max(0, action.fixed - 3) * 3) };
-      place(tip.ctx);
-      tip.ctx.fill(penPath(end.pts, line.w, new Path2D(), line.k));
+      const last = { ...line, pts: line.pts.slice(Math.max(0, action.fixed - 3) * 3) }, canvas = small(last);
+      canvas.style.opacity = see;
+      canvas.ctx.fill(penPath(last.pts, line.w, new Path2D(), line.k));
     } else {
-      if (settings.marker.straight) end = straightened(line) || line;
-      place(tip.ctx);
-      drawItem(tip.ctx, end, env);
+      const last = (settings.marker.straight && straightened(line)) || line;
+      drawItem(small(last).ctx, last, env);
     }
-    const b = boundsOf(end), x = Math.floor((b.x + o.x) * view.scale + view.x) - 3, y = Math.floor((b.y + o.y) * view.scale + view.y) - 3;
-    action.box = [x, y, Math.ceil(b.w * view.scale) + 7, Math.ceil(b.h * view.scale) + 7];
   }
 
   /** Where the system expects the pen in a moment. Showing that hides the delay of the screen. */
@@ -1034,17 +1067,33 @@ export class Editor {
     return to - from < 4 ? null : { ...stroke, w: line.h * (tape ? 1.45 : 1.28), ...(tape ? { b: true } : {}), pts: Float32Array.from([from - 1, y, 0.5, to + 1, y, 0.5]) };
   }
 
+  /** Whether the pen only touched the glass. A small round letter ends where it began, but it is no touch. */
+  touched(action, x, y, most = 6) {
+    const pts = action.builder.item.pts, [px, py] = [pts[0], pts[1]], reach = most / this.view.scale;
+    if (distance(...action.from, x, y) > most) return false;
+    for (let i = 3; i < pts.length; i += 3) if (distance(px, py, pts[i], pts[i + 1]) > reach) return false;
+    return true;
+  }
+
   /** A short touch of the pen on a cover or the text preview is no dot. */
   tapWithPen(action, x, y) {
-    const button = this.onGuide, short = distance(...action.from, x, y) < 6 && performance.now() - action.begun < 300;
+    const button = this.onGuide, short = performance.now() - action.begun < 300 && this.touched(action, x, y);
     this.onGuide = null;
     if (!short) return false;
     const cover = this.coverAt(x, y);
-    if (!button && (!cover || this.doc.revealed.has(cover.id))) return false;
+    const gap = !button && !cover && this.gapAt(x, y);
+    if (!button && !gap && (!cover || this.doc.revealed.has(cover.id))) return false;
     this.clearLive();
-    if (button) button.click();
+    if (gap) this.events.box?.(gap, x, y);
+    else if (button) button.click();
     else this.doc.reveal([cover.id], true);
     return true;
+  }
+
+  /** The name of a gap: a tap with the pen plays what one missed, as long as nothing is written there. */
+  gapAt(x, y) {
+    const item = this.events.box && this.doc.atlas.of("box").size ? this.itemAt(x, y) : null;
+    return item?.t === "box" && item.k === "gap" ? item : null;
   }
 
   /**
@@ -1054,7 +1103,7 @@ export class Editor {
   dottedTwice(action, x, y) {
     const first = this.dotted, item = first && this.doc.items[this.doc.items.length - 1];
     this.dotted = null;
-    if (!settings.quick || action.held || distance(...action.from, x, y) > 6 || performance.now() - action.begun > 280) return false;
+    if (!settings.quick || !this.events.quick || action.held || performance.now() - action.begun > 280 || !this.touched(action, x, y)) return false;
     if (!first || item?.id !== first.id || action.begun - first.time > 340 || distance(first.x, first.y, x, y) > 18) { this.short = true; return false; }
     const room = 34 / this.view.scale, { x: px, y: py } = this.place(x, y, action.page);
     if (this.doc.atlas.near(action.page, { x: px - room, y: py - room, w: 2 * room, h: 2 * room }).some((i) => i.id !== first.id && intersects(boundsOf(i), { x: px - room, y: py - room, w: 2 * room, h: 2 * room }))) return false;
@@ -1096,7 +1145,9 @@ export class Editor {
     const last = this.doc.pages[this.doc.pages.length - 1];
     // What is written inside of a version belongs to it. Covers always lie on top, so with
     // covers the place is painted again instead of just adding the new line.
-    if (!this.join([item])) {
+    const wider = grown(this.doc, item);
+    if (wider) this.doc.apply({ items: [...this.doc.items.map((i) => wider.get(i.id) || i), item] });
+    else if (!this.join([item])) {
       const quick = !this.doc.atlas.of("tape").size && item.t !== "tape";
       if (quick) this.paintItem(item);
       this.doc.add([item], quick ? { painted: this } : {});
@@ -1574,7 +1625,7 @@ export class Editor {
     this.trail.push({ x, y, begin, time: performance.now() });
     if (this.fading) return;
     const frame = () => {
-      this.used = true;
+      this.shows(this.tip);
       const now = performance.now(), ctx = this.tip.ctx, r = this.ratio;
       this.trail = this.trail.filter((p) => now - p.time < 900);
       ctx.setTransform(r, 0, 0, r, 0, 0);
@@ -1655,7 +1706,7 @@ export class Editor {
   /** What lies on a PDF or picture of a board travels with it. */
   withPassengers(items) {
     const result = new Map(items.map((i) => [i.id, i]));
-    for (const base of items.filter((i) => ["pdf", "image", "clip", "plot"].includes(i.t) || i.s === "table" || (i.t === "shape" && i.f))) {
+    for (const base of items.filter((i) => ["pdf", "image", "clip", "plot"].includes(i.t) || i.s === "table" || i.t === "box" || (i.t === "shape" && i.f))) {
       const from = this.doc.items.indexOf(base);
       this.doc.items.forEach((i, index) => index > from && (i.p || null) === (base.p || null) && !i.lock && encloses(boundsOf(base), boundsOf(i)) && result.set(i.id, i));
     }
@@ -1680,7 +1731,7 @@ export class Editor {
   drawLasso(action) {
     const { path } = action, { live: { ctx }, ratio: r } = this, view = this.pixelView(), found = this.within(path);
     this.clearLive();
-    this.used = true;
+    this.shows(this.live);
     // Only the part of the layer that is drawn on is cleared the next time
     let box = path.reduce((b, [px, py]) => union(b, { x: px * r, y: py * r, w: 0, h: 0 }), null);
     ctx.save();
@@ -1859,7 +1910,7 @@ export class Editor {
     const item = this.itemAt(x, y), now = performance.now();
     const again = this.tapped && now - this.tapped.time < 380 && distance(this.tapped.x, this.tapped.y, x, y) < 25;
     this.tapped = { time: now, x, y };
-    if (this.events.tap?.(item)) return;
+    if (this.events.tap?.(item, x, y)) return;
     const cover = this.coverAt(x, y);
     if (cover && this.tool !== "lasso") return this.doc.reveal([cover.id]);
     if (cover && !this.selection.has(cover.id)) return this.select([cover.id]);
@@ -1869,6 +1920,7 @@ export class Editor {
       if (ticked) return this.doc.replace(new Map([[item.id, ticked]]));
     }
     if (item?.link && this.tool !== "lasso") return this.events.follow?.(item.link);
+    if (item?.t === "box" && this.events.box) return this.events.box(item, x, y);
     if (item?.q || item?.of) return this.events.openCard?.(item.of ? this.doc.items.find((i) => i.q && i.doc === item.of) || item : item);
     if (item?.t === "pdf") {
       const [wx, wy] = this.toWorld(x, y);

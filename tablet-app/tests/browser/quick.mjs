@@ -35,6 +35,12 @@ export async function two_dots_open_the_menu_but_writing_stays() {
   await done(t);
 }
 
+export async function small_round_letters_are_no_taps() {
+  const t = await start(), o = (x, y, r) => t.pen(Array.from({ length: 10 }, (_, k) => [x + r * Math.cos(k / 1.43), y + r * Math.sin(k / 1.43)]));
+  for (const [i, r] of [7, 5, 4.2].entries()) { await o(400, 250 + i * 90, r); await o(400 + r * 2.4, 250 + i * 90, r); await o(400 + r * 4.8, 250 + i * 90, r); }
+  await t.wait(200); assert.equal(await menuThere(t), 0); assert.equal((await t.state()).items.length, 9); await done(t);
+}
+
 export async function things_land_where_one_tapped() {
   const t = await start("New Whiteboard", { dark: true });
   await t.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -107,6 +113,9 @@ export async function android_ink_keeps_off_the_wheel() {
   // Beside the round wheel but in its square, the page draws the line itself
   const native = async (x, y) => { await t.mouse("mousePressed", x, y); await t.mouse("mouseMoved", x + 3, y + 3); const on = await t.page.evaluate(() => npp.workspace.editor.action?.native); await t.mouse("mouseReleased", x + 3, y + 3); return on; };
   assert.equal(await native(b.x + 12, b.y + 12), false); assert.equal(await native(b.x - 60, b.y + 60), true);
+  // While one writes large, Android draws in the strip, as wide as it is there; afterwards on the page again
+  const last = () => t.page.evaluate(() => window.told.filter((x) => x.on).at(-1)), page = await last(); await t.page.evaluate(() => { npp.workspace.toggleZoom(); }); await t.wait(400); const z = await t.page.locator(".zoom-host").boundingBox(), strip = await last(); assert.deepEqual(strip.region, [z.x, z.y, z.x + z.width, z.y + z.height].map(Math.round)); assert.ok(strip.width > page.width * 2, `${strip.width} ${page.width}`); assert.equal(await native(300, 300), false);
+  await t.page.evaluate(() => { npp.workspace.toggleZoom(); }); await t.wait(300); assert.deepEqual((await last()).region, page.region); assert.equal(await native(300, 320), true);
   await twice(t, 200, 640); await tile(t, "Paste"); await t.wait(300); assert.equal((await t.state()).items.at(-1).text, "from Android");
   await done(t);
 }

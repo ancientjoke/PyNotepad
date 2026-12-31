@@ -355,6 +355,8 @@ export function hits(item, x, y, radius) {
     return false;
   }
   if (item.t === "alt") return false; // frames of versions are used through their buttons
+  // A box is touched at its name or its edge, not where one writes; an empty line of a gap counts as well
+  if (item.t === "box") { const reach = radius + 3; return (y < item.y + 24 && x < item.x + 9 * item.n.length + 40) || (item.k === "gap" && y < item.y + 46 && x < item.x + 190) || Math.min(x - item.x, item.x + item.w - x, y - item.y, item.y + item.h - y) < reach; }
   if (item.tex) return true;
   if (item.t === "fig" && shapeOf(item)?.flat) return linesOf(item).some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) <= radius + 1);
   if (item.t !== "shape") return true;

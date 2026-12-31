@@ -14,7 +14,7 @@ import { placeIn, shapeOf, traceFigure } from "./figures.js";
 import { grow, uid } from "./geometry.js";
 import { opacityOf, round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
-import { drawScene, fontOf, linesOf, loadImages, ruling, spacing } from "./render.js";
+import { drawScene, fontOf, linesOf, loadImages, ruling, spacing, wordsOf } from "./render.js";
 import { filesOf, store } from "./store.js";
 
 // PDF ------------------------------------------------------------------------------
@@ -159,6 +159,12 @@ class PdfPainter {
       if (item.t === "marker") ops.push(this.transparency(page, 0.5, "Multiply"));
       if (item.d) ops.push(setDashPattern([width * 3, width * 2.6], 0));
       ops.push(setStrokingColor(colorOf(item.c)), setLineWidth(width), setLineCap(item.t === "marker" ? 0 : 1), setLineJoin(1), ...path.ops, stroke());
+    } else if (item.t === "box") {
+      const path = new PdfPath(), bar = new PdfPath(), gap = item.k === "gap";
+      path.rect(item.x, item.y, item.w, item.h);
+      bar.rect(item.x - 0.6, item.y - 0.6, 4, item.h + 1.2);
+      ops.push(setStrokingColor(colorOf(item.c)), setFillingColor(colorOf(item.c)), setLineWidth(1.2), ...(gap ? [setDashPattern([6, 4], 0)] : []), ...path.ops, stroke(), ...(gap ? [] : [...bar.ops, fill()]));
+      for (const { text, x, y, size, b } of wordsOf(item)) ops.push(...(await this.text(page, { t: "text", text, size, b, c: item.c, x, y: y - size * 0.15, w: 400 })));
     } else if (item.t === "note" || item.t === "text") {
       if (item.t === "note") {
         const path = new PdfPath();
@@ -433,7 +439,7 @@ export async function writeBackup(writer, progress) {
     add(`documents/${meta.id}.json`, strToU8(JSON.stringify({ meta, content }, compact)), true);
     for (const file of filesOf(content)) files.set(file, "");
   }
-  for (const file of filesOf((await store.content("elements")) || { pages: [], items: [] })) files.set(file, "");
+  for (const place of ["elements", "pins"]) for (const file of filesOf((await store.content(place)) || { pages: [], items: [] })) files.set(file, "");
   for (const id of files.keys()) {
     const entry = await store.file(id);
     if (!entry) continue;
@@ -442,6 +448,8 @@ export async function writeBackup(writer, progress) {
   }
   const elements = await store.content("elements");
   if (elements) add("elements.json", strToU8(JSON.stringify(elements, compact)), true);
+  const pins = await store.content("pins");
+  if (pins?.list?.length) add("pins.json", strToU8(JSON.stringify({ list: pins.list }, compact)), true);
   const todo = await store.content("todo");
   if (todo) add("todo.json", strToU8(JSON.stringify({ days: todo.days, weekly: todo.weekly }, compact)), true);
   add("files.json", strToU8(JSON.stringify(Object.fromEntries(files))), true);
@@ -466,6 +474,10 @@ export async function readBackup(blob) {
   if (parts["elements.json"]) {
     const mine = await loadElements(), known = new Set(mine.map((e) => e.id));
     await saveElements([...mine, ...json("elements.json").list.filter((e) => !known.has(e.id))]);
+  }
+  if (parts["pins.json"]) {
+    const mine = (await store.content("pins"))?.list || [], known = new Set(mine.map((p) => p.id)), list = [...mine, ...json("pins.json").list.filter((p) => !known.has(p.id))];
+    await store.saveContent("pins", { pages: [], items: list.flatMap((p) => p.items), list });
   }
   if (parts["todo.json"]) await store.saveContent("todo", { pages: [], items: [], ...merged((await store.content("todo")) || empty(), json("todo.json")) });
   let count = 0;

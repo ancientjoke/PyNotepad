@@ -78,12 +78,18 @@ class WetInk extends View {
         final Style style;
         final List<Path> settled = new ArrayList<>();
         final Path tail = new Path();
-        int fixed, color;
+        final RectF box = new RectF(); // where it is, without its width
+        int fixed, color, boxed;
         boolean finished;
 
         Stroke(Style style) {
             this.style = style;
             line = new InkLine(style.kind, style.width, style.rest, style.gain, style.spacing);
+        }
+
+        void include(double x, double y) {
+            if (boxed++ == 0) box.set((float) x, (float) y, (float) x, (float) y);
+            else box.union((float) x, (float) y);
         }
     }
 
@@ -147,6 +153,7 @@ class WetInk extends View {
                     for (RectF paper : style.papers) if (paper.contains(event.getX(index), event.getY(index))) active.color = style.paperColor;
                     strokes.add(active);
                     active.line.add(event.getX(index), event.getY(index), pressure(event.getPressure(index)), event.getEventTime());
+                    active.include(event.getX(index), event.getY(index));
                     render(null);
                 }
                 break;
@@ -155,8 +162,10 @@ class WetInk extends View {
                 if (active == null || i < 0) break;
                 for (int k = 0; k < event.getHistorySize(); k++) {
                     active.line.add(event.getHistoricalX(i, k), event.getHistoricalY(i, k), pressure(event.getHistoricalPressure(i, k)), event.getHistoricalEventTime(k));
+                    active.include(event.getHistoricalX(i, k), event.getHistoricalY(i, k));
                 }
                 active.line.add(event.getX(i), event.getY(i), pressure(event.getPressure(i)), event.getEventTime());
+                active.include(event.getX(i), event.getY(i));
                 render(active.style.ahead ? predictor.predict() : null);
                 break;
             case MotionEvent.ACTION_UP:
@@ -164,6 +173,7 @@ class WetInk extends View {
                 if (active == null || event.getPointerId(index) != pointer) break;
                 active.line.rawX = event.getX(index);
                 active.line.rawY = event.getY(index);
+                active.include(active.line.rawX, active.line.rawY);
                 render(null);
                 Stroke done = active;
                 done.finished = true;
@@ -202,7 +212,10 @@ class WetInk extends View {
                 // Only straight on: at turns a guess would show a tip that has to be taken back
                 int n = line.count - 1;
                 double ux = n > 0 ? line.rawX - line.points[3 * n - 3] : 0, uy = n > 0 ? line.rawY - line.points[3 * n - 2] : 0;
-                if (far > 0.5 && far < reach && ux * dx + uy * dy > 0.9 * far * Math.hypot(ux, uy)) ahead = new double[]{x, y};
+                if (far > 0.5 && far < reach && ux * dx + uy * dy > 0.9 * far * Math.hypot(ux, uy)) {
+                    ahead = new double[]{x, y};
+                    active.include(x, y);
+                }
             }
             next.recycle();
         }
@@ -250,7 +263,9 @@ class WetInk extends View {
     protected void onDraw(Canvas canvas) {
         for (Stroke stroke : strokes) {
             boolean see = stroke.style.alpha < 255; // as a whole, or overlaps would show
-            int layer = see ? canvas.saveLayerAlpha(0, 0, getWidth(), getHeight(), stroke.style.alpha) : 0;
+            // Only as large as the line: a layer of the whole screen would cost time in every picture
+            float room = (float) stroke.style.width * 2 + 16;
+            int layer = see ? canvas.saveLayerAlpha(stroke.box.left - room, stroke.box.top - room, stroke.box.right + room, stroke.box.bottom + room, stroke.style.alpha) : 0;
             paint.setColor(stroke.color);
             boolean marker = stroke.line.kind.equals("marker");
             paint.setStyle(marker ? Paint.Style.STROKE : Paint.Style.FILL);

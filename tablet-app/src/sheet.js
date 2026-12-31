@@ -7,6 +7,7 @@
 //
 // Every frame in which the canvas changes costs a copy of it. So it changes rarely: strips that
 // come into view are painted in one go, and nothing is painted ahead while the picture moves.
+// Lines that were just written lie on small canvases above it, until the pen rests.
 
 const BLOCK = 448, FRAME = 7; // pixels, milliseconds
 const cut = (a, b) => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y), w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y; return w > 0 && h > 0 ? { x, y, w, h } : null; };
@@ -23,10 +24,13 @@ export class Sheet {
   constructor(host, paint, busy) {
     Object.assign(this, { paint, busy, painted: null, view: null, rough: [], cost: 0, at: 0, width: 1, height: 1, ratio: 1, color: "#000" });
     this.canvas = document.createElement("canvas");
-    this.canvas.className = "layer base";
+    this.frame = document.createElement("div"); // moves and scales everything
+    this.frame.className = "layer base";
+    this.frame.append(this.canvas);
+    this.pieces = [];
     this.ctx = this.canvas.getContext("2d", { alpha: false });
     this.still = null; // a second canvas for a moment after zooming
-    host.append(this.canvas);
+    host.append(this.frame);
   }
 
   size(width, height, ratio) {
@@ -35,15 +39,18 @@ export class Sheet {
     [this.mx, this.my] = [Math.round(width * (large ? 0.06 : 0.12)), Math.round(height * (large ? 0.14 : 0.24))];
     [this.canvas.width, this.canvas.height] = [width + 2 * this.mx, height + 2 * this.my];
     Object.assign(this.canvas.style, { width: `${this.canvas.width / ratio}px`, height: `${this.canvas.height / ratio}px` });
+    Object.assign(this.frame.style, { width: this.canvas.style.width, height: this.canvas.style.height });
     this.painted = null;
     this.still = null;
     this.rough = [];
+    this.merge(false);
   }
 
   /** Give the memory back while no document is open. */
   clear() {
     this.painted = this.view = this.still = null;
     this.rough = [];
+    this.merge(false);
   }
 
   get whole() {
@@ -71,7 +78,7 @@ export class Sheet {
   place(view) {
     this.view = view;
     const p = this.painted, k = view.scale / p.scale;
-    this.canvas.style.transform = `translate(${(view.x - p.x * k) / this.ratio}px, ${(view.y - p.y * k) / this.ratio}px)${k === 1 ? "" : ` scale(${k})`}`;
+    this.frame.style.transform = `translate(${(view.x - p.x * k) / this.ratio}px, ${(view.y - p.y * k) / this.ratio}px)${k === 1 ? "" : ` scale(${k})`}`;
   }
 
   fill(r) {
@@ -94,6 +101,7 @@ export class Sheet {
     if (Math.min(room.x, right, room.y, below) < 0 || (dx > 0 && room.x < this.mx * early) || (dx < 0 && right < this.mx * early) || (dy > 0 && room.y < this.my * early) || (dy < 0 && below < this.my * early)) if (!this.center(view, dx, dy)) return this.everything(view);
     if (dx || dy) this.moved = performance.now();
     const seen = this.seen(view), now = [];
+    if (dirty.length) this.merge();
     for (const box of dirty) {
       const r = this.toCanvas(box, 3), c = r && cut(r, seen);
       if (c) now.push(c);
@@ -109,6 +117,7 @@ export class Sheet {
   everything(view) {
     const start = performance.now();
     this.painted = { scale: view.scale, x: view.x + this.mx, y: view.y + this.my };
+    this.merge(false);
     this.rough = [];
     const seen = { x: this.mx, y: this.my, w: this.width, h: this.height };
     this.fill(this.whole);
@@ -125,6 +134,7 @@ export class Sheet {
     const ahead = (v, m) => Math.round(m * (1 + 0.8 * Math.sign(v)));
     const { canvas, ctx, painted: p } = this, next = { scale: p.scale, x: view.x + ahead(vx, this.mx), y: view.y + ahead(vy, this.my) }, dx = next.x - p.x, dy = next.y - p.y;
     if (Math.abs(dx) > canvas.width * 0.9 || Math.abs(dy) > canvas.height * 0.9) return false;
+    this.merge();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = "copy";
     ctx.drawImage(canvas, dx, dy);
@@ -140,6 +150,7 @@ export class Sheet {
   needed() {
     if (!this.rough.some((b) => !b.soft)) return;
     const seen = this.seen();
+    this.merge();
     this.rough = this.rough.filter((box) => {
       const r = box.soft ? null : this.toCanvas(box);
       if (!r || !cut(r, seen)) return true;
@@ -164,6 +175,7 @@ export class Sheet {
     if (!this.painted) return this.everything(view);
     if (this.painted.scale === view.scale) return this.show(view);
     if (this.cost < 24) return this.everything(view);
+    this.merge();
     const { canvas, ctx, painted: p } = this, k = view.scale / p.scale, still = (this.still ??= document.createElement("canvas"));
     if (still.width !== canvas.width || still.height !== canvas.height) [still.width, still.height] = [canvas.width, canvas.height];
     still.getContext("2d", { alpha: false }).drawImage(canvas, 0, 0);
@@ -188,6 +200,7 @@ export class Sheet {
       if (!this.painted || !this.view || !this.rough.length) return;
       const waits = this.cost < 60 && performance.now() - (this.moved || 0) < 90; // the picture is moving
       if (!this.busy() && !waits) {
+        this.merge();
         const start = performance.now(), seen = this.seen(), [cx, cy] = [seen.x + seen.w / 2, seen.y + seen.h / 2], p = this.painted;
         const far = (b) => (b.soft ? 0 : 1e6) + Math.hypot((b.x + b.w / 2) * p.scale + p.x - cx, (b.y + b.h / 2) * p.scale + p.y - cy);
         this.rough = this.rough.map((b) => [far(b), b]).sort((a, b) => a[0] - b[0]).map(([, b]) => b);
@@ -197,15 +210,43 @@ export class Sheet {
     });
   }
 
-  /** Paint one more thing on top of everything. Only if the picture has the right size. */
-  add(view, draw) {
+  /** Paint one more thing on top of everything, in the `box` of the world. Only if the picture has the right size. */
+  add(view, draw, box = null) {
     if (this.painted?.scale !== view.scale) return false;
-    draw(this.ctx, this.painted);
+    const r = box && this.toCanvas(box, 4), p = this.painted;
+    if (box && !r) return true; // not on this part of the document
+    if (!r || r.w * r.h > this.width * this.height * 0.2 || this.pieces.length > 60) {
+      this.merge();
+      draw(this.ctx, p);
+      return true;
+    }
+    const canvas = document.createElement("canvas"), k = this.ratio;
+    [canvas.width, canvas.height] = [r.w, r.h];
+    canvas.style.cssText = `left: ${r.x / k}px; top: ${r.y / k}px; width: ${r.w / k}px; height: ${r.h / k}px`;
+    draw(canvas.getContext("2d"), { scale: p.scale, x: p.x - r.x, y: p.y - r.y });
+    this.frame.append(canvas);
+    this.pieces.push({ canvas, r });
+    this.mergeSoon();
     return true;
+  }
+
+  mergeSoon() {
+    clearTimeout(this.merging);
+    this.merging = setTimeout(() => (this.busy() ? this.mergeSoon() : this.merge()), 900);
+  }
+
+  /** The small pieces become part of the picture. Without `keep`, everything is painted anyway. */
+  merge(keep = true) {
+    if (!this.pieces.length) return;
+    clearTimeout(this.merging);
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (const { canvas, r } of this.pieces) { if (keep) this.ctx.drawImage(canvas, r.x, r.y); canvas.remove(); }
+    this.pieces = [];
   }
 
   /** What is on the screen, as a picture of its own. For tests. */
   flat() {
+    this.merge();
     const canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [this.width, this.height];
     const ctx = (canvas.ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true }));
