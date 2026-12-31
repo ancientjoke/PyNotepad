@@ -5,7 +5,8 @@
 //   ## Heading
 //   $$ formula $$      - item      1. item      | a | b |      ![figure]      !explore id
 //   :::question Title ... :::                   a box
-//   :::task Title | marks | 13 ... --- ... :::  a question and, after the line, its full solution; 13: see chapter 13
+//   :::task Title | marks | 13 ... --- ... :::  a question and, after the line, its full solution; 13: see chapter 13;
+//                                               t7,6: it is about topic 7, and also about 6
 //   > a remark beside the working
 //   ```c name.c ... ```       code, with the name of its file; "```c bad" is a wrong example. What stands
 //   after a | in the first line is only for tools/run-code.py. `code` in a text is written like code.
@@ -44,7 +45,7 @@ export function lines(text) {
     else if (s.startsWith(":::")) {
       flush();
       const [, box, first] = s.match(/^:::(\w+)\s*(.*)$/), [title, marks, see] = box === "task" ? cells(first) : [first], inner = [];
-      top().push({ box, ...(title ? { title: quoted(title) } : {}), ...(marks ? { marks: Number(marks) } : {}), ...(see ? { see: Number(see) } : {}), lines: inner });
+      top().push({ box, ...(title ? { title: quoted(title) } : {}), ...(marks ? { marks: Number(marks) } : {}), ...(/^t/.test(see) ? { topics: see.slice(1).split(",").map(Number) } : see ? { see: Number(see) } : {}), lines: inner });
       stack.push(inner);
     } else if (s === "---") {
       flush();

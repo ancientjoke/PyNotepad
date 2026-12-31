@@ -409,3 +409,18 @@ export async function the_c_book_section_by_section() {
   assert.match(await t.page.locator(".side-page").textContent(), /^4\b/);
   await done(t);
 }
+
+export async function elec_exams_solved_at_the_end_of_each_topic() {
+  const t = await open({ dark: true, pinned: false }), inks = () => t.page.locator(".cat-main").evaluate((m) => [...new Set([...m.querySelectorAll("p, h2, h3, h4, li, b, span, small, .code, .tex")].filter((e) => e.offsetParent && !e.closest("button.main, .segments, .stepper")).map((e) => getComputedStyle(e).color))]);
+  await course(t, "ELEC2300"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep h3").textContent(), "Past exams, solved in full"); assert.equal(await t.page.locator(".cat-side button", { hasText: "Workbook" }).count(), 0);
+  await topic(t, "Transformers"); await t.wait(400); const parts = await t.page.locator(".lesson-body > section").evaluateAll((l) => l.map((e) => e.className)); assert.match(parts[parts.length - 1], /exams/);
+  assert.deepEqual(await t.page.locator(".exams .box.task .cat-heading b").allTextContents(), ["Question 3: design of a toroidal transformer", "Question 5: input voltage and regulation of a transformer"]);
+  await t.page.locator(".exams .box.task").nth(1).getByRole("button", { name: "Full Solution" }).click(); await t.wait(500); assert.equal(await t.page.locator(".exams .box.task").nth(1).locator(".lesson-figure").count(), 2); assert.ok(await t.page.locator(".exams .box.task").nth(1).locator(".framed").count() === 2);
+  assert.deepEqual(await inks(), ["rgb(255, 255, 255)"], "white letters only"); assert.equal(await t.page.locator(".cat-main").evaluate((e) => getComputedStyle(e).backgroundColor), "rgb(0, 0, 0)");
+  // A question that also touches another topic leads to its place in the paper
+  await topic(t, "Inductance and magnetic circuits"); await t.wait(300); await t.page.locator(".exams .chapter-row", { hasText: "Question 3" }).click(); await t.wait(700); assert.match(await t.page.locator(".lesson h2").textContent(), /Exam, Semester 1 2026/); assert.equal(await t.page.locator(".box.task").count(), 5);
+  await t.page.locator(".box.task").nth(2).getByRole("button", { name: "With Solution" }).click(); await t.wait(900); const { items } = await t.state(); assert.ok(items.filter((i) => i.t === "fig" && i.own?.parts).length >= 3); apart(items.filter((i) => !/^M0 0H[\d.]+V[\d.]+H0Z$/.test(i.own?.d || ""))); // without the frames around results
+  await course(t, "ELEC2400"); await topic(t, "Field-effect transistors"); await t.wait(400); assert.equal(await t.page.locator(".exams .box.task").count(), 1); await topic(t, "Diodes"); await t.wait(300); assert.equal(await t.page.locator(".exams").count(), 0);
+  await course(t, "CSSE2010"); await topic(t, "Numbers and codes"); await t.wait(200); assert.ok(!(await t.page.locator(".cat-main").getAttribute("class")).includes("bw"));
+  await done(t);
+}

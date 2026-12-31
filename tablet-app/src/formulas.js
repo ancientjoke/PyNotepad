@@ -149,11 +149,11 @@ async function flow(text, width, size, bold = false, x0 = 0, y0 = 0) {
 const placed = (d, k, x, y) => d.replace(/([MLQCZ])([^MLQCZ]*)/g, (_, c, rest) => c + (rest.match(/-?[\d.]+/g) || []).map((n, i) => Math.round((n * k + (i % 2 ? y : x)) * 100) / 100).join(" "));
 const picture = (w, height, lines, d, t, color) => ({ id: uid(), t: "fig", own: { w, h: height, d: lines || d || "M0 0", parts: [...(lines ? [[null, 1, lines]] : []), ...(d ? [[null, 1, d, true]] : [])], t, flat: true, line: true }, x: 0, y: 0, w, h: height, c: color, w0: 1.2 });
 /** Code as one thing on the page, in colors and with every letter in its column. */
-export function codeItem({ code, lang, name, bad }, { width = 460, size = 13, color = "#1e1e1e" } = {}) {
+export function codeItem({ code, lang, name, bad }, { width = 460, size = 13, color = "#1e1e1e", bw = false } = {}) {
   const lines = highlight(code, lang), t = [], wide = (s, k) => { measure.font = fontOf({ size: k, mono: true }); return measure.measureText("m").width * s; };
   const long = Math.max(8, ...lines.map((l) => l.reduce((n, [s]) => n + s.length, 0))), k = Math.min(size, (size * (width - 20)) / wide(long, size)), letter = wide(1, k), step = k * 1.42, title = bad ? "Wrong" : name, top = title ? step + 4 : 6;
-  if (title) t.push([title, 10, step * 0.6, k * 0.92, "left", true, bad ? "#d62828" : "#7d8794"]);
-  lines.forEach((l, i) => { let at = 0; for (const [s, kind] of l) { const lead = s.length - s.trimStart().length; if (s.trim()) t.push([s.trim(), 10 + (at + lead) * letter, top + (i + 0.5) * step, k, "left", kind === "typed", CODE_COLORS[kind] || null, true]); at += s.length; } });
+  if (title) t.push([title, 10, step * 0.6, k * 0.92, "left", true, bw ? null : bad ? "#d62828" : "#7d8794"]);
+  lines.forEach((l, i) => { let at = 0; for (const [s, kind] of l) { const lead = s.length - s.trimStart().length; if (s.trim()) t.push([s.trim(), 10 + (at + lead) * letter, top + (i + 0.5) * step, k, "left", kind === "typed", (!bw && CODE_COLORS[kind]) || null, true]); at += s.length; } });
   const w = Math.min(width, long * letter + 20), high = top + lines.length * step + 6;
   return picture(w, high, `M0 0V${Math.round(high)}`, "", t, color);
 }
@@ -197,7 +197,7 @@ export function split(items, tall) {
 }
 
 /** Notes below each other, as items: for explanations and solutions. */
-export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "" } = {}) {
+export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color = "#1e1e1e", title = "", bw = false } = {}) {
   const items = [];
   const write = (text, big = false, bold = big) => { const item = { id: uid(), t: "text", x, y, w: width, h: 0, text, size: big ? size * 1.25 : size, c: color, ...(bold ? { b: true } : {}) }; item.h = textHeight(item); items.push(item); y += item.h + 6; };
   const say = async (text, bold = false, big = false) => {
@@ -215,7 +215,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
     if (line.table) { const item = await tableItem(line.table, { plain: line.plain, width, size: size * 0.86, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * (item.own ? 1 : 0.7)) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; return; }
-    if (line.code !== undefined) { const item = codeItem(line, { width, size: size * 0.8, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
+    if (line.code !== undefined) { const item = codeItem(line, { width, size: size * 0.8, color, bw }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (!line.tex) { await say(line.text ?? line); return; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);
     const pad = line.framed ? 9 : 0, [w, high] = [item.w * k, item.h * k];

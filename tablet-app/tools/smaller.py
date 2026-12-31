@@ -1,7 +1,7 @@
-"""Makes the book of deep-pdf.mjs smaller: python3 tools/smaller.py raw.pdf out.pdf "Title"
+"""Makes the book of deep-pdf.mjs smaller: python3 tools/smaller.py raw.pdf out.pdf "Title" [black]
 
 The formulas are outlines, and Chromium writes their places with eight digits. Two decimals are less
-than a hundredth of a point and save more than a quarter of the file. Needs pymupdf.
+than a hundredth of a point and save more than a quarter of the file. With "black" all pages get a black background, for white letters. Needs pymupdf.
 """
 
 import re
@@ -21,5 +21,8 @@ for xref in range(1, doc.xref_length()):
         new = path.sub(lambda m: number.sub(short, m.group()), old)
         if len(new) < len(old):
             doc.update_stream(xref, new)
+if "black" in sys.argv[4:]:
+    for page in doc:
+        page.draw_rect(page.rect, color=None, fill=(0, 0, 0), overlay=False)
 doc.set_metadata({"title": title})
 doc.save(target, garbage=4, deflate=True, use_objstms=1)

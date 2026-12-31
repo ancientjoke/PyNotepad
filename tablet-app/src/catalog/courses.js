@@ -516,6 +516,9 @@ for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^
 /** And the pictures of the guide to the C book. */
 CSSE2310.topics[1].figs.push(...ILLUSTRATIONS.map((f) => f.id).filter((id) => /^k(bits|stack|ungetch|qsort|arrays|decl|tree|hash|free)$/.test(id)));
 CSSE2310.topics[3].figs.push("kfile");
+/** Pictures of the solved papers: "pq4..." is question 4 of ELEC2300, "eq2..." question 2 of ELEC2400. */
+const PAPERS = { pq: ["ELEC2300", [7, 6, 10, 8, 10]], eq: ["ELEC2400", [2, 6, 3, 7, 8]] };
+for (const { id } of ILLUSTRATIONS) { const [, kind, n] = id.match(/^([pe]q)(\d)[a-z]/) || []; if (kind) { const [course, topics] = PAPERS[kind]; LIST.find((c) => c.id === course).topics[id === "eq5modes" ? 6 : topics[n - 1]].figs.push(id); } }
 
 /** In the order in which they are shown. */
 export const COURSES = ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"].map((id) => [...LIST, CSSE2310].find((c) => c.id === id));

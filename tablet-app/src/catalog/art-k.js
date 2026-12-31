@@ -1,6 +1,6 @@
 // Illustrations for the guide to "The C Programming Language" (see src/cbook.js). See art.js.
 
-import { art } from "./art.js";
+import { art, plain } from "./art.js";
 
 const cell = (a, s, x, y, w, h, c, { fill = 0.14, size = 11.5, bold = false, ink = null } = {}) => a.box(x, y, w, h, c, { fill }).text(String(s), x + w / 2, y + h / 2, ink, { size, bold, mono: true });
 const say = (a, words, x, y, c = "soft", size = 10.5) => { words.split("\n").forEach((s, i) => a.text(s, x, y + i * (size + 3.5), c, { size })); return a; };
@@ -38,4 +38,4 @@ export const ART_K = [
   art("kfree", "Blocks with headers, and the ring of the free ones", 500, 206, (a) => {
     let x = 16; for (const [n, w, free] of [["", 90, true], ["A", 76, false], ["", 60, true], ["B", 104, false], ["", 130, true]]) { a.box(x, 66, 18, 40, "violet", { fill: 0.35 }).box(x + 18, 66, w - 18, 40, free ? "green" : "soft", { fill: free ? 0.1 : 0.3 }).text(free ? "free" : n, x + 9 + w / 2, 86, null, { bold: !free, size: 11.5 }); x += w; } a.bend([26, 63], [106, 14], [190, 63], "green", 2, 8).bend([190, 63], [276, 14], [354, 63], "green", 2, 8).bend([354, 110], [190, 168], [26, 110], "green", 2, 8); a.text("next free", 106, 24, "green", { size: 10.5 }); a.arrow(134, 142, 127, 110, "red", 2, 7).text("malloc returns this address", 196, 150, "red", { size: 10.5 }); a.arrow(296, 134, 256, 110, "violet", 2, 7).text("header: size, next free one", 372, 136, "violet", { size: 10.5 }); say(a, "free(B): the neighbours on both sides are free, so all three become one block", 250, 190);
   }),
-].map((f) => ({ ...f, g: "Illustrations: CSSE2310" }));
+].map((f) => plain({ ...f, g: "Illustrations: CSSE2310" }));

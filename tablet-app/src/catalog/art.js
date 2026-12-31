@@ -90,6 +90,9 @@ export function art(id, n, w, h, draw) {
   return { id, n, w, h, flat: true, line: true, art: true, ...a.done() };
 }
 
+/** The same picture with all letters in the color of the ink: only lines and areas keep their colors. */
+export const plain = (f) => ({ ...f, t: f.t.map(([s, x, y, size, align, bold, , mono]) => (mono ? [s, x, y, size, align, bold, null, true] : [s, x, y, size, align, bold])), formulas: f.formulas.map(([tex, x, y, size, align]) => [tex, x, y, size, align, null]) });
+
 /** Puts the outlines of the formulas into the figures. */
 export function withFormulas(figures, typeset) {
   return figures.map(({ formulas = [], ...f }) => {

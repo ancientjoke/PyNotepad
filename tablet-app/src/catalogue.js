@@ -9,7 +9,7 @@ import { formula, formulaItem, sheet } from "./formulas.js";
 import { allCourses, materialOf, topicsIn } from "./material.js";
 import { addCourse, askCourse, materialPage, pagesAbout, uploadInto } from "./materialpage.js";
 import { bring, notesOf, packOf, plainNotes, wordsOf } from "./pack.js";
-import { bookPage, chapterPage, deepParts, taskParts, topicParts, weekPage, weeksWith } from "./weeks.js";
+import { bookPage, chapterPage, deepParts, examParts, taskParts, topicParts, weekPage, weeksWith } from "./weeks.js";
 import { cbookPage, cbookSection, sectionsOf } from "./cbook.js";
 import { courseOverview, explorer, jump, lessonPage, nameOf, pictures } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
@@ -24,7 +24,7 @@ import { button, h, iconButton, menu, segments, withSubs } from "./ui.js";
 import { icon } from "./icons.js";
 
 /** Courses that are explained in depth; each is loaded when it is opened. */
-const BOOKS = { MATH1052: () => import("./catalog/deep-1052.js"), CSSE2310: () => import("./catalog/deep-2310.js") };
+const BOOKS = { MATH1052: () => import("./catalog/deep-1052.js"), CSSE2310: () => import("./catalog/deep-2310.js"), ELEC2300: () => import("./catalog/deep-2300.js"), ELEC2400: () => import("./catalog/deep-2400.js") };
 /** A course may also have a guide to its book. */
 const GUIDES = { CSSE2310: () => import("./catalog/cbook.js") };
 const words = (text) => text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -106,7 +106,7 @@ export function catalogue(ws, start = null) {
       const parts = general
         ? [entry("recent", "Recent", settings.recentFigures.filter((id) => figure(id) || readyCircuit(id)).length), entry("favorites", "Favorites", settings.favoriteFigures.length), entry("ready", "Ready circuits", READY.length), ...GROUPS.map((g) => entry(`group ${g}`, g, FIGURES.filter((f) => f.g === g).length))]
         : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length))),
-          weeks.length > 0 && h("p", { class: "info" }, "By week"), ...weeks.map((n) => entry(`${now.id} w${n}`, `Week ${n}`, null)), pack && entry(`${now.id} book`, "Workbook", null), cbook.length > 0 && h("p", { class: "info" }, "The book"), cbook.length > 0 && entry(`${now.id} cbook`, "The C Programming Language", null)].filter(Boolean);
+          weeks.length > 0 && h("p", { class: "info" }, "By week"), ...weeks.map((n) => entry(`${now.id} w${n}`, `Week ${n}`, null)), pack?.book.length > 0 && entry(`${now.id} book`, "Workbook", null), cbook.length > 0 && h("p", { class: "info" }, "The book"), cbook.length > 0 && entry(`${now.id} cbook`, "The C Programming Language", null)].filter(Boolean);
       side.hidden = !general && !now.topics.length && !weeks.length;
       const top = side.scrollTop;
       side.replaceChildren(...parts);
@@ -151,7 +151,7 @@ export function catalogue(ws, start = null) {
     const inGuides = async () => {
       const now = courseNow(), where = now && pack, all = words(state.query), inDepth = now ? deep.filter((c) => { const text = `${c.title} ${wordsOf(c.lines)}`.toLowerCase(); return all.length && all.every((w) => text.includes(w)); }).slice(0, 8) : [], hit = (text) => all.every((w) => text.toLowerCase().includes(w));
       const inBook = now && all.length ? sectionsOf(cbook).filter((s) => { const text = `${s.n} ${s.title} ${wordsOf(s.lines)}`.toLowerCase(); return all.every((w) => text.includes(w)); }).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 10) : [];
-      const first = [...(inDepth.length ? [heading("Explained in depth"), h("div", {}, inDepth.map((c) => button([h("span", { class: "number" }, String(c.number)), h("span", { class: "text" }, c.title), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : []), ...(inBook.length ? [heading("In the C book"), h("div", {}, inBook.map((s) => button([h("span", { class: "number" }, s.n), h("span", { class: "text" }, s.title), icon("next")], () => openChapter(s.id), { class: "chapter-row" })))] : [])];
+      const first = [...(inDepth.length ? [heading(inDepth.every((c) => c.short) ? "Past exams, solved in full" : "Explained in depth"), h("div", {}, inDepth.map((c) => button([h("span", { class: "number" }, String(c.number)), h("span", { class: "text" }, c.title), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : []), ...(inBook.length ? [heading("In the C book"), h("div", {}, inBook.map((s) => button([h("span", { class: "number" }, s.n), h("span", { class: "text" }, s.title), icon("next")], () => openChapter(s.id), { class: "chapter-row" })))] : [])];
       if (!where || !all.length) return first.length ? first : null;
       const texts = await plainNotes(now.id).catch(() => ({})), hits = where.chapters.filter((c) => hit(`${c.title} ${c.sheet || ""} ${texts[c.id]}`)).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 14);
       return hits.length || first.length ? [...first, ...(hits.length ? [heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : [])] : null;
@@ -209,7 +209,7 @@ export function catalogue(ws, start = null) {
       if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }
       if (topics.length > 1) return main.append(...deepParts(weekUse(), deep).map(([, element]) => element), ...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
-      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, topicParts(weekUse(), entry.index), [...deepParts(weekUse(), deep.filter((c) => c.topic === entry.index)), ...taskParts(weekUse(), entry.index)]));
+      main.append(lessonPage(entry, { ...reader(), put: (items) => ws.placeNotes(items), formula: row, figures: () => go({ tab: "figures" }), practise: (what) => { settings.practice = practice.what = what; keep({ tab: "practice" }); show(); practice.next(true); }, ready: (id) => { used(id); ws.placeReady(id, true); } }, topicParts(weekUse(), entry.index), [...deepParts(weekUse(), deep.filter((c) => c.topic === entry.index)), ...taskParts(weekUse(), entry.index)], examParts(weekUse(), entry.index)));
       const mark = turn, box = h("div", {});
       main.querySelector(".check-list").closest("section").before(box);
       pagesAbout(ws.app, entry.course.id, entry.index, docs.filter((d) => !d.file && !d.pack)).then((found) => { if (mark === turn && found.length) box.append(heading("In your material"), h("div", { class: "page-runs" }, found.slice(0, 5).flatMap(({ doc, pages }) => pages.slice(0, 4).map(([a, b]) => button(`${doc.title}, p. ${a + 1}${b > a ? `\u2013${b + 1}` : ""}`, () => ws.openMaterial(doc.id, a), { class: "chip" }))))); });
@@ -242,6 +242,7 @@ export function catalogue(ws, start = null) {
       if (!now && !GENERAL.test(state.place)) keep({ place: allCourses()[0].id }); // a course that was removed
       if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length && !(special() && weeks.length)) state.tab = "material"; else if (/book$/.test(special()?.[0]) && state.tab !== "learn") keep({ place: courseNow().id }); // the workbook has no figures of its own
       fresh();
+      main.classList.toggle("bw", ["ELEC2300", "ELEC2400"].includes(courseNow()?.id) || special()?.[0] === "cbook" || /^k/.test(state.chapter || "")); // letters in black and white only
       main.replaceChildren();
       main.scrollTop = 0;
       const p = progress(chosen().length ? chosen() : TOPICS);

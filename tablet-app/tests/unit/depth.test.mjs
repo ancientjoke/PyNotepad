@@ -121,7 +121,7 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
       else if (line.box === "mind") walk(line.lines, where);
       else if (line.box === "task") {
         tasks.push([line, where]);
-        assert.ok(line.title && line.lines.length && line.work?.length >= (DEEP[course] ? 3 : 2) && (chapters[line.see - 1] || !DEEP[course]), `${where}: ${line.title}`);
+        assert.ok(line.title && line.lines.length && line.work?.length >= (DEEP[course] ? 3 : 2) && (chapters[line.see - 1] || line.topics || !DEEP[course]), `${where}: ${line.title}`);
         assert.ok(wordsIn(line.work) > 60, `${where}: ${line.title} is explained, not only calculated`);
         check([line.title], where); walk(line.lines, where); walk(line.work, where);
       } else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
@@ -166,6 +166,17 @@ test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 1
   assert.ok(all.filter((l) => l.lang === "term").every((l) => /^(\$|\(gdb\)) /m.test(l.code)), "sessions show what was typed");
   for (const { code, lang } of all) assert.equal(highlight(code, lang).map((l) => l.map(([s]) => s).join("")).join("\n"), code, "colors change no letter");
   assert.deepEqual(highlight("/*\n * NULL\n */\nint a; // b\n/* open", "c"), [[["/*", "note"]], [[" * NULL", "note"]], [[" */", "note"]], [["int", "type"], [" a; "], ["// b", "note"]], [["/* open", "note"]]], "a comment may have several lines");
+});
+
+test("ELEC2300 and ELEC2400: the past papers are complete, and each question belongs to topics", () => {
+  for (const [course, marks, sign, about] of [["ELEC2300", [8, 7, 8, 7, 5], /^pq\d/, [7, 6, 10, 8, 10]], ["ELEC2400", [15, 8, 15, 6, 4, 2], /^eq\d/, [2, 6, 3, 7, 8, 6]]]) {
+    const shown = new Set(), { chapters, tasks, topics } = chaptersOf(course, shown);
+    assert.equal(chapters.length, 1); assert.ok(chapters[0].short && chapters[0].topic === undefined && chapters[0].week === undefined);
+    assert.deepEqual(tasks.map(([t]) => t.marks), marks); assert.deepEqual(tasks.map(([t]) => t.topics[0]), about); assert.ok(tasks.every(([t]) => t.topics.every((i) => topics[i])));
+    assert.ok(tasks.every(([t]) => t.work.some((l) => l.framed) && t.work.some((l) => l.fig)), "each has results in a frame and a picture"); assert.deepEqual(unused(sign, shown), []);
+  }
+  // Letters without color in the pictures of these courses and of the C book
+  for (const f of ILLUSTRATIONS.filter((f) => /ELEC2[34]00$/.test(f.g) || /^k[a-z]/.test(f.id))) assert.ok(f.t.every((t) => !t[6]) && f.formulas.every((t) => !t[5]), f.id);
 });
 
 test("the C book: every section of it, with what is needed for the course", () => {

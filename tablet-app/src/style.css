@@ -1075,3 +1075,12 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .level { flex: none; font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 3px; color: var(--soft); border: 1px solid var(--line); }
 .level.core { color: var(--accent); border-color: currentColor; }
 .chapter-row .level { margin-left: auto; }
+/* Black and white: for the C book and the courses ELEC2300 and ELEC2400 all letters have the color of the text */
+.cat-main.bw { --text: #ffffff; --soft: #ffffff; --panel: #000000; --back: #000000; background: #000000; color: #ffffff; }
+[data-theme=light] .cat-main.bw { --text: #000000; --soft: #000000; --panel: #ffffff; --back: #ffffff; background: #ffffff; color: #000000; }
+.bw .box-title.box-title, .bw .page-link, .bw .number, .bw .code-name.bad, .bw .level, .bw .from, .bw [class^=c-], .bw .tick, .bw h2, .bw h3, .bw h4 { color: inherit; }
+.bw .page-link { text-decoration: underline; text-underline-offset: 3px; }
+.bw .c-note { font-style: italic; } .bw .c-word, .bw .c-type { font-weight: 600; }
+.bw .box.box { border-left-color: currentColor; }
+.bw .code, .bw code { border: 1px solid var(--line); } .bw .code code, .bw h2 code, .bw h4 code, .bw .chapter-row code, .bw .box-title code { border: 0; }
+.bw .code-name { border: 1px solid var(--line); border-bottom: 0; }

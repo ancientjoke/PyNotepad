@@ -61,9 +61,9 @@ export function example(name, { ask, working }, use, put) {
 
 /**
  * `use`: { picture(id), about(id), put(items), practise(what), figures(), ready(id), formula([...]), grow() },
- * `more`: further parts, such as the lectures about the topic: [[short name, element] ...]; `first`: those at the top
+ * `more`: further parts, such as the lectures about the topic: [[short name, element] ...]; `first`: those at the top, `last`: those at the end
  */
-export function lessonPage(entry, use, more = [], first = []) {
+export function lessonPage(entry, use, more = [], first = [], last = []) {
   const { topic, course } = entry, lesson = lessonOf(entry.id), depth = DEPTH[entry.id], color = settings.shape.c, p = progress([entry]), parts = [];
   const put = async (lines, name) => use.put(await sheet(lines, { title: name ? `${topic.n}: ${name}` : `${course.id}: ${topic.n}`, width: 540, color }));
   const part = (name, short, ...children) => { const s = h("section", {}, name && heading(name, children[0]), ...children.slice(1).filter(Boolean)); parts.push([short, s]); return s; };
@@ -84,6 +84,7 @@ export function lessonPage(entry, use, more = [], first = []) {
   for (const [short, element] of more) { parts.push([short, element]); body.append(element); }
   if (topic.formulas.length) body.append(part("Formulas", "Formulas", null, h("div", { class: "formula-list" }, topic.formulas.map(use.formula))));
   body.append(part("Check yourself", "Questions", null, h("div", { class: "check-list" }, cardsOf(entry).filter((c) => !c.tex).map((c) => h("details", {}, h("summary", {}, withSubs(c.ask)), h("p", {}, withSubs(c.answer)))))));
+  for (const [short, element] of last) { parts.push([short, element]); body.append(element); }
   page.append(contents(parts), body, h("div", { class: "detail-actions" }, topic.tasks.length > 0 && button("Exercises", () => use.practise("tasks"), { class: "main" }), button("Cards", () => use.practise("cards")), button("Figures", use.figures), lesson && button("Whole Topic on the Page", () => put([{ head: "The idea" }, ...lesson.idea, ...(depth?.parts || []).flatMap(([name, ...lines]) => [{ head: name }, ...lines]), { head: "How to go about it" }, { list: lesson.steps, numbered: true }, { head: "Example" }, ...lesson.ask, ...lesson.working, ...(depth?.more || []).flatMap((e, i) => [{ head: `Example ${i + 2}` }, ...e.ask, ...e.working]), { head: "What goes wrong often" }, { list: lesson.watch }]))));
   return page;
 }

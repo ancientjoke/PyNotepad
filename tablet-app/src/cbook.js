@@ -60,7 +60,7 @@ export function cbookPage(use) {
 /** One section of the book. */
 export function cbookSection(use, id) {
   const all = sectionsOf(use.cbook), at = all.findIndex((s) => s.id === id), section = all[at], { lines } = section, tasks = [];
-  const put = async (list, name) => use.put(await sheet(list, { title: name, width: 540, color: settings.shape.c }));
+  const put = async (list, name) => use.put(await sheet(list, { title: name, width: 540, color: settings.shape.c, bw: true }));
   const box = (line) => { if (line.box === "task") { const e = taskBox(line, section, use, put); tasks.push(e); return e; } return line.box === "question" && h("div", { class: "box question" }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(titleOf(line), 15)), button("On the Page", () => put(line.lines, titleOf(line)), { class: "chip" })), linesOf(line.lines, 17, use.draw)); };
   const body = h("div", { class: "lesson-body notes-page" }, linesOf(lines, 17, (line) => box(line) || use.draw(line)));
   // "chapter 7" is one of ours, "section 5.3" one of the book

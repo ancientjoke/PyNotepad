@@ -20,13 +20,19 @@ const bookSection = (use, section) => h("div", { class: "book-section" }, h("h4"
 export const readKey = (use, chapter) => `${use.course} ${chapter.id}`;
 const deepRow = (use, chapter) => button([h("span", { class: "number" }, String(chapter.number)), h("span", { class: "text" }, chapter.title, chapter.n && h("small", {}, ` ${chapter.n}, p. ${chapter.from}\u2013${chapter.to}`)), settings.read?.[readKey(use, chapter)] ? h("span", { class: "tick", "aria-label": "Read" }, "\u2713") : null, icon("next")], () => use.chapter(chapter.id), { class: "chapter-row", "aria-label": `${chapter.number}. ${chapter.title}` });
 /** The part of a page that lists them, or nothing. */
-export const deepParts = (use, list) => (list.length ? [["In depth", h("section", { class: "deep" }, heading("Explained in depth", h("span", { class: "info" }, `${list.filter((c) => settings.read?.[readKey(use, c)]).length} of ${list.length} read`)), h("div", {}, list.flatMap((c) => [c.part && list.length > 12 && h("h4", {}, c.part), deepRow(use, c)])))]] : []);
+export const deepParts = (use, list) => (list.length ? [[list.every((c) => c.short) ? "Past exams" : "In depth", h("section", { class: "deep" }, heading(list.every((c) => c.short) ? "Past exams, solved in full" : "Explained in depth", h("span", { class: "info" }, `${list.filter((c) => settings.read?.[readKey(use, c)]).length} of ${list.length} read`)), h("div", {}, list.flatMap((c) => [c.part && list.length > 12 && h("h4", {}, c.part), deepRow(use, c)])))]] : []);
 /** All questions with a full solution: { chapter, at (which one of the chapter), task, about (the chapter that explains it) } */
 export const tasksOf = (deep) => deep.flatMap((chapter) => chapter.lines.filter((l) => l.box === "task").map((task, at) => ({ chapter, at, task, about: deep.find((c) => c.number === task.see) || chapter })));
 /** Those about one topic, with where they come from. Past papers come first. */
 export const taskParts = (use, topic) => {
-  const list = tasksOf(use.deep).filter((t) => t.about.topic === topic).sort((a, b) => Boolean(b.chapter.short) - Boolean(a.chapter.short));
+  const list = tasksOf(use.deep).filter((t) => !t.task.topics && t.about.topic === topic).sort((a, b) => Boolean(b.chapter.short) - Boolean(a.chapter.short));
   return list.length ? [["Solved questions", h("section", { class: "solved" }, heading("Questions with full solutions", h("span", { class: "info" }, String(list.length))), h("div", {}, list.map(({ chapter, at, task }) => button([h("span", { class: "text" }, h("small", { class: "from" }, chapter.short || `Chapter ${chapter.number}`), rich(task.title, 15)), task.marks ? h("small", {}, `${task.marks} marks`) : null, icon("next")], () => use.chapter(chapter.id, { at }), { class: "chapter-row" }))))]] : [];
+};
+/** Questions of past papers for the end of the page of a topic: those about it in full, and the way to others that touch it. */
+export const examParts = (use, topic) => {
+  const list = tasksOf(use.deep).filter((t) => t.task.topics?.includes(topic)).sort((a, b) => a.task.topics.indexOf(topic) - b.task.topics.indexOf(topic)), own = list.filter((t) => t.task.topics[0] === topic), near = list.filter((t) => t.task.topics[0] !== topic);
+  const put = async (lines, name) => use.put(await sheet(lines, { title: name, width: 540, color: settings.shape.c, bw: true }));
+  return list.length ? [["Exam questions", h("section", { class: "solved exams" }, heading("Exam questions about this topic", h("span", { class: "info" }, [...new Set(list.map((t) => t.chapter.short))].join(", "))), own.map(({ chapter, task }) => taskBox(task, chapter, use, put)), near.length > 0 && h("div", {}, own.length > 0 && h("p", { class: "info" }, "These touch it, too:"), near.map(({ chapter, at, task }) => button([h("span", { class: "text" }, rich(task.title, 15)), h("small", {}, `${task.marks} marks`), icon("next")], () => use.chapter(chapter.id, { at }), { class: "chapter-row" }))))]] : [];
 };
 /** A question whose solution opens with a tap. */
 export function taskBox(line, chapter, use, put) {
