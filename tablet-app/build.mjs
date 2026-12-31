@@ -13,6 +13,7 @@ const figures = {
   setup: ({ onLoad }) => {
     onLoad({ filter: /src\/catalog\/all\.js$/ }, async ({ path }) => ({ contents: `export const FIGURES = ${json((await import(path)).FIGURES)};` }));
     onLoad({ filter: /src\/catalog\/deep-\d+\.js$/ }, async ({ path }) => ({ contents: `export const CHAPTERS = ${json((await import(path)).CHAPTERS)};` }));
+    onLoad({ filter: /src\/catalog\/cbook\.js$/ }, async ({ path }) => ({ contents: `export const PARTS = ${json((await import(path)).PARTS)};` }));
     onLoad({ filter: /src\/catalog\/illustrations\.js$/ }, async ({ path }) => ({ contents: `export const ILLUSTRATIONS = ${json(withFormulas((await import(path)).ILLUSTRATIONS, typeset))};` }));
   },
 };

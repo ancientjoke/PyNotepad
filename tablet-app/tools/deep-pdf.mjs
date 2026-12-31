@@ -3,14 +3,14 @@
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { withFormulas } from "../src/catalog/art.js";
-import { DEEP } from "../src/catalog/deep.js";
+import { DEEP, readBook } from "../src/catalog/deep.js";
 import { ILLUSTRATIONS } from "../src/catalog/illustrations.js";
 import { noteOf } from "../src/catalog/notes.js";
 import { TRACES } from "../src/catalog/traces.js";
 import { CODE_COLORS, highlight } from "../src/highlight.js";
 import { traceFigure } from "../src/figures.js";
 
-const [course = "MATH1052", out = "book.pdf"] = process.argv.slice(2), here = new URL("..", import.meta.url).pathname;
+const [course = "MATH1052", out = "book.pdf"] = process.argv.slice(2), GUIDE = course === "CBOOK", TITLE = GUIDE ? "The C book for CSSE2310" : `${course} explained`, here = new URL("..", import.meta.url).pathname;
 const { typeset } = await import(`${here}www/maths.js`), pictures = new Map(withFormulas(ILLUSTRATIONS, typeset).map((f) => [f.id, f]));
 const esc = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const made = new Map();
@@ -43,6 +43,7 @@ const block = (line) => {
   if (typeof line === "string") return `<p>${rich(line)}</p>`;
   if (line.tex) return `<div class="tex${line.framed ? " framed" : ""}">${maths(line.tex, SIZE * (line.framed ? 1.2 : 1.12), true)}</div>`;
   if (line.code !== undefined) return program(line);
+  if (line.section) return `<h2 class="section" id="s${line.section.n}"><b>${line.section.n}</b><span>${rich(line.section.title, 14)}</span><small class="${line.section.level}">${LEVELS[line.section.level]}</small></h2><p class="where">${[line.section.week && `Week ${line.section.week}`, line.section.page && `page ${line.section.page} of the PDF`, line.section.see.length && `CSSE2310 explained: chapter ${line.section.see.join(", ")}`].filter(Boolean).join(" \u00b7 ")}</p>`;
   if (line.head) return `<h2>${rich(line.head, 13)}</h2>`;
   if (line.fig) return drawing(line.fig);
   if (line.explore) return `<p class="app">In the app, a picture that you can move stands here: <b>${names[line.explore] || `the memory step by step, ${TRACES.find((t) => line.explore.endsWith(` ${t.id}`)).n}`}</b>.</p>`;
@@ -53,14 +54,16 @@ const block = (line) => {
   if (line.box) return `<section class="box ${line.box}"><h3>${rich(line.title || "", 10.8)}</h3>${line.lines.map(block).join("")}</section>`;
   throw new Error(JSON.stringify(line));
 };
+const LEVELS = { core: "Essential", good: "Helpful", skim: "In passing", old: "Outdated" };
 /** What the cover says, and the line below the title of a chapter. */
 const BOOK = {
   MATH1052: { about: "Multivariate calculus and ordinary differential equations: every topic of the course from the idea up, with the reason for each step.", more: (n) => `With ${n} questions and their full solutions: both past papers (Summer 2025 and Semester 1 2026), the applied classes, the problem sheets, a practice paper, and further questions in the style of the exam. Page numbers refer to the workbook.`, where: (c, n) => (c.short ? `${n} questions, 100 marks, 120 minutes, no calculator` : c.topic === undefined ? "The exam" : c.number === 25 ? "Looking back" : "Later in the course: your workbook may use another order or other numbers") },
   CSSE2310: { about: "Computer systems principles and programming: C from the first program to linked lists and gdb, then processes, pipes, threads, networks, memory and file systems.", more: (n) => `With ${n} questions and their full solutions. Every program in this book was compiled and run, and every output is what it really printed (gcc 13, Linux). This book was written for studying and is not from UQ. UQ publishes no list of topics by week; the weeks given here follow the dates of the assignments and the titles of lectures.`, where: (c) => (c.week ? `Week ${c.week}` : "") },
+  CBOOK: { about: "\u201cThe C Programming Language\u201d by Brian Kernighan and Dennis Ritchie, second edition, section by section: how much of it you need for CSSE2310, what stands behind it, and what has changed since 1988.", more: (n) => `With ${n} questions with full solutions, most of them exercises of the book. This guide does not replace the book: read the section there first, then here. All explanations, programs and solutions were written for this guide; the programs were compiled and run (gcc 13, Linux). Page numbers refer to your PDF.`, where: () => "" },
 }[course];
-const chapters = DEEP[course], solved = chapters.map((c) => c.lines.filter((l) => l.box === "task").length), all = solved.reduce((a, b) => a + b, 0);
+const chapters = GUIDE ? readBook("kr").map((p, i) => ({ number: i + 1, no: p.n === "0" ? "\u2022" : p.n, title: p.title.replace(/^Appendix [AB]: /, ""), sections: p.sections, lines: [p.about, ...p.sections.flatMap((s) => [{ section: s }, ...s.lines])] })) : DEEP[course], solved = chapters.map((c) => c.lines.filter((l) => l.box === "task").length), all = solved.reduce((a, b) => a + b, 0);
 const where = (c) => (c.n ? `Workbook ${c.n}, pages ${c.from}\u2013${c.to}` : BOOK.where(c, solved[c.number - 1]));
-const body = chapters.map((c) => `<article id="c${c.number}"><header><span class="no">${c.number}</span><h1>${rich(c.title, 19)}</h1><p class="where">${where(c)}</p></header>${c.lines.map(block).join("")}</article>`).join("");
+const body = chapters.map((c) => `<article id="c${c.number}"><header><span class="no">${c.no || c.number}</span><h1>${rich(c.title, 19)}</h1><p class="where">${where(c)}</p></header>${c.lines.map(block).join("")}</article>`).join("");
 const css = `
 @page { size: A4; margin: 20mm 21mm 19mm; }
 * { box-sizing: border-box; } body { font: ${SIZE}pt/1.58 Inter, Roboto, "Segoe UI", Arial, sans-serif; color: #1b1d20; margin: 0; }
@@ -75,23 +78,27 @@ aside { border-left: 1.6pt solid #f77f00; padding: 0 0 0 9pt; margin: 6pt 0 9pt 
 .box h3 svg { fill: currentColor; } table { break-inside: avoid; border-collapse: collapse; margin: 4pt 0 11pt; font-size: 9.6pt; line-height: 1.4; } tr { break-inside: avoid; } th, td { text-align: left; padding: 3.5pt 13pt 3.5pt 0; border-bottom: .6pt solid #cfd4da; vertical-align: top; } th { border-bottom: 1.2pt solid #9aa3ad; }
 code { font: 0.9em "DejaVu Sans Mono", monospace; background: #eef0f3; border-radius: 2pt; padding: 0 2.5pt; } h1 code, h2 code, h3 code, h4 code { background: none; padding: 0; } text.mono { font-family: "DejaVu Sans Mono", monospace; }
 .code { margin: 7pt 0 10pt; } .code pre { font: 8.1pt/1.48 "DejaVu Sans Mono", monospace; background: #f4f5f7; margin: 0; padding: 7pt 10pt; border-radius: 2pt; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; } .code.term pre { background: none; border: .7pt solid #c4cad1; } .code.bad pre { border-left: 2.4pt solid #d62828; } .code .file { display: inline-block; font-size: 8.4pt; color: #69727d; background: #f4f5f7; padding: 2pt 10pt 0; break-after: avoid; } .code.bad .file { color: #d62828; } .box.question .code pre, .box.question .code .file, .box.idea .code pre, .box.recipe .code pre, .box.trap .code pre, .box.trap .code .file { background: #fff; }
+h2.section { display: flex; align-items: baseline; gap: 7pt; font-size: 14.5pt; border-top: 1pt solid #cfd4da; padding-top: 9pt; margin: 22pt 0 1pt; } h2.section b { color: #1e66f5; } h2.section span { flex: 1; } h2.section small { font-size: 8.6pt; font-weight: 600; color: #69727d; border: .7pt solid #c4cad1; border-radius: 2pt; padding: 0 5pt; } h2.section small.core { color: #1e66f5; border-color: #1e66f5; } h2.section + .where { margin-bottom: 7pt; break-after: avoid; } .where:empty { display: none; }
+.parts { columns: 2; column-gap: 24pt; font-size: 9pt; margin: 1pt 0 6pt; } .contents .parts a { line-height: 1.42; padding: .2pt 0; break-inside: avoid; } .contents .parts a b { width: 27pt; font-weight: 400; } .parts .core { font-weight: 700; }
 .app { color: #535b65; font-size: 9.2pt; border: .6pt solid #cfd4da; padding: 5pt 9pt; }
 .cover { height: 252mm; display: flex; flex-direction: column; justify-content: center; } .cover h1 { font-size: 36pt; } .cover p { font-size: 12.5pt; color: #535b65; max-width: 400pt; } .cover .line { width: 62pt; border-top: 4pt solid #1e66f5; margin: 14pt 0; }
 .contents { break-before: page; } .contents h2 { margin-top: 11pt; } .contents > h2 { margin-bottom: 3pt; } .contents a { display: flex; color: inherit; text-decoration: none; padding: ${chapters.length > 32 ? "0" : "1.35pt"} 0; line-height: ${chapters.length > 32 ? 1.5 : 1.58}; } .contents.all { font-size: 9pt; } .contents.all > div { columns: 2; column-gap: 24pt; } .contents.all h2 { font-size: 9.6pt; line-height: 1.35; margin: 9pt 0 2pt; color: #1e4fc0; } .contents.all div h2:first-child { margin-top: 0; } .contents.all a { padding: .7pt 0; line-height: 1.4; break-inside: avoid; } .contents.all a span { padding-right: 8pt; } .contents a b { width: 24pt; color: #1e66f5; } .contents a span { flex: 1; } .contents a i { font-style: normal; color: #535b65; }`;
-const tasks = chapters.flatMap((c) => c.lines.filter((l) => l.box === "task").map((l) => ({ c, title: l.title }))), questions = (pages) => [...chapters.filter((c) => c.short), ...chapters.filter((c) => !c.short)].filter((c) => solved[c.number - 1]).map((c) => `<h2>${c.short ? rich(c.title.split(",")[0], 9.6) : `${c.number} ${rich(c.title.split(":")[0], 9.6)}`}</h2>${tasks.map((t, i) => (t.c === c ? `<a href="#q${i}"><span>${rich(t.title, 9)}</span><i>${pages[`q${i}`] || ""}</i></a>` : "")).join("")}`).join("");
-const book = (pages) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${course} explained</title><style>${css}</style></head><body><div class="cover"><h1>${course} explained</h1><div class="line"></div><p>${BOOK.about}</p><p>${BOOK.more(all)}</p></div><nav class="contents"><h1>Contents</h1>${chapters.map((c) => `${c.part ? `<h2>${c.part}</h2>` : ""}<a href="#c${c.number}"><b>${c.number}</b><span>${rich(c.title)}</span><i>${pages[c.number] || ""}</i></a>`).join("")}</nav><nav class="contents all"><h1>All questions with full solutions</h1><div>${questions(pages)}</div></nav>${body}<svg width="0" height="0" style="position:absolute"><defs>${[...made.values()].map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</defs></svg></body></html>`;
+const tasks = chapters.flatMap((c) => c.lines.filter((l) => l.box === "task").map((l) => ({ c, title: l.title }))), questions = (pages) => [...chapters.filter((c) => c.short), ...chapters.filter((c) => !c.short)].filter((c) => solved[c.number - 1]).map((c) => `<h2>${c.short ? rich(c.title.split(",")[0], 9.6) : `${c.no || c.number} ${rich(c.title.split(":")[0], 9.6)}`}</h2>${tasks.map((t, i) => (t.c === c ? `<a href="#q${i}"><span>${rich(t.title, 9)}</span><i>${pages[`q${i}`] || ""}</i></a>` : "")).join("")}`).join("");
+const book = (pages) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${TITLE}</title><style>${css}</style></head><body><div class="cover"><h1>${TITLE}</h1><div class="line"></div><p>${BOOK.about}</p><p>${BOOK.more(all)}</p></div><nav class="contents"><h1>Contents</h1>${chapters.map((c) => `${c.part ? `<h2>${c.part}</h2>` : ""}<a href="#c${c.number}"><b>${c.no || c.number}</b><span>${rich(c.title)}</span><i>${pages[c.number] || ""}</i></a>${c.sections ? `<div class="parts">${c.sections.map((s) => `<a href="#s${s.n}"><b>${s.n}</b><span${s.level === "core" ? ' class="core"' : ""}>${rich(s.title, 9)}</span><i>${pages[`s${s.n}`] || ""}</i></a>`).join("")}</div>` : ""}`).join("")}</nav><nav class="contents all"><h1>All questions with full solutions</h1><div>${questions(pages)}</div></nav>${body}<svg width="0" height="0" style="position:absolute"><defs>${[...made.values()].map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</defs></svg></body></html>`;
 
 const { chromium } = createRequire(import.meta.url)("playwright"), browser = await chromium.launch(), page = await browser.newPage();
-const print = async (pages) => { await page.setContent(book(pages), { waitUntil: "load" }); await page.evaluate(() => document.fonts.ready); return page.pdf({ preferCSSPageSize: true, printBackground: true, outline: true, tagged: true, displayHeaderFooter: true, headerTemplate: "<span></span>", footerTemplate: `<div style="width:100%;font:8px Arial;color:#7d8794;padding:0 21mm;display:flex;justify-content:space-between"><span>${course} explained</span><span class="pageNumber"></span></div>` }); };
+const print = async (pages) => { await page.setContent(book(pages), { waitUntil: "load" }); await page.evaluate(() => document.fonts.ready); return page.pdf({ preferCSSPageSize: true, printBackground: true, outline: true, tagged: true, displayHeaderFooter: true, headerTemplate: "<span></span>", footerTemplate: `<div style="width:100%;font:8px Arial;color:#7d8794;padding:0 21mm;display:flex;justify-content:space-between"><span>${TITLE}</span><span class="pageNumber"></span></div>` }); };
 // First to find out on which page each chapter begins, then with these numbers in the contents
 const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"), first = await getDocument({ data: new Uint8Array(await print({})), verbosity: 0 }).promise, pages = {};
-const flat = (list) => list.flatMap((o) => [o, ...flat(o.items)]), plain = (s) => s.replace(/\s/g, "");
+const flat = (list) => list.flatMap((o) => [o, ...flat(o.items)]), plain = (s) => s.replace(/[\s`]/g, "");
 let next = 0;
+const sections = chapters.flatMap((c) => c.sections || []), label = (s) => plain(`${s.n}${s.title}${LEVELS[s.level]}`).replaceAll("`", "");
 for (const { title, dest } of flat(await first.getOutline())) {
+  const s = sections.find((x) => label(x) === plain(title)); if (s) { pages[`s${s.n}`] = (await first.getPageIndex((typeof dest === "string" ? await first.getDestination(dest) : dest)[0])) + 1; continue; }
   const c = chapters.find((x) => !pages[x.number] && plain(x.title) === plain(title)), q = tasks[next] && plain(title).startsWith(plain(tasks[next].title)) && `q${next++}`, to = (c || q) && (typeof dest === "string" ? await first.getDestination(dest) : dest);
   if (to) pages[c ? c.number : q] = (await first.getPageIndex(to[0])) + 1;
 }
-if (Object.keys(pages).length !== chapters.length + tasks.length) throw new Error(`only ${Object.keys(pages).length} chapters and questions were found`);
+if (Object.keys(pages).length !== chapters.length + tasks.length + sections.length) throw new Error(`only ${Object.keys(pages).length} chapters and questions were found`);
 const pdf = await print(pages);
 writeFileSync(out, pdf);
 await browser.close();

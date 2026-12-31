@@ -19,7 +19,7 @@ export async function every_course_is_a_catalogue_of_its_own() {
   for (const [name, first, count] of [["CSSE2010", "Numbers and codes", 10], ["CSSE2310", "Shell, commands, scripts", 12], ["ELEC2300", "Electric field and potential", 12], ["ELEC2400", "Circuit analysis", 10], ["MATH1052", "First-order ODEs", 9]]) {
     await course(t, name);
     const list = await t.page.locator(".cat-side button").allTextContents();
-    assert.deepEqual([list[0], list[1], list.filter((n) => !n.startsWith("Week")).length], ["Whole course", first, count + 1]);
+    assert.deepEqual([list[0], list[1], list.filter((n) => !/^(Week|The C Prog)/.test(n)).length], ["Whole course", first, count + 1]);
     await topic(t, first);
     assert.equal(await t.page.locator(".lesson h2").textContent(), first);
     assert.ok(await t.page.locator(".lesson li").count() > 5, "steps and mistakes");
@@ -362,7 +362,7 @@ export async function csse2310_c_from_the_beginning() {
   await course(t, "CSSE2310"); await t.page.waitForSelector(".deep");
   assert.equal(await t.page.locator(".deep .chapter-row").count(), 38); assert.deepEqual(await t.page.locator(".deep h4").allTextContents(), ["C from the beginning: weeks 1 to 4", "The system behind the program: weeks 5 to 13", "The exam"]);
   // Each week has its chapters
-  await topic(t, "Week 2"); await t.page.waitForSelector(".week .chapter-row"); const names = await t.page.locator(".week .chapter-row").allTextContents(); assert.ok(names.length === 7 && /^9Pointers/.test(names[0]), names.join("\n"));
+  await topic(t, "Week 2"); await t.page.waitForSelector(".week .chapter-row"); const names = await t.page.locator(".week .chapter-row").allTextContents(); assert.ok(names.filter((n) => /^\d+[A-Z]/.test(n) && !/Essential|Helpful|In passing|Outdated/.test(n)).length === 7 && /^9Pointers/.test(names[0]), names.join("\n"));
   await t.page.locator(".week .chapter-row").first().click(); await t.wait(500);
   assert.match(await t.page.locator(".lesson .info").first().textContent(), /Week 2 \u00b7 3 questions with full solutions/);
   // Programs in colors with the name of their file, sessions, wrong ones, and code inside of sentences
@@ -381,5 +381,31 @@ export async function csse2310_c_from_the_beginning() {
   const after = (await t.state()).items, code = after.find((i) => i.own?.t?.some(([w]) => w.includes("*p = *q +"))); assert.ok(code && code.own.t.every((w) => w[7] === true || w[0] === "arrows.c"), JSON.stringify(code?.own.t.slice(0, 4))); apart(after.slice(1));
   // Words of programs are found
   await t.page.locator(".cat-top input").fill("pthread_cond_wait"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.match(await t.page.locator(".cat-main .chapter-row").first().textContent(), /Waiting for each other/);
+  await done(t);
+}
+
+export async function the_c_book_section_by_section() {
+  const t = await open(), row = (name) => t.page.locator(".cat-main .chapter-row", { hasText: name }).first();
+  await course(t, "CSSE2310"); await t.page.waitForSelector(".deep"); await topic(t, "The C Programming Language"); await t.page.waitForSelector(".cbook .chapter-row");
+  const numbers = await t.page.locator(".cbook .chapter-row .number").allTextContents(); assert.equal(numbers.length, 105); assert.deepEqual(numbers.filter((n) => /^5\./.test(n)), Array.from({ length: 12 }, (_, i) => `5.${i + 1}`));
+  assert.deepEqual((await t.page.locator(".cbook h3").allTextContents()).slice(0, 3), ["Before you begin", "1. A Tutorial Introduction", "2. Types, Operators and Expressions"]);
+  await t.click("Essential for CSSE2310"); assert.equal(await t.page.locator(".cbook .chapter-row").count(), 43); assert.equal(await t.page.locator(".cbook .level:not(.core)").count(), 0); await t.click("All Sections");
+  // A section: what it is, a question whose solution opens, links to a chapter of ours and back
+  await row("Table Lookup").click(); await t.wait(400); assert.equal(await t.page.locator(".lesson h2").textContent(), "6.6 Table Lookup"); assert.match(await t.page.locator(".lesson .info").first().textContent(), /Helpful.*Week 3 . page 127 of the PDF . 1 question/);
+  await t.page.locator(".box.task").getByRole("button", { name: "Full Solution" }).click(); assert.match(await t.page.locator(".box.task .work").innerText(), /predecessor/);
+  await t.page.locator(".lesson .chip", { hasText: "17. Growing things" }).click(); await t.wait(300); assert.match(await t.page.locator(".lesson h2").textContent(), /^17\. Growing/); await t.page.getByRole("button", { name: "Back to Section 6.6" }).click(); await t.wait(200); assert.equal(await t.page.locator(".lesson h2").textContent(), "6.6 Table Lookup");
+  await t.page.getByRole("button", { name: "Mark as Read" }).click(); await t.page.getByRole("button", { name: "Next Section" }).click(); await t.wait(200); assert.equal(await t.page.locator(".lesson h2").textContent(), "6.7 Typedef");
+  await t.page.getByRole("button", { name: "Back to the List" }).click(); await t.wait(200); assert.equal(await t.page.locator(".cbook .tick").count(), 1);
+  // No signs are left over in any section with many tables or code
+  for (const name of ["Misprints in your PDF", "Bitwise Operators", "Complicated Declarations"]) { await row(name).click(); await t.wait(250); assert.ok(!/`|\*\*|\\\|/.test(await t.page.locator(".notes-page").evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex, pre, .stepper, code").forEach((x) => x.remove()); return c.textContent; })), name); await t.page.getByRole("button", { name: "Back to the List" }).click(); await t.wait(150); }
+  // The sections stand with the weeks, the topics and the chapters, too, and are found
+  await topic(t, "Week 6"); await t.page.waitForSelector(".week .level"); assert.deepEqual((await t.page.locator(".week .chapter-row:has(.level) .number").allTextContents()), ["8.1", "8.2", "8.3", "8.4", "8.5"]);
+  await topic(t, "Files and system calls"); await t.wait(200); assert.ok(await t.page.locator(".lesson .chapter-row:has(.level)").count() >= 5);
+  await t.page.locator(".cat-top input").fill("reverse polish"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.equal(await t.page.locator(".cat-main .cat-heading", { hasText: "In the C book" }).count(), 1); assert.equal(await row("External Variables").count(), 1); await t.page.locator(".cat-top input").fill("");
+  // The PDF of the reader: added once, then every section opens it at its page
+  await topic(t, "The C Programming Language"); await row("Pointers and Arrays").count(); await t.page.locator(".cbook .chapter-row", { hasText: "Address Arithmetic" }).click(); await t.wait(300);
+  const file = { name: "The.C.Programming.Language.2Nd.Ed_Kernighan.pdf", mimeType: "application/pdf", buffer: await pdf(["Contents 5.3 Pointers and Arrays 3 5.4 Address Arithmetic 4", "Chapter 5", "5.3 Pointers and Arrays: see Section 5.4", "5.4 Address Arithmetic", "5.5 Character Pointers and Functions"]) };
+  const [chooser] = await Promise.all([t.page.waitForEvent("filechooser"), t.page.getByRole("button", { name: "Add Your PDF of the Book" }).click()]); await chooser.setFiles([file]); await t.page.getByRole("button", { name: "Open the Book Here" }).click(); await t.wait(1200);
+  assert.match(await t.page.locator(".side-page").textContent(), /^4\b/);
   await done(t);
 }

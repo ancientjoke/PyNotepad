@@ -79,3 +79,18 @@ export function chapter(text) {
   const [first, ...rest] = text.split("\n"), [n, title, topic, week, pages = "", part, short] = first.replace(/^#\s*/, "").split("|").map((s) => s.trim()), [from, to] = pages.split("-").map(Number);
   return { ...(n ? { n } : {}), title: quoted(title), ...(topic === "-" ? {} : { topic: Number(topic) }), ...(week ? { week: Number(week) } : {}), ...(from ? { from, to } : {}), ...(part ? { part } : {}), ...(short ? { short } : {}), lines: lines(rest.join("\n")) };
 }
+
+/**
+ * A guide to a book, one text for each of its chapters:
+ *   # 5 | Title | What the chapter is about
+ *   === 5.3 | Title | core | 87 | 10, 16 | 2     section, how much it is needed, page, chapters of ours, week
+ * Gives { n, title, about, sections: [{ id, n, title, level, page, see, week, lines }] }
+ */
+export function bookChapter(text) {
+  const [first, ...rest] = text.split("\n"), [n, title, about] = first.replace(/^#\s*/, "").split("|").map((s) => quoted(s.trim()));
+  const sections = rest.join("\n").split(/^=== /m).slice(1).map((part) => {
+    const [head, ...inside] = part.split("\n"), [number, name, level, page, see, week] = head.split("|").map((s) => s.trim());
+    return { id: `k${number}`, n: number, title: quoted(name), level, ...(page ? { page: Number(page) } : {}), see: see ? see.split(",").map(Number) : [], ...(week ? { week: Number(week) } : {}), lines: lines(inside.join("\n")) };
+  });
+  return { n, title, about, sections };
+}

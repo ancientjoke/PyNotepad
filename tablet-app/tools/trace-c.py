@@ -169,7 +169,7 @@ def small(s):
 
 def main():
     here = Path(__file__).parent.parent / "src" / "catalog"
-    order = "recursion swap walk copy structs heap list".split()
+    order = "recursion swap walk copy structs heap list tree".split()
     found = [trace(here / "traces" / f"{n}.c") for n in order]
     # Addresses are only compared with each other: short numbers are enough
     text = json.dumps(found)

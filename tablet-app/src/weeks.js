@@ -6,8 +6,9 @@ import { contents, jump, notes } from "./lesson.js";
 import { settings } from "./settings.js";
 import { button, h, iconButton } from "./ui.js";
 import { icon } from "./icons.js";
+import { bookChips, bookRows } from "./cbook.js";
 
-const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3", {}, name), extra);
+export const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3", {}, name), extra);
 const span = ([a, b]) => (a === b ? `${a}` : `${a}\u2013${b}`);
 /** Which weeks there is something for: those of the pack and those of uploads. */
 export const weeksWith = (pack, docs, deep = []) => [...new Set([...(pack?.weeks || []).map((w) => w.n), ...deep.flatMap((c) => c.week || []), ...docs.flatMap((d) => (d.file ? [] : d.weeks || []))])].sort((a, b) => a - b);
@@ -16,7 +17,7 @@ const chapterRow = (use, chapter) => button([chapter.q ? h("span", { class: "num
 const entryButton = (use, entry) => button([h("span", { class: "number" }, `p. ${entry.page}`), h("span", { class: "text" }, rich(entry.text, 14.5))], () => use.file(entry.file, entry.at), { class: "book-row", "aria-label": `Workbook page ${entry.page}` });
 const bookSection = (use, section) => h("div", { class: "book-section" }, h("h4", {}, `${section.n} ${section.name}`), h("div", { class: "book-rows" }, section.entries.map((e) => entryButton(use, e))));
 /** Chapters that explain the course in depth, with a tick for those that were read. */
-const readKey = (use, chapter) => `${use.course} ${chapter.id}`;
+export const readKey = (use, chapter) => `${use.course} ${chapter.id}`;
 const deepRow = (use, chapter) => button([h("span", { class: "number" }, String(chapter.number)), h("span", { class: "text" }, chapter.title, chapter.n && h("small", {}, ` ${chapter.n}, p. ${chapter.from}\u2013${chapter.to}`)), settings.read?.[readKey(use, chapter)] ? h("span", { class: "tick", "aria-label": "Read" }, "\u2713") : null, icon("next")], () => use.chapter(chapter.id), { class: "chapter-row", "aria-label": `${chapter.number}. ${chapter.title}` });
 /** The part of a page that lists them, or nothing. */
 export const deepParts = (use, list) => (list.length ? [["In depth", h("section", { class: "deep" }, heading("Explained in depth", h("span", { class: "info" }, `${list.filter((c) => settings.read?.[readKey(use, c)]).length} of ${list.length} read`)), h("div", {}, list.flatMap((c) => [c.part && list.length > 12 && h("h4", {}, c.part), deepRow(use, c)])))]] : []);
@@ -28,7 +29,7 @@ export const taskParts = (use, topic) => {
   return list.length ? [["Solved questions", h("section", { class: "solved" }, heading("Questions with full solutions", h("span", { class: "info" }, String(list.length))), h("div", {}, list.map(({ chapter, at, task }) => button([h("span", { class: "text" }, h("small", { class: "from" }, chapter.short || `Chapter ${chapter.number}`), rich(task.title, 15)), task.marks ? h("small", {}, `${task.marks} marks`) : null, icon("next")], () => use.chapter(chapter.id, { at }), { class: "chapter-row" }))))]] : [];
 };
 /** A question whose solution opens with a tap. */
-function taskBox(line, chapter, use, put) {
+export function taskBox(line, chapter, use, put) {
   const name = `${chapter.short ? `${chapter.short}, ` : ""}${line.title}`, see = line.see !== chapter.number && use.deep.find((c) => c.number === line.see), work = h("div", { class: "work" });
   let open = false;
   const set = (to) => { open = to; if (open && !work.firstChild) work.append(...notes(line.work, use)); work.hidden = !open; more.textContent = open ? "Hide the Solution" : "Full Solution"; more.setAttribute("aria-expanded", String(open)); }, more = button("", () => { set(!open); if (!open) jump(element); }, { class: "main" });
@@ -52,6 +53,8 @@ export function weekPage(use, n) {
   if (lectures.length) part("Lectures", "Lectures", lectures.map((f) => { const pages = f.book.filter(Boolean); return h("div", { class: "lecture" }, h("div", { class: "cat-heading" }, h("h4", {}, f.title, h("small", {}, ` ${f.date}, workbook pages ${span([pages[0], pages[pages.length - 1]])}`)), button([icon("book"), "Open"], () => use.file(f.id, 0), { class: "chip", "aria-label": `Open ${f.title}` })), pack.book.filter((s) => s.entries.some((e) => e.file === f.id)).map((s) => bookSection(use, { ...s, entries: s.entries.filter((e) => e.file === f.id) }))); }));
   const deep = deepParts(use, use.deep.filter((c) => c.week === n));
   for (const [short, element] of deep) { parts.push([short, element]); body.append(element); }
+  const inBook = bookRows(use, (s) => s.week === n);
+  if (inBook.length) part("In the C book", "C book", h("div", {}, inBook));
   const groups = [...new Set(files.filter((f) => f.part === "tutorial" && f.group).map((f) => f.group))];
   if (groups.length) part("Applied classes and problem sheets", "Classes", groups.map((group) => h("div", { class: "class-group" }, h("div", { class: "cat-heading" }, h("h4", {}, group), h("span", { class: "row" }, files.filter((f) => f.group === group).map((f) => button({ questions: "Questions", solutions: "Solutions", pages: "Course Pages" }[f.role], () => use.file(f.id, 0), { class: "chip", "aria-label": `${group}: ${f.role}` })))), h("div", {}, pack.chapters.filter((c) => c.sheet === group).map((c) => chapterRow(use, c))))));
   const guides = chapters.filter((c) => !c.sheet);
@@ -96,14 +99,15 @@ export function chapterPage(use, id, lines) {
     h("p", { class: "info" }, (deep ? [chapter.n && `Workbook ${chapter.n}`, chapter.from && `pages ${chapter.from}\u2013${chapter.to}`, chapter.week ? `Week ${chapter.week}` : chapter.topic === undefined ? "The exam" : "Later in the course", tasks.length > 0 && `${tasks.length} questions with full solutions`] : [chapter.sheet, guide.title, `Week ${chapter.week}`]).filter(Boolean).join(" \u00b7 ")),
     h("div", { class: "detail-actions" }, button("On the Page", () => put(lines, title), {}), tasks.length > 0 && everySolution(), paper && button("Open the Paper", () => use.file(paper.id, 0)), guide && button("Open the PDF", () => use.file(guide.id, chapter.page)), place(chapter.from) && button("Open the Workbook", () => { const to = place(chapter.from); use.file(to.file.id, to.at); }), chapter.sheet && pack.files.filter((f) => f.group === chapter.sheet && f.role === "questions").map((f) => button("Questions", () => use.file(f.id, 0)))),
     names.length > 2 && contents(names), body,
+    deep && bookChips(use, chapter.number),
     done && h("div", { class: "detail-actions" }, done),
     h("div", { class: "nears" }, near(-1, "Previous Chapter") || h("i"), near(1, "Next Chapter") || h("i")));
 }
 
 /** What the pack has about a topic, for the page of the topic: [[short name, element] ...] */
 export function topicParts(use, index) {
-  const { pack } = use;
-  if (!pack) return [];
+  const { pack } = use, inBook = bookRows(use, (s) => use.deep.find((c) => c.number === s.see[0])?.topic === index);
+  if (!pack) return inBook.length ? [["C book", h("section", {}, heading("In the C book"), h("div", {}, inBook))]] : [];
   const book = pack.book.filter((s) => s.topic === index), chapters = pack.chapters.filter((c) => c.topic === index);
   return [
     book.length && ["Lectures", h("section", {}, heading("In the lectures"), book.map((s) => bookSection(use, s)))],

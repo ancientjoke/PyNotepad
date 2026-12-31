@@ -1071,3 +1071,7 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .card .progress .done { background: #2e9e44; }
 .card .progress .again { background: #f77f00; }
 [data-theme=dark] .c-text { color: #6fce83; } [data-theme=dark] .c-pre { color: #d58cf0; } [data-theme=dark] .c-number { color: #ff9f45; } [data-theme=dark] .c-word { color: #a896ff; } [data-theme=dark] .c-type { color: #45c3d1; } [data-theme=dark] .c-call { color: #6ea8ff; }
+/* How much a section of the C book is needed */
+.level { flex: none; font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 3px; color: var(--soft); border: 1px solid var(--line); }
+.level.core { color: var(--accent); border-color: currentColor; }
+.chapter-row .level { margin-left: auto; }

@@ -513,6 +513,9 @@ for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^
 /** The same for CSSE2310: "c9pointer" is a picture of chapter 9, which is about topic 1. */
 const C_CHAPTERS = [2, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 3, 1, 2, 2, 1, 4, 0, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 10, 11];
 for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^c(\d+)[a-z]/)?.[1]; if (chapter) CSSE2310.topics[C_CHAPTERS[chapter - 1]].figs.unshift(id); }
+/** And the pictures of the guide to the C book. */
+CSSE2310.topics[1].figs.push(...ILLUSTRATIONS.map((f) => f.id).filter((id) => /^k(bits|stack|ungetch|qsort|arrays|decl|tree|hash|free)$/.test(id)));
+CSSE2310.topics[3].figs.push("kfile");
 
 /** In the order in which they are shown. */
 export const COURSES = ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"].map((id) => [...LIST, CSSE2310].find((c) => c.id === id));
