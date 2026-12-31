@@ -143,7 +143,7 @@ export class Library {
       entry("all", "All", live.length, 0, "all"), entry("favorites", "Favorites", live.filter((d) => d.fav).length, 0, "star"),
       live.some((d) => d.kind === "exam") && entry("exams", "Exams", live.filter((d) => d.kind === "exam").length, 0, "exam"),
       h("h3", {}, "Collections", button("+", () => this.newFolder(), { "aria-label": "New collection" })), ...folders,
-      h("span", { class: "space" }), entry("trash", "Trash", this.docs.filter((d) => d.deleted && !(d.exam && this.parent(d)?.deleted === d.deleted)).length, 0, "trash"),
+      h("span", { class: "space" }), h("div", { class: "side-foot" }, this.app.todo.note(), entry("trash", "Trash", this.docs.filter((d) => d.deleted && !(d.exam && this.parent(d)?.deleted === d.deleted)).length, 0, "trash")),
     ].filter(Boolean));
   }
 

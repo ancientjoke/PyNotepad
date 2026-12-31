@@ -186,6 +186,40 @@ class Shell {
         activity.runOnUiThread(() -> activity.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Notepad+++", text)));
     }
 
+    /** What was copied in another app: {"text"} or {"data", "type"} for a picture, and "at" in milliseconds. */
+    @JavascriptInterface
+    public void readClipboard(String id) {
+        activity.runOnUiThread(() -> {
+            ClipData clip = activity.getSystemService(ClipboardManager.class).getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) { reply(id, true, "{}"); return; }
+            ClipData.Item item = clip.getItemAt(0);
+            long at = clip.getDescription().getTimestamp();
+            worker.execute(() -> {
+                try {
+                    JSONObject out = new JSONObject().put("at", at);
+                    String type = item.getUri() == null ? null : activity.getContentResolver().getType(item.getUri());
+                    if (type != null && type.startsWith("image/")) {
+                        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                        try (java.io.InputStream in = activity.getContentResolver().openInputStream(item.getUri())) {
+                            byte[] part = new byte[65536];
+                            for (int n; in != null && (n = in.read(part)) > 0; ) {
+                                bytes.write(part, 0, n);
+                                if (bytes.size() > 30_000_000) throw new IOException("The picture is too large");
+                            }
+                        }
+                        out.put("type", type).put("data", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+                    } else {
+                        CharSequence text = item.coerceToText(activity);
+                        out.put("text", text == null ? "" : text.toString());
+                    }
+                    reply(id, true, out.toString());
+                } catch (Exception e) {
+                    reply(id, false, String.valueOf(e.getMessage()));
+                }
+            });
+        });
+    }
+
     @JavascriptInterface
     public void setLight(boolean light) {
         activity.runOnUiThread(() -> activity.setLight(light));

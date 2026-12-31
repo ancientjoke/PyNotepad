@@ -9,6 +9,7 @@ import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from "
 import { Atlas } from "./atlas.js";
 import { Doc } from "./doc.js";
 import { loadElements, saveElements } from "./elements.js";
+import { empty, merged } from "./tasks.js";
 import { placeIn, shapeOf, traceFigure } from "./figures.js";
 import { grow, uid } from "./geometry.js";
 import { opacityOf, round, trace } from "./ink.js";
@@ -441,6 +442,8 @@ export async function writeBackup(writer, progress) {
   }
   const elements = await store.content("elements");
   if (elements) add("elements.json", strToU8(JSON.stringify(elements, compact)), true);
+  const todo = await store.content("todo");
+  if (todo) add("todo.json", strToU8(JSON.stringify({ days: todo.days, weekly: todo.weekly }, compact)), true);
   add("files.json", strToU8(JSON.stringify(Object.fromEntries(files))), true);
   zip.end();
   if (failed) throw failed;
@@ -464,6 +467,7 @@ export async function readBackup(blob) {
     const mine = await loadElements(), known = new Set(mine.map((e) => e.id));
     await saveElements([...mine, ...json("elements.json").list.filter((e) => !known.has(e.id))]);
   }
+  if (parts["todo.json"]) await store.saveContent("todo", { pages: [], items: [], ...merged((await store.content("todo")) || empty(), json("todo.json")) });
   let count = 0;
   for (const name of Object.keys(parts).filter((n) => n.startsWith("documents/"))) {
     const { meta, content } = json(name);

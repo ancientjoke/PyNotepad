@@ -77,6 +77,21 @@ export function copyText(text) {
   else navigator.clipboard?.writeText(text).catch(() => {});
 }
 
+/** What was copied in other apps: { text } or { file }, with the time if it is known, or null. */
+export async function readClipboard() {
+  if (native?.readClipboard) {
+    const { text, data, type, at } = JSON.parse(await ask("readClipboard"));
+    if (data) return { file: new File([await (await fetch(`data:${type};base64,${data}`)).blob()], "Picture", { type }), at };
+    return text ? { text, at } : null;
+  }
+  for (const item of (await navigator.clipboard?.read?.().catch(() => [])) || []) {
+    const type = item.types.find((t) => t.startsWith("image/"));
+    if (type) return { file: new File([await item.getType(type)], "Picture", { type }) };
+  }
+  const text = await navigator.clipboard?.readText?.().catch(() => "");
+  return text ? { text } : null;
+}
+
 export async function shareText(title, text) {
   if (native) native.shareText(title, text);
   else if (navigator.share) await navigator.share({ title, text }).catch(() => {});

@@ -28,6 +28,7 @@ import { barOf, insets, place } from "./layout.js";
 import { chooseTools, orderedTools, TOOLS } from "./toolchoice.js";
 import { icon } from "./icons.js";
 import { closeWindow, isOpen, toggleWindow } from "./windows.js";
+import { closeWheel, quickMenu } from "./quick.js";
 import { BLACK, GROUNDS, drawItem, drawPage, drawScene, HEADER, OPEN, shown, textHeight } from "./render.js";
 import { canRecognize, copyText, languageReady, openWeb, penPointer, shareText } from "./shell.js";
 import { onSetting, settings } from "./settings.js";
@@ -49,7 +50,8 @@ const INK = ["#1e1e1e", "#1e66f5", "#d62828", "#2e9e44", "#f77f00", "#7c3aed", "
 const MARKERS = ["#ffe600", "#a5f28f", "#8fd8ff", "#ffb3d1", "#ffc078", "#d5b8ff"];
 const COVERS = ["#f2a65a", "#8ab6d6", "#9ccc9c", "#d9a5c7", "#c9ccd1", "#1e1e1e"];
 const NOTES = ["#fff2a8", "#ffd6d6", "#d7f5d0", "#cfe8ff", "#e9dcff", "#ffffff"];
-let clipboard = []; // items that were copied, for all documents
+let clipboard = [], copiedAt = 0; // items that were copied, for all documents, and when
+const copied = (items) => { copiedAt = Date.now(); return items; };
 
 const SHORT = [[/\s*\(.*\)/, ""], [/ gate/, ""], [/, (\d) inputs?/, " $1"], [/^Operational amplifier with supply/, "Op-amp, supply"], [/^Operational amplifier/, "Op-amp"], [/^Transistor /, ""], [/^MOSFET, (.).*/, "MOSFET $1"], [/ source/, " src"], [/^Multiplexer (\d) to 1/, "MUX $1:1"], [/^Demultiplexer 1 to (\d)/, "DEMUX 1:$1"], [/^Decoder (\d) to (\d)/, "Decoder $1:$2"], [/flip-flop with set and reset/, "FF, set/reset"], [/flip-flop/, "FF"], [/^Dependent voltage/, "Dep. V"], [/^Dependent current/, "Dep. I"], [/^Karnaugh map, (\d) variables/, "K-map $1"], [/^Truth table, (\d) inputs/, "Table $1"]];
 /** Names that fit below a small picture. */
@@ -141,8 +143,15 @@ export class Workspace {
     pane.editor = new Editor(host, (id, ready) => this.app.linked(id, ready), {
       change: () => { if (pane === this.active) this.changed(); },
       follow: (link) => this.follow(link),
-      overlays: () => [...this.root.querySelectorAll(".roof, .exam-panel, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
+      overlays: () => [...this.root.querySelectorAll(".roof, .exam-panel, .float:not(.toolbar.vertical), .toolbar.vertical > *, .dock, .exam, .selection, .versions, .window, .pages, .wheel")].filter((e) => e.offsetParent !== null || e.getClientRects().length).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0),
       convert: (stroke) => this.convertLine(pane.editor, stroke),
+      quick: (x, y) => {
+        if (!settings.quick) return false;
+        const box = pane.host.getBoundingClientRect();
+        this.activate(pane);
+        quickMenu(this, pane.editor, { x: box.left + x, y: box.top + y }, { x, y }, { items: clipboard, time: copiedAt });
+        return true;
+      },
       view: () => { this.placeScrub(pane); if (side && pane.editor) page.textContent = pane.editor.doc?.isBoard ? "" : `${pane.editor.currentPage + 1} / ${pane.editor.doc.pages.length}`; if (pane === this.active) { this.showPosition(); this.tryout.place(); this.placeSelectionBar(); this.placeNexts(); this.showMap(); } },
       selection: (moving) => { this.showSelection(moving); if (pane === this.active) this.showNexts(moving === true); },
       label: (item) => this.labelOf(pane.editor, item),
@@ -190,6 +199,7 @@ export class Workspace {
   }
 
   closeAll() {
+    closeWheel();
     closeWindow("calculator");
     closeWindow("figures");
     this.setCalm(false);
@@ -604,8 +614,17 @@ export class Workspace {
     popover(anchor, (close) => Object.entries(PENS).map(([k, label]) => button([this.sample({ ...settings.pen, k, w: 3.2 }, 110), h("span", { class: "text" }, label)], () => { close(); settings.pen = { ...settings.pen, k }; }, { class: settings.pen.k === k ? "entry on" : "entry", "aria-label": label })));
   }
 
+  /** How a color of the pen looks on the paper. */
+  inkLook(color) {
+    return shown(color, { dark: settings.darkPages });
+  }
+
   /** Everything that changes how the pen draws, with a line that shows the result. */
-  penOptions(anchor) {
+  penOptions(anchor, kind = "pen") {
+    if (kind === "marker") return popover(anchor, () => {
+      const set = (values) => { settings.marker = { ...settings.marker, ...values }; }, check = (label, on, change) => h("label", { class: "tick" }, h("input", { type: "checkbox", checked: on, onchange: (e) => change(e.target.checked) }), label);
+      return [slider("Width", settings.marker.w, 2, 40, 1, (w) => set({ w })), check("Always straight", settings.marker.straight, (straight) => set({ straight })), check("Round tip", settings.marker.tip === "round", (on) => set({ tip: on ? "round" : "flat" })), check("Follow the text of PDFs", settings.snapMarker, (on) => { settings.snapMarker = on; })];
+    });
     popover(anchor, () => {
       const shownLine = h("div", { class: "preview" }), draw = () => shownLine.replaceChildren(this.sample(settings.pen, 270, 56)), set = (values) => { settings.pen = { ...settings.pen, ...values }; draw(); };
       const check = (key, label) => h("label", { class: "tick" }, h("input", { type: "checkbox", checked: settings[key], onchange: (e) => { settings[key] = e.target.checked; } }), label);
@@ -896,7 +915,7 @@ export class Workspace {
     dialog("Gestures", h("div", { class: "results" }, h("table", {},
       row("Tap with two fingers", "Undo"), row("Tap with three fingers", "Redo"), row("Hold the pen still at the end of a line", "Clean line, circle, rectangle or triangle"), row("Scribble over writing", "Delete it"),
       row("Button on the pen", "Lasso while it is pressed"), row("Other end of the pen", "Eraser"), row("Tap the active tool again", "Hide or show its options"), row("Tap a cover", "Look below it"),
-      row("Tap twice next to writing", "Whole page or whiteboard"), row("Touch and hold a card, page or favorite pen", "More options"), row("Tap the page number or zoom", "Zoom menu"))), [["Close", true]], "wide");
+      row("Tap twice on an empty place", settings.quick ? "Menu with photo, file, paste, pen wheel and more" : "Whole page or whiteboard"), row("Touch and hold a card, page or favorite pen", "More options"), row("Tap the page number or zoom", "Zoom menu"))), [["Close", true]], "wide");
   }
 
   // Links -----------------------------------------------------------------------------------------
@@ -1392,6 +1411,12 @@ export class Workspace {
     if (files.length) await this.insertFiles(files);
   }
 
+  /** Text from another app, as typed text. */
+  insertText(text) {
+    const item = { id: uid(), t: "text", text: text.trim().slice(0, 20000), size: settings.text.size, c: settings.text.c, x: 0, y: 0, w: text.length > 40 ? 460 : 260, h: 24 };
+    if (item.text) this.editor.insert([{ ...item, h: textHeight(item) }]);
+  }
+
   /** Files from the tablet: pictures go in directly, for PDFs one chooses what to take. */
   async insertFiles(files) {
     for (const file of files.filter((f) => /\.svg$/i.test(f.name) || /svg/.test(f.type))) {
@@ -1400,7 +1425,8 @@ export class Workspace {
     for (const file of files.filter((f) => /\.nebo\w*$/i.test(f.name))) await this.insertNebo(file);
     files = files.filter((f) => !/\.(svg|nebo\w*)$/i.test(f.name) && !/svg/.test(f.type));
     const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name)), pictures = files.filter((f) => f.type.startsWith("image/"));
-    const items = [];
+    const items = [], unknown = files.filter((f) => !pdfs.includes(f) && !pictures.includes(f));
+    if (unknown.length) toast(`"${unknown[0].name}" cannot be shown on a page. Save it as a PDF first.`);
     for (const file of pictures) {
       try {
         items.push({ ...(await importImage(file)), x: items.length * 24, y: items.length * 24 });
@@ -1505,8 +1531,8 @@ export class Workspace {
     const rect = new DOMRect(area.left + x, area.top + y, box.w * s, box.h * s);
     const cut = (notes) => cutOut(doc, page, box, { notes, source: doc.meta.id });
     menu({ getBoundingClientRect: () => rect }, [
-      { icon: "snip", label: "Copy", action: async () => { clipboard = await cut(true); toast("Copied. Paste it with Insert."); } },
-      page.pdf && { icon: "pdf", label: "Copy without my notes", action: async () => { clipboard = await cut(false); toast("Copied. Paste it with Insert."); } },
+      { icon: "snip", label: "Copy", action: async () => { clipboard = copied(await cut(true)); toast("Copied. Paste it with Insert."); } },
+      page.pdf && { icon: "pdf", label: "Copy without my notes", action: async () => { clipboard = copied(await cut(false)); toast("Copied. Paste it with Insert."); } },
       page.pdf && { icon: "text", label: "Copy its text", action: async () => { const text = await pdfText({ ...page.pdf, crop: box }); if (text) copyText(text); toast(text ? "Text copied." : "There is no text here."); } },
       this.panes.length > 1 && { icon: "split", label: "Put into the note beside", action: async () => { const items = await cut(true), other = this.panes.find((p) => p.editor !== editor); this.activate(other); other.editor.insert(items); } },
       { icon: "board", label: "Put on a whiteboard...", action: async () => this.app.sendToBoard(await cut(true)) },
@@ -1770,8 +1796,8 @@ export class Workspace {
       sound && button("Play", () => playing(this.doc.audio.find((s) => s.id === sound.a[0]), sound.a[1])),
       only && ["clip", "image"].includes(only.t) && button("Crop", () => this.crop(only)),
       items.some((i) => i.c) && button("Color", (e) => popover(e.currentTarget, (close) => palette(only?.t === "note" ? only.f : items.find((i) => i.c).c, (c) => { editor.recolor(c); close(); }))),
-      button("Copy", () => { clipboard = items; toast("Copied. Paste it with Insert."); }),
-      button("Cut", () => { clipboard = items; editor.deleteSelection(); }),
+      button("Copy", () => { clipboard = copied(items); toast("Copied. Paste it with Insert."); }),
+      button("Cut", () => { clipboard = copied(items); editor.deleteSelection(); }),
       !items.some((i) => i.g || i.t === "tape") && button("Versions", () => this.startVersions(items)),
       button("Duplicate", () => editor.duplicate()),
       iconButton("more", "More for Selection", (e) => menu(e.currentTarget, [
@@ -1898,7 +1924,7 @@ export class Workspace {
     const actions = control ? {
       ...Object.fromEntries([["tab", event.shiftKey ? -1 : 1], ["pagedown", 1], ["pageup", -1]].map(([k, step]) => [k, () => { const next = beside(doc.meta.id, step); if (next) this.app.switchTo(next); }])),
       z: () => (event.shiftKey ? doc.redo() : doc.undo()), y: () => doc.redo(), d: () => editor.duplicate(), f: () => this.find(this.top),
-      c: () => { clipboard = editor.selected(); }, x: () => { clipboard = editor.selected(); editor.deleteSelection(); },
+      c: () => { clipboard = copied(editor.selected()); }, x: () => { clipboard = copied(editor.selected()); editor.deleteSelection(); },
       v: () => clipboard.length && editor.insert(clipboard), a: () => this.selectAll(),
     } : {
       delete: () => editor.deleteSelection(), backspace: () => editor.deleteSelection(), escape: () => editor.select([]),

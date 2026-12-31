@@ -17,6 +17,8 @@ import { Library } from "./library.js";
 import { borrowPdf, inspectPdf, isNight, pdfText, previewPdf } from "./pdf.js";
 import { BLACK, drawPage, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
+import { closeWheel, wheelOpen } from "./quick.js";
+import { Todo } from "./todo.js";
 import { canRecognize, canStayAwake, keepAwake, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
 import { askText, button, closeTop, dialog, h, pickFiles, segments, toast } from "./ui.js";
@@ -35,6 +37,7 @@ class App {
   constructor() {
     this.open_ = new Map(); // id -> { doc, busy, saving, reading } of loaded documents
     this.loading = new Map();
+    this.todo = new Todo(this);
     this.library = new Library(this);
     this.workspace = new Workspace(this);
     document.body.append(this.library.root, this.workspace.root);
@@ -42,7 +45,7 @@ class App {
 
   async start() {
     navigator.storage?.persist?.().catch(() => {});
-    document.addEventListener("visibilitychange", () => { if (document.hidden) { this.rememberPlace(); this.saveAll(); } });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) { this.rememberPlace(); this.saveAll(); } else this.todo.newDay(); });
     window.addEventListener("pagehide", () => { this.rememberPlace(); this.saveAll(); });
     this.dress();
     onSetting((key) => ["motion", "theme", "darkPages"].includes(key) && this.dress());
@@ -50,6 +53,7 @@ class App {
     window.nppBack = () => this.back();
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
+    await this.todo.load();
     await this.library.refresh();
     const { session } = settings; // before anything is opened
     await this.takeIncoming();
@@ -413,6 +417,7 @@ class App {
       } else return false;
       return true;
     }
+    if (wheelOpen()) return closeWheel();
     if (workspace.root.classList.contains("calm")) {
       workspace.setCalm(false);
       return true;
@@ -888,8 +893,13 @@ class App {
     if (await writer.finish(how)) toast(how === "save" ? "Saved." : "Ready.");
   }
 
+  openTodo() {
+    this.todo.open();
+  }
+
   async backup() {
     await this.saveAll();
+    await this.todo.saved;
     const writer = new FileWriter(`Notepad+++ backup ${new Date().toISOString().slice(0, 10)}.zip`, "application/zip");
     try {
       await writeBackup(writer, (n, all) => toast(`Backing up ${n} of ${all}...`));
@@ -906,7 +916,9 @@ class App {
   async restore(file) {
     try {
       await this.saveAll();
+      await this.todo.saved;
       const { count, folders } = await readBackup(file);
+      await this.todo.load();
       settings.folders = [...new Set([...(settings.folders || []), ...folders])];
       await this.library.refresh();
       toast(count === 1 ? "1 document restored." : `${count} documents restored.`);
@@ -980,7 +992,8 @@ class App {
       nativePen.there && check("directInk", "Fastest pen (Android draws the line itself)"), check("ahead", "Draw slightly ahead of the pen (less delay)"),
       select("side", "Favorite pens:", [["left", "On the left"], ["right", "On the right"]]),
       select("finger", "Draw with a finger:", [["auto", "Until I use a pen"], ["on", "Always"], ["off", "Never"]]),
-      check("scratch", "Scribble over something to delete it"),
+      check("scratch", "Scribble over something to delete it"), check("quick", "Tap twice on an empty place for a menu (photo, file, paste, pen wheel)"),
+      h("h3", {}, "To-do list"), check("todo", "Show the note on the home screen"), check("todoCarry", "What was not done moves on to today by itself"),
       h("h3", {}, "Open notes"), check("resume", "After a break, go on where I was"), canStayAwake && check("awake", "Keep the screen on while a note is open"),
       check("endless", "Always keep an empty page at the end of a notebook"), canRecognize() && check("preview", "Show my handwriting as text while I write"),
       canRecognize() ? select("language", "Language of my handwriting:", known) : h("p", { class: "info" }, "Handwriting recognition is not available here."),

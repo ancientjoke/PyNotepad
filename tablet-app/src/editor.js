@@ -524,8 +524,15 @@ export class Editor {
       const style = this.penStyle(), text = JSON.stringify(style);
       Editor.told = style.on ? this : Editor.told === this ? null : Editor.told;
       if (text !== Editor.said) nativePen.style(style);
+      Editor.holes = style.holes || [];
       Editor.said = text;
     }, 30);
+  }
+
+  /** Android does not draw where something lies on the page, such as beside the round wheel. */
+  inHole({ clientX, clientY }) {
+    const k = window.devicePixelRatio || 1;
+    return Editor.holes.some(([left, top, right, bottom]) => clientX * k >= left && clientX * k < right && clientY * k >= top && clientY * k < bottom);
   }
 
   penStyle() {
@@ -592,6 +599,7 @@ export class Editor {
     if (!this.doc || event.target.closest?.(event.pointerType === "pen" ? OVER_PEN : OVER)) return;
     if (event.pointerType === "pen" && event.target.closest?.(".guide")) this.onGuide = event.target.closest("button");
     this.hideCursor();
+    this.landing = null;
     event.preventDefault();
     cancelAnimationFrame(this.gliding);
     this.goal = null;
@@ -877,7 +885,7 @@ export class Editor {
     const style = settings[tool], paper = this.doc.pages.find((p) => p.id === place.page);
     if (tool === "marker" && paper?.pdf) knownLines(paper.pdf); // looked up while the line is drawn
     const builder = new StrokeBuilder(tool, style.c, style.w, { ...(style.k ? { k: style.k } : {}), ...(style.o < 1 ? { o: style.o } : {}), ...(style.tip === "round" ? { tip: "round" } : {}), ...(place.page ? { p: place.page } : {}) }, settings.calm);
-    this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), fixed: 0, dark: this.darkAt(place.page, place.x, place.y), native: (tool === "pen" || (tool === "marker" && !settings.marker.straight)) && event.pointerType === "pen" && Editor.told === this && nativePen.there };
+    this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), fixed: 0, dark: this.darkAt(place.page, place.x, place.y), native: (tool === "pen" || (tool === "marker" && !settings.marker.straight)) && event.pointerType === "pen" && Editor.told === this && nativePen.there && !this.inHole(event) };
     this.clearLive();
     this.addSamples([event]);
   }
@@ -1039,13 +1047,32 @@ export class Editor {
     return true;
   }
 
+  /**
+   * Two quick touches at an empty place are no dots, but a question for the menu. Next to writing
+   * they stay what they are: a colon, or the dots of an umlaut.
+   */
+  dottedTwice(action, x, y) {
+    const first = this.dotted, item = first && this.doc.items[this.doc.items.length - 1];
+    this.dotted = null;
+    if (!settings.quick || action.held || distance(...action.from, x, y) > 6 || performance.now() - action.begun > 280) return false;
+    if (!first || item?.id !== first.id || action.begun - first.time > 340 || distance(first.x, first.y, x, y) > 18) { this.short = true; return false; }
+    const room = 34 / this.view.scale, { x: px, y: py } = this.place(x, y, action.page);
+    if (this.doc.atlas.near(action.page, { x: px - room, y: py - room, w: 2 * room, h: 2 * room }).some((i) => i.id !== first.id && intersects(boundsOf(i), { x: px - room, y: py - room, w: 2 * room, h: 2 * room }))) return false;
+    this.clearLive();
+    this.doc.undo();
+    this.doc.redoStack = first.redo; // as if the dot had never been there
+    this.doc.changed({ history: true });
+    return this.events.quick?.(x, y) !== false;
+  }
+
   finishStroke(action, x, y) {
+    this.short = false;
     if (action.held) {
       this.clearLive();
       this.commit(action.held);
       return;
     }
-    if (this.tapWithPen(action, x, y)) { if (action.native) nativePen.done(); return; }
+    if (this.tapWithPen(action, x, y) || this.dottedTwice(action, x, y)) { if (action.native) nativePen.done(); return; }
     if (action.native) requestAnimationFrame(() => nativePen.done()); // after the line is painted here
     const place = this.place(x, y, action.page);
     let stroke = action.builder.finish(place.x, place.y);
@@ -1059,7 +1086,9 @@ export class Editor {
         return;
       }
     }
+    const redo = this.doc.redoStack;
     this.commit(stroke);
+    if (this.short) this.dotted = { redo, id: this.doc.items[this.doc.items.length - 1]?.id, time: performance.now(), x, y };
   }
 
   commit(drawn) {
@@ -1857,7 +1886,16 @@ export class Editor {
       if (item) this.select(this.selection.has(item.id) ? [...this.selection].filter((i) => i !== item.id) : [...this.selection, item.id]);
     } else if (this.tool === "lasso" || ["pdf", "image", "clip", "plot"].includes(item?.t)) this.select(item ? [item.id] : []);
     else if (this.selection.size) this.select([]);
-    if (!item && again && !settings.lockZoom) this.glide(this.zoomedOut());
+    if (!item && again) {
+      this.tapped = null; // a third touch begins anew
+      if (!this.events.quick?.(x, y) && !settings.lockZoom) this.glide(this.zoomedOut());
+    }
+  }
+
+  /** What is inserted next comes to this place on the screen, unless one touches the page before. */
+  landAt({ x, y }) {
+    const [wx, wy] = this.toWorld(x, y);
+    this.landing = [wx, wy];
   }
 
   /** Tapping twice switches between the whole width and a closer look. */
@@ -2060,8 +2098,8 @@ export class Editor {
   insert(items) {
     let box = null;
     for (const item of items) box = union(box, boundsOf(item));
-    let [cx, cy] = this.toWorld(this.width / 2, this.height / 2);
-    if (this.doc.isBoard) {
+    let [cx, cy] = this.landing || this.toWorld(this.width / 2, this.height / 2);
+    if (this.doc.isBoard && !this.landing) {
       const spot = { x: cx - box.w / 2, y: cy - box.h / 2, w: box.w, h: box.h }, all = this.doc.extent();
       if (all && this.doc.items.some((i) => intersects(boundsOf(i), spot))) cx = all.x + all.w + 60 + box.w / 2;
     }
@@ -2083,6 +2121,7 @@ export class Editor {
       const { p, g, ...rest } = { ...moved(item, dx, dy), id: uid() };
       return page ? { ...rest, p: page.id } : rest;
     });
+    this.landing = null;
     this.join(next) || this.doc.add(next);
     this.setTool("lasso");
     this.select(next.map((i) => i.id));

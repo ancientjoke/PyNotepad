@@ -22,9 +22,17 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - The second row of the toolbar has the options of the tool. The arrow hides it, the eye hides everything but the page.
 - With *Hold still for a clean shape* switched on, holding the pen at the end of a line, circle, triangle or rectangle cleans it up.
 - Scribble over writing, typed text or a part to delete it: a zigzag along a word or back and forth, in any direction. Tap with two fingers to undo, with three to redo.
+- Tap twice on an empty place, with the pen or a finger, for a menu right there: *Photo*, *Camera*, *File*, *Paste*, *Pen* and *More* (text, sticky note, eraser, lasso, shapes, covers, formula, table, graph, calculator, catalogue, undo and others). What you insert lands where you tapped. *Paste* takes what you copied last, here or in another app. Two dots close to writing stay dots. *Settings > Tap twice on an empty place for a menu* switches it off; then two taps with a finger show the whole page.
+- *Pen* in that menu opens the pen wheel: six colours, pen, highlighter and pencil, three widths, opacity, clean shapes and all pen options; for the highlighter also a round tip and straight lines. It stays open while you write. Drag it by its middle, tap the middle to close it. Hold a colour to choose another one for its place, hold a pen to put another kind there.
 - *Lasso Select*: draw around things, what will be selected lights up while you draw. *Add More* takes several places one after the other.
 - Marker (with a straight mode), two kinds of eraser, shapes, axes, typed text, checklists, sticky notes, a pointer for presenting.
 - Paper: lined, narrow, grid, dots, blank, Cornell, music, week planner.
+
+**To-do list**
+- The yellow note at the bottom left of the home screen shows what is open today; tick it off right there. A tap opens a table with this week and the ones after it. On an upright screen each day is a row.
+- Write into a day with the pen, or type (*Type*, or tap an empty line). Each line has its own box to tick. After a full line, the small arrow beside the next one makes both one entry. A tap on the name of a day gives it more room.
+- Tap an entry with a finger, or hold the pen on it: move it to another day, repeat it every week, delete it. Scribbling over something deletes it, as everywhere.
+- What was not done can move on to today, once or by itself every day. The list is part of the backup.
 
 **Notes from Nebo**
 - In Nebo (now called MyScript Notes), export a board or notebook in the Nebo format (`.nebo`) and share it to Notepad+++. Or use *New > Notes from Nebo* here. The backup of the whole library (`.nebobackup`) works the same way; you choose which notes to take.
