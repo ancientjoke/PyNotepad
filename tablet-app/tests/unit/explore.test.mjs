@@ -30,7 +30,7 @@ test("every explorer draws and tells something, whatever the sliders say", async
       assert.ok(item.own.parts.length && !/NaN|undefined/.test(item.own.d) && item.own.d.length < 4e5, id);
     }
   }
-  for (const [id, l] of Object.entries(LESSONS)) if (l.explore) assert.ok(EXPLORERS[l.explore], id);
+  for (const [id, l] of Object.entries(LESSONS)) if (l.explore && l.explore !== "cmemory") assert.ok(EXPLORERS[l.explore], id);
 });
 
 test("the numbers behind the pictures", () => {

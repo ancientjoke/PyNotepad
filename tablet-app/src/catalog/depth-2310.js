@@ -4,7 +4,7 @@ const t = String.raw, x = (tex) => ({ tex }), fig = (id) => ({ fig: id }), table
 
 export const DEPTH_2310 = [
   { // Shell, commands, scripts
-    week: "1 and 4",
+    week: "1 and 5",
     parts: [
       ["What the shell does with a line", fig("ishellrun"), "The order explains many puzzles. Variables are replaced before the program starts, so the program sees only the result. If a variable is empty and has no quotes, the word is missing altogether:", code("dir=\"My Files\"", "rm $dir      # two words: My and Files", "rm \"$dir\"    # one word"), "Single quotes keep everything as it is, double quotes still replace $ and `...`."],
       ["Streams and redirection", "Every program starts with three open files. The shell connects them before the program runs; the program does not notice.", fig("iredir"), table(["Write", "Meaning"], ["cmd > f", "output into f, which is emptied first"], ["cmd >> f", "append"], ["cmd < f", "input from f"], ["cmd 2> f", "errors into f"], ["a | b", "output of a is input of b"], ["cmd > /dev/null 2>&1", "throw everything away"])],
@@ -35,7 +35,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Building and debugging C
-    week: "2, 4 and 8",
+    week: "1 to 4",
     parts: [
       ["Four steps", fig("gccsteps"), table(["Step", "Look at it with", "Typical message"], ["Preprocessor", "gcc -E", "No such file or directory"], ["Compiler", "gcc -S", "error: expected ';'"], ["Assembler", "gcc -c", ""], ["Linker", "gcc", "undefined reference to 'f'"])],
       ["Declaring and defining", "A declaration tells the compiler what something looks like, a definition creates it. A header has declarations, the .c file definitions. Exactly one definition in the whole program:", fig("ilinking"), code("/* stack.h */", "#ifndef STACK_H", "#define STACK_H", "void push(int value);", "int pop(void);", "#endif"), "static in front of a function hides it from other files: use it for everything that is not in the header."],
@@ -49,7 +49,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Files and system calls
-    week: "6",
+    week: "3 and 6",
     parts: [
       ["Two worlds", "The processor has two modes. In user mode a program may only calculate and use its own memory. Everything else needs the kernel: a system call saves the registers, switches the mode, checks the arguments, does the work, and comes back. That costs some 100 ns, so one should not do it for each byte.", table(["", "System calls", "C library"], ["Functions", "open, read, write, close", "fopen, fgets, fprintf, fclose"], ["Handle", "int descriptor", "FILE *"], ["Buffer", "none", "about 4 to 8 KB"], ["Good for", "pipes, sockets, exact control", "text, many small pieces"])],
       ["The way of a byte", fig("ibuffering"), "Consequence: a program that crashes loses what is still in the stdio buffer. Before fork() call fflush(), or both processes write the same buffer."],
@@ -64,7 +64,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Processes
-    week: "5",
+    week: "5 and 6",
     parts: [
       ["What a process is", "A running program with everything that belongs to it: memory, registers, open files, number (PID), parent, user, current directory. The kernel changes between processes many times a second (context switch): save registers, load others, change the page table.", fig("pstate")],
       ["fork()", "One call, two returns. The child gets a copy of the memory, but nothing is really copied until somebody writes:", fig("icow"), t`Draw the tree if there are several forks. Without an if, n calls make $2^n$ processes. In if (fork() && fork()) the child of the first call stops at once, since its result is 0.`],
@@ -79,7 +79,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Pipes and signals
-    week: "6",
+    week: "7",
     parts: [
       ["A pipe is a buffer in the kernel", "One end to write, one to read, bytes come out in the order in which they went in. It holds 64 KB on Linux.", table(["Situation", "What happens"], ["read, pipe empty, a writer exists", "waits"], ["read, pipe empty, no writer left", "returns 0: the end"], ["write, pipe full", "waits"], ["write, no reader left", "SIGPIPE, or EPIPE"])],
       ["The recipe", fig("ipipesteps"), "Rule: after dup2() close both original descriptors in the child; close both in the parent. Each forgotten write end means that somebody waits for an end that never comes."],
@@ -92,7 +92,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Threads and synchronisation
-    week: "7",
+    week: "8",
     parts: [
       ["Threads and processes", fig("ithreadmem"), table(["", "Process", "Thread"], ["Memory", "own", "shared"], ["Start", "fork(), slower", "pthread_create(), fast"], ["Wait for it", "waitpid()", "pthread_join()"], ["A crash", "only this one", "all of them"], ["Talking", "pipes, sockets", "variables with a mutex"]), code("pthread_t id;", "pthread_create(&id, NULL, work, &data);", "/* ... */", "void *result;", "pthread_join(id, &result);"), "The argument is a pointer. It must stay valid as long as the thread uses it."],
       ["Races", fig("iracetime"), "A race is a mistake even if the program works a million times. Every place where one thread writes and another one reads or writes the same data needs protection.", code("pthread_mutex_lock(&lock);", "count++;", "pthread_mutex_unlock(&lock);")],
@@ -107,7 +107,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Networks
-    week: "8 and 11",
+    week: "9",
     parts: [
       ["Layers", fig("ipathlayers"), "Each layer uses only the service of the one below, and does not care how it works. So HTTP runs over cable and radio alike. On each link the frame is made anew; the IP packet inside stays, except for its TTL."],
       ["Addresses and masks", fig("ipbits"), t`Work with the byte in which the border lies. Block size = 256 − mask byte. Networks begin at multiples of the block size.`, fig("isplitnet"), table(["Prefix", "Mask", "Addresses", "Computers"], ["/24", "255.255.255.0", "256", "254"], ["/25", "255.255.255.128", "128", "126"], ["/26", "255.255.255.192", "64", "62"], ["/27", "255.255.255.224", "32", "30"], ["/30", "255.255.255.252", "4", "2"])],
@@ -170,7 +170,7 @@ export const DEPTH_2310 = [
     ],
   },
   { // Secure and defensive programming
-    week: "9",
+    week: "13",
     parts: [
       ["Overflowing a buffer", fig("ioverflow"), "The attacker sends data that contains an address, or even code. Whoever controls the return address controls the program.", table(["Dangerous", "Better"], ["gets(s)", "fgets(s, size, stdin)"], ["strcpy(d, s)", "check strlen(s) < size first, or snprintf()"], ["sprintf(d, ...)", "snprintf(d, size, ...)"], ["scanf(\"%s\", s)", "scanf(\"%31s\", s) or fgets()"], ["system(cmd)", "fork() and execvp() with a list"])],
       ["Numbers that turn over", "int and size_t have an end. 200 000 · 30 000 does not fit into 32 bits: malloc() then gets a small number, and the loop writes far beyond it.", code("/* wrong if n is large */", "int *a = malloc(n * sizeof(int));", "", "/* right */", "if (n > SIZE_MAX / sizeof(int)) {", "    return NULL;", "}"), "Another trap: comparing int with size_t. −1 becomes the largest number there is."],

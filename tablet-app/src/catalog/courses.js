@@ -510,6 +510,9 @@ const CHAPTERS = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 6, 6, 6,
 /** The pictures of the past papers belong to the topics of their questions. */
 const EXAM = { m27contours: 2, m27circle: 6, m27tan: 0, m27family: 0, m28paths: 3, m28sections: 2, m28drop: 6, m28mountain: 6, m28astroid: 7 };
 for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^m(\d+)[a-z]/)?.[1]; if (chapter) math.topics[EXAM[id] ?? CHAPTERS[chapter - 1]].figs.unshift(id); }
+/** The same for CSSE2310: "c9pointer" is a picture of chapter 9, which is about topic 1. */
+const C_CHAPTERS = [2, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 3, 1, 2, 2, 1, 4, 0, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 10, 11];
+for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^c(\d+)[a-z]/)?.[1]; if (chapter) CSSE2310.topics[C_CHAPTERS[chapter - 1]].figs.unshift(id); }
 
 /** In the order in which they are shown. */
 export const COURSES = ["CSSE2010", "CSSE2310", "ELEC2300", "ELEC2400", "MATH1052"].map((id) => [...LIST, CSSE2310].find((c) => c.id === id));

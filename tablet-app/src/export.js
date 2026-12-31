@@ -116,6 +116,7 @@ class PdfPainter {
     const items = [...all.filter((i) => i.t !== "tape" && i.t !== "alt"), ...all.filter((i) => i.t === "tape" && !revealed.has(i.id))];
     this.font ??= await this.pdf.embedFont(StandardFonts.Helvetica);
     this.bold ??= await this.pdf.embedFont(StandardFonts.HelveticaBold);
+    this.mono ??= await this.pdf.embedFont(StandardFonts.Courier);
     page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrix));
     this.look = new Map();
     for (const item of items) await this.item(page, item);
@@ -175,22 +176,22 @@ class PdfPainter {
     if (!f) return [];
     trace(item, path);
     const ops = [setStrokingColor(colorOf(item.c)), setFillingColor(colorOf(item.c)), setLineWidth(item.w0 * (f.k || 1)), setLineCap(1), setLineJoin(1), ...(f.parts ? [] : [...path.ops, f.f ? fill() : stroke()])];
-    const at = placeIn(item, f), words = (f.t || []).map(([text, x, y, size, align, b, c]) => ({ text, place: at(x, y), size: size * at.scale, align: item.r || item.m ? "center" : align, b, c }));
+    const at = placeIn(item, f), words = (f.t || []).map(([text, x, y, size, align, b, c, mono]) => ({ text, place: at(x, y), size: size * at.scale, align: item.r || item.m ? "center" : align, b, c, mono }));
     for (const [c, width, d, filled, strength = 1] of f.parts || []) {
       const part = new PdfPath();
       traceFigure(item, d, part);
       ops.push(setStrokingColor(colorOf(c || item.c)), setFillingColor(colorOf(c || item.c)), setLineWidth(width * at.scale), ...(strength < 1 ? [pushGraphicsState(), this.transparency(page, strength)] : []), ...part.ops, filled ? fill() : stroke(), ...(strength < 1 ? [popGraphicsState()] : []));
     }
     if (item.cap) words.push(item.w >= item.h ? { text: item.cap, place: [item.x + item.w / 2, item.y - 9], size: 13, align: "center" } : { text: item.cap, place: [item.x + item.w + 4, item.y + item.h / 2], size: 13, align: "left" });
-    for (const { text, place: [x, y], size, align, b, c } of words) {
-      const w = widthOf({ text, size, b });
-      ops.push(...(await this.text(page, { t: "text", text, size, b, c: c || item.c, x: align === "center" ? x - w / 2 : align === "right" ? x - w : x, y: y - size * 0.6, w: w + 4 })));
+    for (const { text, place: [x, y], size, align, b, c, mono } of words) {
+      const w = widthOf({ text, size, b, mono });
+      ops.push(...(await this.text(page, { t: "text", text, size, b, mono, c: c || item.c, x: align === "center" ? x - w / 2 : align === "right" ? x - w : x, y: y - size * 0.6, w: w + 4 })));
     }
     return ops;
   }
 
   async text(page, item) {
-    const pad = item.t === "note" ? 10 : 0, ops = [], lines = linesOf(item), font = item.b ? this.bold : this.font;
+    const pad = item.t === "note" ? 10 : 0, ops = [], lines = linesOf(item), font = item.mono ? this.mono : item.b ? this.bold : this.font;
     const measure = document.createElement("canvas").getContext("2d");
     measure.font = fontOf(item);
     const name = page.node.newFontDictionary("Text", font.ref);

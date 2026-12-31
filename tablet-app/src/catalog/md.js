@@ -7,12 +7,14 @@
 //   :::question Title ... :::                   a box
 //   :::task Title | marks | 13 ... --- ... :::  a question and, after the line, its full solution; 13: see chapter 13
 //   > a remark beside the working
+//   ```c name.c ... ```       code, with the name of its file; "```c bad" is a wrong example. What stands
+//   after a | in the first line is only for tools/run-code.py. `code` in a text is written like code.
 
-/** The cells of a row; a | inside of a formula does not count. */
-const cells = (row) => row.trim().replace(/^\||\|$/g, "").split(/\|(?=(?:[^$]*\$[^$]*\$)*[^$]*$)/).map((c) => c.trim());
+/** The cells of a row; a | inside of a formula or of code does not count. */
+const cells = (row) => { const kept = []; return row.trim().replace(/^\||\|$/g, "").replace(/`[^`]*`|\$[^$|]*(?:\|[^$|]*)*\$/g, (s) => `\u0001${kept.push(s) - 1}\u0002`).split("|").map((c) => c.trim().replace(/\u0001(\d+)\u0002/g, (_, i) => kept[i])); };
 
 /** Typographic quotation marks, but not inside of formulas or code. */
-const quoted = (text) => text.split(/(\$[^$]*\$)/).map((part, i, all) => (i % 2 ? part : part.replace(/"/g, (_, at) => { const before = at ? part[at - 1] : i ? "$" : " "; const next = part[at + 1] ?? (i < all.length - 1 ? "$" : " "); return /[\s(\u2013]/.test(before) || (/[*_]/.test(before) && /[\w$]/.test(next)) ? "\u201c" : "\u201d"; }).replace(/'/g, "\u2019"))).join("");
+const quoted = (text) => text.split(/(`[^`]*`|\$[^$]*\$)/).map((part, i, all) => (i % 2 ? part : part.replace(/"/g, (_, at) => { const before = at ? part[at - 1] : i ? "$" : " "; const next = part[at + 1] ?? (i < all.length - 1 ? "$" : " "); return /[\s(\u2013]/.test(before) || (/[*_]/.test(before) && /[\w$]/.test(next)) ? "\u201c" : "\u201d"; }).replace(/'/g, "\u2019"))).join("");
 
 /** Is the text in braces one group, or do they belong to different ones, as in \\boxed{a} = \\frac{b}{c}? */
 const whole = (s) => { let depth = 0; for (let i = 0; i < s.length; i++) { if (s[i] === "\\") i++; else if (s[i] === "{") depth++; else if (s[i] === "}" && --depth < 0) return false; } return !depth; };
@@ -24,6 +26,14 @@ export function lines(text) {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i], s = row.trim();
     if (!s) { flush(); continue; }
+    if (s.startsWith("```")) {
+      flush();
+      const [, lang, name = ""] = s.split("|")[0].trim().match(/^```(\w+)\s*(\S*)$/), code = [];
+      while (++i < rows.length && rows[i].trim() !== "```") code.push(rows[i]);
+      if (i >= rows.length) throw new Error(`code without an end: ${s}`);
+      top().push({ code: code.join("\n"), lang, ...(name === "bad" ? { bad: true } : name && name !== "keep" ? { name } : {}) });
+      continue;
+    }
     if (s.startsWith("$$")) {
       flush();
       let tex = s.slice(2);

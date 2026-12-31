@@ -356,3 +356,30 @@ export async function math1052_questions_with_full_solutions() {
   await t.page.locator(".cat-top input").fill("spokes"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.match(await t.page.locator(".cat-main .chapter-row").first().textContent(), /Curves/);
   await done(t);
 }
+
+export async function csse2310_c_from_the_beginning() {
+  const t = await open();
+  await course(t, "CSSE2310"); await t.page.waitForSelector(".deep");
+  assert.equal(await t.page.locator(".deep .chapter-row").count(), 38); assert.deepEqual(await t.page.locator(".deep h4").allTextContents(), ["C from the beginning: weeks 1 to 4", "The system behind the program: weeks 5 to 13", "The exam"]);
+  // Each week has its chapters
+  await topic(t, "Week 2"); await t.page.waitForSelector(".week .chapter-row"); const names = await t.page.locator(".week .chapter-row").allTextContents(); assert.ok(names.length === 7 && /^9Pointers/.test(names[0]), names.join("\n"));
+  await t.page.locator(".week .chapter-row").first().click(); await t.wait(500);
+  assert.match(await t.page.locator(".lesson .info").first().textContent(), /Week 2 \u00b7 3 questions with full solutions/);
+  // Programs in colors with the name of their file, sessions, wrong ones, and code inside of sentences
+  assert.equal(await t.page.locator(".code-name").first().textContent(), "first.c"); assert.match(await t.page.locator(".code.term").first().innerText(), /^\$ gcc .*\n\$ \.\/first\n42\n42\n7$/);
+  assert.ok(await t.page.locator(".code .c-type").count() > 10 && await t.page.locator(".code.bad").count() >= 2 && await t.page.locator(".lesson p code").count() > 40);
+  assert.ok(!/`|\*\*/.test(await t.page.locator(".notes-page").evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex, code, pre, .stepper").forEach((x) => x.remove()); return c.textContent; })), "no signs are left over");
+  // The memory, line by line: after five lines swap has overwritten x, and two arrows lead into main
+  const s = t.page.locator(".stepper"), cells = () => s.locator(".mem-cell").allTextContents(), next = () => s.getByRole("button", { name: "Next Line" }).click();
+  await s.scrollIntoViewIfNeeded(); assert.deepEqual(await cells(), ["?", "?"]); for (let i = 0; i < 5; i++) await next();
+  assert.deepEqual(await cells(), ["\u25cf", "\u25cf", "3", "8", "8"]); assert.match(await s.locator(".step-line.now").textContent(), /^6\s+\*b = saved;/); await t.wait(100); assert.equal(await s.locator(".mem-arrows path").count(), 4);
+  await s.getByRole("button", { name: "Back", exact: true }).click(); assert.deepEqual(await cells(), ["\u25cf", "\u25cf", "3", "3", "8"]);
+  await s.getByRole("button", { name: "Put on the Page" }).click(); await t.wait(300);
+  const { items } = await t.state(); assert.equal(items.length, 1); assert.ok(items[0].own.t.some(([w]) => w === "swap()") && items[0].own.parts.length >= 2 && !/NaN/.test(items[0].own.d));
+  // A question for the page: code keeps its columns there
+  await t.page.locator(".box.task").first().getByRole("button", { name: "Solve on the Page" }).click(); await t.wait(700);
+  const after = (await t.state()).items, code = after.find((i) => i.own?.t?.some(([w]) => w.includes("*p = *q +"))); assert.ok(code && code.own.t.every((w) => w[7] === true || w[0] === "arrows.c"), JSON.stringify(code?.own.t.slice(0, 4))); apart(after.slice(1));
+  // Words of programs are found
+  await t.page.locator(".cat-top input").fill("pthread_cond_wait"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.match(await t.page.locator(".cat-main .chapter-row").first().textContent(), /Waiting for each other/);
+  await done(t);
+}

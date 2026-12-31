@@ -37,7 +37,9 @@ export class Art {
   /** A box with a name in it; a name of several lines has the first one bold. */
   name(words, x, y, w, h, c, { fill = 0.14, size = 11.5, bold = true } = {}) { this.box(x, y, w, h, c, { fill }); const l = words.split("\n"); l.forEach((s, i) => this.text(s, x + w / 2, y + h / 2 + (i - (l.length - 1) / 2) * (size + 2.5), null, { size: i ? size - 1 : size, bold: bold && !i })); return this; }
 
-  text(words, x, y, c, { size = 11.5, align = "center", bold = false } = {}) { this.t.push([words, r(x), r(y), size, align, bold, ...(c ? [color(c)] : [])]); return this; }
+  text(words, x, y, c, { size = 11.5, align = "center", bold = false, mono = false } = {}) { this.t.push([words, r(x), r(y), size, align, bold, ...(mono ? [color(c), true] : c ? [color(c)] : [])]); return this; }
+  /** Code: letters of equal width, from the left unless said otherwise. */
+  code(words, x, y, c, { size = 11, align = "left", bold = false } = {}) { return this.text(words, x, y, c, { size, align, bold, mono: true }); }
   left(words, x, y, c, size = 11) { return this.text(words, x, y, c, { size, align: "left" }); }
   right(words, x, y, c, size = 11) { return this.text(words, x, y, c, { size, align: "right" }); }
   /** A formula with its middle (or left or right end) at the place. */

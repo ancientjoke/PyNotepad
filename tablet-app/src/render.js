@@ -12,7 +12,7 @@ export const HEADER = 30;
 export const BLACK = "#1e1e1e";
 const BOARD = { light: "#ffffff", dark: "#000000" };
 const TABLE = { light: "#f7f8fa", dark: "#000000" }; // whiteboards, below pages and notes
-export const FONT = "Arial, 'Helvetica Neue', sans-serif";
+export const FONT = "Arial, 'Helvetica Neue', sans-serif", MONO = "'Roboto Mono', 'Droid Sans Mono', 'DejaVu Sans Mono', Consolas, monospace";
 const LINE = 1.32;
 const PAD = 10;
 
@@ -46,7 +46,7 @@ export async function loadImages(items) {
 const measure = document.createElement("canvas").getContext("2d");
 const layouts = new WeakMap();
 
-export const fontOf = (item) => `${item.b ? "bold " : ""}${item.size}px ${FONT}`;
+export const fontOf = (item) => `${item.b ? "bold " : ""}${item.size}px ${item.mono ? MONO : FONT}`;
 
 export function wrapText(text, size, width, bold = false) {
   measure.font = fontOf({ size, b: bold });
@@ -242,9 +242,9 @@ function drawFigure(ctx, item, env) {
     ctx.globalAlpha = item.o || 1;
   } else if (!item.own || item.own.line) ctx.stroke(pathOf(item));
   if (f.f) ctx.fill(pathOf(item));
-  for (const [text, x, y, size, align, bold, c] of f.t || []) {
+  for (const [text, x, y, size, align, bold, c, mono] of f.t || []) {
     ctx.fillStyle = c ? shown(c, env) : color;
-    ctx.font = `${bold ? "bold " : ""}${size * at.scale}px ${FONT}`;
+    ctx.font = fontOf({ size: size * at.scale, b: bold, mono });
     ctx.textAlign = straight ? align : "center";
     ctx.textBaseline = "middle";
     const [px, py] = at(x, y);

@@ -12,7 +12,7 @@ const figures = {
   name: "figures",
   setup: ({ onLoad }) => {
     onLoad({ filter: /src\/catalog\/all\.js$/ }, async ({ path }) => ({ contents: `export const FIGURES = ${json((await import(path)).FIGURES)};` }));
-    onLoad({ filter: /src\/catalog\/deep\.js$/ }, async ({ path }) => ({ contents: `export const DEEP = ${json((await import(path)).DEEP)};` }));
+    onLoad({ filter: /src\/catalog\/deep-\d+\.js$/ }, async ({ path }) => ({ contents: `export const CHAPTERS = ${json((await import(path)).CHAPTERS)};` }));
     onLoad({ filter: /src\/catalog\/illustrations\.js$/ }, async ({ path }) => ({ contents: `export const ILLUSTRATIONS = ${json(withFormulas((await import(path)).ILLUSTRATIONS, typeset))};` }));
   },
 };

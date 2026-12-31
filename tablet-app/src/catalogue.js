@@ -10,7 +10,7 @@ import { allCourses, materialOf, topicsIn } from "./material.js";
 import { addCourse, askCourse, materialPage, pagesAbout, uploadInto } from "./materialpage.js";
 import { bring, notesOf, packOf, plainNotes, wordsOf } from "./pack.js";
 import { bookPage, chapterPage, deepParts, taskParts, topicParts, weekPage, weeksWith } from "./weeks.js";
-import { courseOverview, EXPLORERS, explorer, jump, lessonPage, pictures } from "./lesson.js";
+import { courseOverview, explorer, jump, lessonPage, nameOf, pictures } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
 import { boundsOf } from "./ink.js";
 import { uid, union } from "./geometry.js";
@@ -22,6 +22,8 @@ import { settings } from "./settings.js";
 import { button, h, iconButton, menu, segments, withSubs } from "./ui.js";
 import { icon } from "./icons.js";
 
+/** Courses that are explained in depth; each is loaded when it is opened. */
+const BOOKS = { MATH1052: () => import("./catalog/deep-1052.js"), CSSE2310: () => import("./catalog/deep-2310.js") };
 const words = (text) => text.toLowerCase().split(/\s+/).filter(Boolean);
 export { askCourse };
 const topicsOf = (id) => TOPICS.filter((t) => t.topic.figs.includes(id) || t.topic.ready.includes(id));
@@ -77,7 +79,7 @@ export function catalogue(ws, start = null) {
       if (!now || (readFor === now.id && !again)) return;
       if (readFor !== now.id) { pack = null; docs = []; weeks = []; deep = []; }
       readFor = now.id;
-      const [found, material, texts] = await Promise.all([packOf(now.id), materialOf(now.id), now.id === "MATH1052" ? import("./catalog/deep.js").then((m) => m.DEEP[now.id]) : []]);
+      const [found, material, texts] = await Promise.all([packOf(now.id), materialOf(now.id), BOOKS[now.id] ? BOOKS[now.id]().then((m) => m.CHAPTERS) : []]);
       if (readFor !== now.id) return;
       const before = `${Boolean(pack)}${weeks}${deep.length}`;
       pack = found; docs = material; deep = texts; weeks = weeksWith(pack, docs, deep);
@@ -195,7 +197,7 @@ export function catalogue(ws, start = null) {
     };
     const showLearn = () => {
       const course = chosen(), put = (items) => ws.placeItems(items), go = (values) => { keep(values); show(); };
-      if (state.explore) { main.append(h("div", { class: "detail-head" }, iconButton("back", "Back to the Course", () => { state.explore = null; show(); }), h("h2", {}, EXPLORERS[state.explore].n)), explorer(state.explore, put)); return; }
+      if (state.explore) { main.append(h("div", { class: "detail-head" }, iconButton("back", "Back to the Course", () => { state.explore = null; show(); }), h("h2", {}, nameOf(state.explore))), explorer(state.explore, put)); return; }
       const topics = course, of = special();
       if (state.chapter && (pack || deep.length)) return showChapter();
       if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }

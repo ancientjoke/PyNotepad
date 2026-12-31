@@ -41,7 +41,7 @@ export const CSSE2310 = { id: "CSSE2310", n: "Computer Systems Principles and Pr
     steps: ["Draw boxes for the variables, and an arrow for each pointer.", "Ask for each piece of memory: who allocates it, who frees it, how long does it live?", "malloc: calculate the size, check for NULL.", "Go through the program line by line and change the drawing.", "Test with valgrind: it finds leaks and reads outside of arrays."],
     ask: ["Write a function that returns a copy of a string. What does the caller have to do?"],
     working: ["The copy has to live on after the function, so it cannot be a local array. It needs one byte more than the text:", code("char *copy(const char *s) {", "    char *new = malloc(strlen(s) + 1);", "    if (new == NULL) {", "        return NULL;", "    }", "    strcpy(new, s);", "    return new;", "}"), "strcpy also copies the 0 at the end. The caller owns the memory now and frees it once:", code("char *mine = copy(\"hello\");", "/* use it */", "free(mine);")],
-    watch: ["Forgetting the byte for the 0.", "Using memory after free(), or freeing it twice.", "sizeof(pointer) instead of the size of what it points to.", "Comparing strings with ==. That compares addresses; strcmp() compares the text."],
+    watch: ["Forgetting the byte for the 0.", "Using memory after free(), or freeing it twice.", "sizeof(pointer) instead of the size of what it points to.", "Comparing strings with ==. That compares addresses; strcmp() compares the text."], explore: "cmemory",
   }),
   topic("Building and debugging C", "gccsteps makedeps", [
     ["When make rebuilds", t`t_{\text{target}} < t_{\text{dependency}}`, "if anything it depends on is newer"],

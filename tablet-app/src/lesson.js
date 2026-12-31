@@ -4,7 +4,8 @@
 import { DEPTH } from "./catalog/depth.js";
 import { lessonOf } from "./catalog/lessons.js";
 import { readyCircuit } from "./catalog/ready.js";
-import { EXPLORERS, explorer } from "./explore.js";
+import { EXPLORERS, explorer as slider } from "./explore.js";
+import { STEPPER, isStepper, stepper, stepperName } from "./stepper.js";
 import { figure } from "./figures.js";
 import { linesOf, rich, sheet } from "./formulas.js";
 import { cardsOf, progress } from "./practice.js";
@@ -27,6 +28,10 @@ export function stepwise(lines, { size = 17, after = null, next = "Next Step", f
   return h("div", { class: "stepwise" }, shown, row);
 }
 
+/** Something to try out, by its name: a picture with sliders, or a C program to step through. */
+export const explorer = (id, put) => (isStepper(id) ? stepper(id, put) : slider(id, put));
+export const nameOf = (id) => (isStepper(id) ? stepperName(id) : EXPLORERS[id].n);
+
 const heading = (name, extra = null) => h("div", { class: "cat-heading" }, h("h3", {}, name), extra);
 
 /** Bring a part of a long page to the top, and keep it there while formulas above it still come. */
@@ -46,7 +51,7 @@ export function jump(element) {
 export const contents = (parts) => h("nav", { class: "lesson-nav", "aria-label": "On This Page" }, parts.map(([name, element]) => button([name].flat(), () => jump(element), { class: "chip" })));
 
 /** Pictures in notes: `use.picture(id)` draws a figure in the right size, a tap on it tells more. */
-export const pictures = (use) => (line) => (line.fig ? button([use.picture(line.fig)], () => use.about(line.fig), { class: "lesson-figure", "aria-label": `About ${figure(line.fig)?.n || line.fig}` }) : line.own ? use.drawing(line.own) : line.explore ? h("div", { class: "in-text" }, h("b", { class: "box-title" }, `Try it: ${EXPLORERS[line.explore].n}`), explorer(line.explore, use.put)) : null);
+export const pictures = (use) => (line) => (line.fig ? button([use.picture(line.fig)], () => use.about(line.fig), { class: "lesson-figure", "aria-label": `About ${figure(line.fig)?.n || line.fig}` }) : line.own ? use.drawing(line.own) : line.explore ? h("div", { class: "in-text" }, h("b", { class: "box-title" }, `${isStepper(line.explore) ? "Step through it" : "Try it"}: ${nameOf(line.explore)}`), explorer(line.explore, use.put)) : null);
 export const notes = (list, use) => linesOf(list, 17, use.draw || pictures(use));
 
 /** An example: what is asked, then the working step by step. */
@@ -74,7 +79,7 @@ export function lessonPage(entry, use, more = [], first = []) {
     if (depth?.uses.length) body.append(part("Where it is used", "Uses", null, h("div", { class: "uses" }, depth.uses.map(([name, text]) => h("div", {}, h("b", {}, name), h("p", {}, rich(text, 15)))))));
     body.append(part("What goes wrong often", "Mistakes", null, h("ul", { class: "watch" }, lesson.watch.map((s) => h("li", {}, rich(s))))));
     if (lesson.ready && readyCircuit(lesson.ready)) body.append(part("Try the circuit", "Circuit", null, button([use.picture(lesson.ready)], () => use.about(lesson.ready), { class: "lesson-figure", "aria-label": `About ${readyCircuit(lesson.ready).n}` }), h("div", { class: "detail-actions" }, button([icon("play"), "Put and Try It"], () => use.ready(lesson.ready)))));
-    if (lesson.explore) body.append(part(EXPLORERS[lesson.explore].n, "Try it out", null, explorer(lesson.explore, use.put)));
+    if (lesson.explore) body.append(part(nameOf(lesson.explore), "Try it out", null, explorer(lesson.explore, use.put)));
   }
   for (const [short, element] of more) { parts.push([short, element]); body.append(element); }
   if (topic.formulas.length) body.append(part("Formulas", "Formulas", null, h("div", { class: "formula-list" }, topic.formulas.map(use.formula))));
@@ -85,10 +90,10 @@ export function lessonPage(entry, use, more = [], first = []) {
 
 /** All topics of a course with how far one is, and what can be tried out. */
 export function courseOverview(topics, open, explore) {
-  const course = topics[0].course, first = (entry) => lessonOf(entry.id)?.idea[0] || entry.topic.cards[0]?.[0] || "", list = Object.entries(EXPLORERS).filter(([, e]) => e.course === course.id);
+  const course = topics[0].course, first = (entry) => lessonOf(entry.id)?.idea[0] || entry.topic.cards[0]?.[0] || "", list = [...Object.entries(EXPLORERS), [STEPPER.id, STEPPER]].filter(([, e]) => e.course === course.id);
   return [
     list.length && heading("Try it out"), list.length && h("div", { class: "ways" }, list.map(([id, e]) => button([h("b", {}, e.n), h("span", {}, e.about.split(/(?<=[.:]) /)[0])], () => explore(id), { class: "way" }))),
     heading("Topics"), h("div", { class: "lesson-list" }, topics.map((entry) => { const p = progress([entry]); return button([h("b", {}, entry.topic.n), h("span", {}, first(entry)), h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } }))], () => open(entry), { class: "way", "aria-label": entry.topic.n }); })),
   ].filter(Boolean);
 }
-export { EXPLORERS, explorer };
+

@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 import { withFormulas } from "../src/catalog/art.js";
 import { DEEP } from "../src/catalog/deep.js";
 import { ILLUSTRATIONS } from "../src/catalog/illustrations.js";
-import { NOTES_1052 } from "../src/catalog/notes-1052.js";
+import { noteOf } from "../src/catalog/notes.js";
+import { TRACES } from "../src/catalog/traces.js";
+import { CODE_COLORS, highlight } from "../src/highlight.js";
 import { traceFigure } from "../src/figures.js";
 
 const [course = "MATH1052", out = "book.pdf"] = process.argv.slice(2), here = new URL("..", import.meta.url).pathname;
@@ -22,25 +24,28 @@ const SIZE = 10.4;
 /** Texts with formulas and **bold**; a sign after a formula stays with it. */
 const rich = (text, size = SIZE) => {
   let html = "";
-  text.split(/\$((?!\s)[^$]*?[^$\s])\$(?![\w])/).forEach((part, i, all) => {
+  text.split(/`([^`]+)`/).forEach((outer, c) => { if (c % 2) html += `<code>${esc(outer).replaceAll("*", "&#42;").replaceAll("_", "&#95;")}</code>`; else outer.split(/\$((?!\s)[^$]*?[^$\s])\$(?![\w])/).forEach((part, i, all) => {
     if (i % 2) { const sign = all[i + 1]?.match(/^[.,;:!?)\u201d\u2019]+/)?.[0]; if (sign) all[i + 1] = all[i + 1].slice(sign.length); const before = html.match(/[(\u201c\u2018]$/)?.[0] || ""; if (before) html = html.slice(0, -1); html += sign || before ? `<span class="keep">${before}${maths(part, size * 1.02, false)}${sign || ""}</span>` : maths(part, size * 1.02, false); } else html += esc(part);
-  });
+  }); });
   return html.replace(/\*\*(.+?)\*\*/gs, "<b>$1</b>").replace(/__(.+?)__/gs, "<i>$1</i>");
 };
 class Path { d = ""; moveTo(x, y) { this.d += `M${x} ${y}`; } lineTo(x, y) { this.d += `L${x} ${y}`; } quadraticCurveTo(...v) { this.d += `Q${v.join(" ")}`; } bezierCurveTo(...v) { this.d += `C${v.join(" ")}`; } arc(x, y, r) { this.d += `M${x + r} ${y}A${r} ${r} 0 1 0 ${x - r} ${y}A${r} ${r} 0 1 0 ${x + r} ${y}`; } closePath() { this.d += "Z"; } }
 const drawing = (id) => {
   const f = pictures.get(id), item = { own: f, x: 0, y: 0, w: f.w, h: f.h }, paths = f.parts.map(([c, w, d, fill, o]) => { const p = new Path(); traceFigure(item, d, p); return fill ? `<path d="${p.d}" fill="${c || "#1b1d20"}" opacity="${o || 1}"/>` : `<path d="${p.d}" fill="none" stroke="${c || "#1b1d20"}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`; }).join("");
-  const texts = f.t.map(([s, x, y, size, align, bold, c]) => `<text x="${x}" y="${y}" font-size="${size}" fill="${c || "#1b1d20"}" font-weight="${bold ? 700 : 400}" text-anchor="${{ left: "start", center: "middle", right: "end" }[align]}" dominant-baseline="central">${esc(s)}</text>`).join("");
-  return `<figure><svg viewBox="0 0 ${f.w} ${f.h}" style="width:${Math.min(430, f.w * 0.92)}pt">${paths}${texts}</svg><figcaption><b>${esc(f.n)}.</b> ${esc(NOTES_1052[id] || "")}</figcaption></figure>`;
+  const texts = f.t.map(([s, x, y, size, align, bold, c, mono]) => `<text${mono ? ' class="mono"' : ""} x="${x}" y="${y}" font-size="${size}" fill="${c || "#1b1d20"}" font-weight="${bold ? 700 : 400}" text-anchor="${{ left: "start", center: "middle", right: "end" }[align]}" dominant-baseline="central">${esc(s)}</text>`).join("");
+  return `<figure><svg viewBox="0 0 ${f.w} ${f.h}" style="width:${Math.min(430, f.w * 0.92)}pt">${paths}${texts}</svg><figcaption><b>${esc(f.n)}.</b> ${esc(noteOf(id))}</figcaption></figure>`;
 };
 let asked = 0; // the questions are counted, so that the list of questions can lead to them
 const names = { surface: "Surface, contours, gradient", ode: "Slope field and Euler's method", spring: "Spring with damper and force", field: "Vector field and work" };
+/** Code in colors. What was typed in a session is bold. */
+const program = ({ code, lang, name, bad }) => `<div class="code ${lang === "term" ? "term" : ""} ${bad ? "bad" : ""}">${bad || name ? `<b class="file">${bad ? "wrong" : esc(name)}</b>` : ""}<pre>${highlight(code, lang).map((l) => l.map(([s, kind]) => (kind === "typed" ? `<b>${esc(s)}</b>` : kind ? `<span style="color:${CODE_COLORS[kind]}">${esc(s)}</span>` : esc(s))).join("")).join("\n")}</pre></div>`;
 const block = (line) => {
   if (typeof line === "string") return `<p>${rich(line)}</p>`;
   if (line.tex) return `<div class="tex${line.framed ? " framed" : ""}">${maths(line.tex, SIZE * (line.framed ? 1.2 : 1.12), true)}</div>`;
+  if (line.code !== undefined) return program(line);
   if (line.head) return `<h2>${rich(line.head, 13)}</h2>`;
   if (line.fig) return drawing(line.fig);
-  if (line.explore) return `<p class="app">In the app, a picture that you can move stands here: <b>${names[line.explore]}</b>.</p>`;
+  if (line.explore) return `<p class="app">In the app, a picture that you can move stands here: <b>${names[line.explore] || `the memory step by step, ${TRACES.find((t) => line.explore.endsWith(` ${t.id}`)).n}`}</b>.</p>`;
   if (line.list) { const tag = line.numbered ? "ol" : "ul"; return `<${tag}>${line.list.map((l) => `<li>${rich(l)}</li>`).join("")}</${tag}>`; }
   if (line.table) return `<table>${line.table.map((r, i) => `<tr>${r.map((c) => (i || line.plain ? `<td>${rich(c, 9.6)}</td>` : `<th>${rich(c, 9.6)}</th>`)).join("")}</tr>`).join("")}</table>`;
   if (line.box === "task") return `<section class="box task" id="q${asked++}"><h3><span>${rich(line.title, 10.8)}</span>${line.marks ? `<span class="marks">${line.marks} marks</span>` : ""}</h3>${line.lines.map(block).join("")}<h4>Solution</h4>${line.work.map(block).join("")}</section>`;
@@ -48,8 +53,13 @@ const block = (line) => {
   if (line.box) return `<section class="box ${line.box}"><h3>${rich(line.title || "", 10.8)}</h3>${line.lines.map(block).join("")}</section>`;
   throw new Error(JSON.stringify(line));
 };
+/** What the cover says, and the line below the title of a chapter. */
+const BOOK = {
+  MATH1052: { about: "Multivariate calculus and ordinary differential equations: every topic of the course from the idea up, with the reason for each step.", more: (n) => `With ${n} questions and their full solutions: both past papers (Summer 2025 and Semester 1 2026), the applied classes, the problem sheets, a practice paper, and further questions in the style of the exam. Page numbers refer to the workbook.`, where: (c, n) => (c.short ? `${n} questions, 100 marks, 120 minutes, no calculator` : c.topic === undefined ? "The exam" : c.number === 25 ? "Looking back" : "Later in the course: your workbook may use another order or other numbers") },
+  CSSE2310: { about: "Computer systems principles and programming: C from the first program to linked lists and gdb, then processes, pipes, threads, networks, memory and file systems.", more: (n) => `With ${n} questions and their full solutions. Every program in this book was compiled and run, and every output is what it really printed (gcc 13, Linux). This book was written for studying and is not from UQ. UQ publishes no list of topics by week; the weeks given here follow the dates of the assignments and the titles of lectures.`, where: (c) => (c.week ? `Week ${c.week}` : "") },
+}[course];
 const chapters = DEEP[course], solved = chapters.map((c) => c.lines.filter((l) => l.box === "task").length), all = solved.reduce((a, b) => a + b, 0);
-const where = (c) => (c.n ? `Workbook ${c.n}, pages ${c.from}\u2013${c.to}` : c.short ? `${solved[c.number - 1]} questions, 100 marks, 120 minutes, no calculator` : c.topic === undefined ? "The exam" : c.number === 25 ? "Looking back" : "Later in the course: your workbook may use another order or other numbers");
+const where = (c) => (c.n ? `Workbook ${c.n}, pages ${c.from}\u2013${c.to}` : BOOK.where(c, solved[c.number - 1]));
 const body = chapters.map((c) => `<article id="c${c.number}"><header><span class="no">${c.number}</span><h1>${rich(c.title, 19)}</h1><p class="where">${where(c)}</p></header>${c.lines.map(block).join("")}</article>`).join("");
 const css = `
 @page { size: A4; margin: 20mm 21mm 19mm; }
@@ -63,11 +73,13 @@ figure { margin: 12pt 0; text-align: center; break-inside: avoid; } figure svg {
 .box.idea, .box.trap, .box.recipe { break-inside: avoid; } .box.task { border-color: #1e66f5; background: none; border-top: .6pt solid #cfd4da; padding-right: 0; } .box.task h3 { display: flex; justify-content: space-between; gap: 12pt; color: #1e4fc0; } .marks { font-weight: 400; color: #69727d; white-space: nowrap; } h4 { font-size: 10pt; margin: 9pt 0 5pt; padding-top: 6pt; border-top: .6pt solid #cfd4da; color: #1e4fc0; break-after: avoid; }
 aside { border-left: 1.6pt solid #f77f00; padding: 0 0 0 9pt; margin: 6pt 0 9pt 4pt; font-size: 9.8pt; break-inside: avoid; } aside p { margin: 0; }
 .box h3 svg { fill: currentColor; } table { break-inside: avoid; border-collapse: collapse; margin: 4pt 0 11pt; font-size: 9.6pt; line-height: 1.4; } tr { break-inside: avoid; } th, td { text-align: left; padding: 3.5pt 13pt 3.5pt 0; border-bottom: .6pt solid #cfd4da; vertical-align: top; } th { border-bottom: 1.2pt solid #9aa3ad; }
+code { font: 0.9em "DejaVu Sans Mono", monospace; background: #eef0f3; border-radius: 2pt; padding: 0 2.5pt; } h1 code, h2 code, h3 code, h4 code { background: none; padding: 0; } text.mono { font-family: "DejaVu Sans Mono", monospace; }
+.code { margin: 7pt 0 10pt; } .code pre { font: 8.1pt/1.48 "DejaVu Sans Mono", monospace; background: #f4f5f7; margin: 0; padding: 7pt 10pt; border-radius: 2pt; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; } .code.term pre { background: none; border: .7pt solid #c4cad1; } .code.bad pre { border-left: 2.4pt solid #d62828; } .code .file { display: inline-block; font-size: 8.4pt; color: #69727d; background: #f4f5f7; padding: 2pt 10pt 0; break-after: avoid; } .code.bad .file { color: #d62828; } .box.question .code pre, .box.question .code .file, .box.idea .code pre, .box.recipe .code pre, .box.trap .code pre, .box.trap .code .file { background: #fff; }
 .app { color: #535b65; font-size: 9.2pt; border: .6pt solid #cfd4da; padding: 5pt 9pt; }
 .cover { height: 252mm; display: flex; flex-direction: column; justify-content: center; } .cover h1 { font-size: 36pt; } .cover p { font-size: 12.5pt; color: #535b65; max-width: 400pt; } .cover .line { width: 62pt; border-top: 4pt solid #1e66f5; margin: 14pt 0; }
-.contents { break-before: page; } .contents h2 { margin-top: 11pt; } .contents > h2 { margin-bottom: 3pt; } .contents a { display: flex; color: inherit; text-decoration: none; padding: 1.35pt 0; } .contents.all { font-size: 9pt; } .contents.all > div { columns: 2; column-gap: 24pt; } .contents.all h2 { font-size: 9.6pt; line-height: 1.35; margin: 9pt 0 2pt; color: #1e4fc0; } .contents.all div h2:first-child { margin-top: 0; } .contents.all a { padding: .7pt 0; line-height: 1.4; break-inside: avoid; } .contents.all a span { padding-right: 8pt; } .contents a b { width: 24pt; color: #1e66f5; } .contents a span { flex: 1; } .contents a i { font-style: normal; color: #535b65; }`;
+.contents { break-before: page; } .contents h2 { margin-top: 11pt; } .contents > h2 { margin-bottom: 3pt; } .contents a { display: flex; color: inherit; text-decoration: none; padding: ${chapters.length > 32 ? "0" : "1.35pt"} 0; line-height: ${chapters.length > 32 ? 1.5 : 1.58}; } .contents.all { font-size: 9pt; } .contents.all > div { columns: 2; column-gap: 24pt; } .contents.all h2 { font-size: 9.6pt; line-height: 1.35; margin: 9pt 0 2pt; color: #1e4fc0; } .contents.all div h2:first-child { margin-top: 0; } .contents.all a { padding: .7pt 0; line-height: 1.4; break-inside: avoid; } .contents.all a span { padding-right: 8pt; } .contents a b { width: 24pt; color: #1e66f5; } .contents a span { flex: 1; } .contents a i { font-style: normal; color: #535b65; }`;
 const tasks = chapters.flatMap((c) => c.lines.filter((l) => l.box === "task").map((l) => ({ c, title: l.title }))), questions = (pages) => [...chapters.filter((c) => c.short), ...chapters.filter((c) => !c.short)].filter((c) => solved[c.number - 1]).map((c) => `<h2>${c.short ? rich(c.title.split(",")[0], 9.6) : `${c.number} ${rich(c.title.split(":")[0], 9.6)}`}</h2>${tasks.map((t, i) => (t.c === c ? `<a href="#q${i}"><span>${rich(t.title, 9)}</span><i>${pages[`q${i}`] || ""}</i></a>` : "")).join("")}`).join("");
-const book = (pages) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${course} explained</title><style>${css}</style></head><body><div class="cover"><h1>${course} explained</h1><div class="line"></div><p>Multivariate calculus and ordinary differential equations: every topic of the course from the idea up, with the reason for each step.</p><p>With ${all} questions and their full solutions: both past papers (Summer 2025 and Semester 1 2026), the applied classes, the problem sheets, a practice paper, and further questions in the style of the exam. Page numbers refer to the workbook.</p></div><nav class="contents"><h1>Contents</h1>${chapters.map((c) => `${c.part ? `<h2>${c.part}</h2>` : ""}<a href="#c${c.number}"><b>${c.number}</b><span>${rich(c.title)}</span><i>${pages[c.number] || ""}</i></a>`).join("")}</nav><nav class="contents all"><h1>All questions with full solutions</h1><div>${questions(pages)}</div></nav>${body}<svg width="0" height="0" style="position:absolute"><defs>${[...made.values()].map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</defs></svg></body></html>`;
+const book = (pages) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${course} explained</title><style>${css}</style></head><body><div class="cover"><h1>${course} explained</h1><div class="line"></div><p>${BOOK.about}</p><p>${BOOK.more(all)}</p></div><nav class="contents"><h1>Contents</h1>${chapters.map((c) => `${c.part ? `<h2>${c.part}</h2>` : ""}<a href="#c${c.number}"><b>${c.number}</b><span>${rich(c.title)}</span><i>${pages[c.number] || ""}</i></a>`).join("")}</nav><nav class="contents all"><h1>All questions with full solutions</h1><div>${questions(pages)}</div></nav>${body}<svg width="0" height="0" style="position:absolute"><defs>${[...made.values()].map(({ id, d }) => `<path id="${id}" d="${d}"/>`).join("")}</defs></svg></body></html>`;
 
 const { chromium } = createRequire(import.meta.url)("playwright"), browser = await chromium.launch(), page = await browser.newPage();
 const print = async (pages) => { await page.setContent(book(pages), { waitUntil: "load" }); await page.evaluate(() => document.fonts.ready); return page.pdf({ preferCSSPageSize: true, printBackground: true, outline: true, tagged: true, displayHeaderFooter: true, headerTemplate: "<span></span>", footerTemplate: `<div style="width:100%;font:8px Arial;color:#7d8794;padding:0 21mm;display:flex;justify-content:space-between"><span>${course} explained</span><span class="pageNumber"></span></div>` }); };

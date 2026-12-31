@@ -3,6 +3,7 @@
 import { uid } from "./geometry.js";
 import { newFigure } from "./figures.js";
 import { fontOf, textHeight } from "./render.js";
+import { CODE_COLORS, highlight } from "./highlight.js";
 import { button, dialog, h, withSubs } from "./ui.js";
 
 let engine = null;
@@ -50,15 +51,19 @@ export function formula(tex, { size = 17, display = true } = {}) {
 }
 
 /**
- * The pieces of a text: [{ s } or { tex }], with b (bold) and i (italic) between ** and __.
+ * The pieces of a text: [{ s }, { tex } or { code }], with b (bold) and i (italic) between ** and __,
+ * and code between ` signs.
  * Formulas stand between $ signs; a lonely $ is just a $.
  */
 export function pieces(text) {
   const out = [];
   let b = false, i = false;
-  text.split(/\$((?!\s)[^$]*?[^$\s])\$(?![\w])/).forEach((part, k) => {
-    if (k % 2) { out.push({ tex: part, b, i }); return; }
-    for (const s of part.split(/(\*\*|__)/)) { if (s === "**") b = !b; else if (s === "__") i = !i; else if (s) out.push({ s, b, i }); }
+  text.split(/`([^`]+)`/).forEach((outer, c) => {
+    if (c % 2) { out.push({ code: outer, b }); return; }
+    outer.split(/\$((?!\s)[^$]*?[^$\s])\$(?![\w])/).forEach((part, k) => {
+      if (k % 2) { out.push({ tex: part, b, i }); return; }
+      for (const s of part.split(/(\*\*|__)/)) { if (s === "**") b = !b; else if (s === "__") i = !i; else if (s) out.push({ s, b, i }); }
+    });
   });
   return out;
 }
@@ -66,13 +71,14 @@ const small = (text) => text.replace(/(?<![\w\\])([A-Za-z\u0370-\u03ff])_([A-Za-
 /** A text with formulas in its lines, **bold**, __italic__ and names with small letters. */
 export function rich(text, size = 17) {
   const out = [];
-  for (const { s, tex, b, i } of pieces(text)) {
+  for (const { s, tex, code, b, i } of pieces(text)) {
+    if (code) { out.push(h("code", { class: b ? "strong" : "" }, code)); continue; }
     let inner = tex === undefined ? s : [formula(tex, { size: size * 0.97, display: false })];
     const last = out[out.length - 1];
     if (tex !== undefined && typeof last === "string" && /[(\u201c\u2018]$/.test(last)) { out[out.length - 1] = last.slice(0, -1); inner = [h("span", { class: "together" }, last.slice(-1), ...inner)]; } // so does an opening sign
     if (tex === undefined) {
       // A full stop stays with the formula before it
-      const sign = out.length && out[out.length - 1].matches?.(".tex, .together") && s.match(/^[.,;:!?)\]\u201d\u2019]+/)?.[0];
+      const sign = out.length && out[out.length - 1].matches?.(".tex, .together, code") && s.match(/^[.,;:!?)\]\u201d\u2019]+/)?.[0];
       if (sign) { out.push(h("span", { class: "together" }, out.pop(), sign)); inner = s.slice(sign.length); }
       if (!inner) continue;
       inner = withSubs(inner);
@@ -94,13 +100,18 @@ export function lineOf(line, size = 17, draw = null) {
   const own = draw?.(line);
   if (own) return own;
   if (line.tex) return h("div", { class: line.framed ? "tex-line framed" : "tex-line" }, formula(line.tex, { size: line.framed ? size * 1.08 : size }));
-  if (line.code !== undefined) return h("pre", { class: "code" }, line.code);
+  if (line.code !== undefined) return codeOf(line);
   if (line.table) return h("div", { class: "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
   if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
   if (line.head) return h("h4", {}, rich(line.head, size));
   if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines), line.work && [h("b", { class: "box-title" }, "Solution"), ...inner(line.work)]);
   return h("p", { class: line.soft ? "why" : "" }, rich(line.text, line.soft ? size - 2 : size));
 }
+/** A program or a session in the shell, in colors. */
+export const codeOf = ({ code, lang, name, bad }) => {
+  const box = h("pre", { class: `code${lang === "term" ? " term" : ""}${bad ? " bad" : ""}` }, highlight(code, lang).flatMap((line, i) => [i ? "\n" : "", ...line.map(([s, kind]) => (kind ? h("span", { class: `c-${kind}` }, s) : s))]));
+  return name || bad ? h("div", { class: "code-box" }, h("div", { class: bad ? "code-name bad" : "code-name" }, bad ? "Wrong" : name), box) : box;
+};
 export const linesOf = (lines, size = 17, draw = null) => lines.map((line) => lineOf(line, size, draw));
 
 /** A formula as something on the page: an outline that stays sharp and can be edited again. */
@@ -118,6 +129,7 @@ async function flow(text, width, size, bold = false, x0 = 0, y0 = 0) {
   let space = 0;
   for (const part of pieces(text)) {
     const b = bold || part.b;
+    if (part.code) { const small_ = size * 0.92; measure.font = fontOf({ size: small_, mono: true }); const gap = measure.measureText(" ").width; for (const word of part.code.split(/(\s+)/)) { if (!word) continue; if (/^\s+$/.test(word)) { space = gap; continue; } measure.font = fontOf({ size: small_, mono: true }); put({ s: word, mono: true, size: small_, gap }, measure.measureText(word).width, space); space = 0; } continue; }
     if (part.tex !== undefined) { const f = typeset(part.tex, false); put({ f }, f.w * k, space); space = 0; continue; }
     measure.font = fontOf({ size, b });
     const gap = measure.measureText(" ").width;
@@ -127,15 +139,24 @@ async function flow(text, width, size, bold = false, x0 = 0, y0 = 0) {
   for (const row of rows) {
     const up = Math.max(size * 0.95, ...row.map((e) => (e.f ? e.f.up * k : 0))), down = Math.max(size * 0.32, ...row.map((e) => (e.f ? (e.f.h - e.f.up) * k : 0))), base = y + up;
     for (const e of row) {
-      if (e.s) { const last = t[t.length - 1]; if (last && last.row === row && last.b === e.b && Math.abs(last.end + e.gap - e.x) < 0.01) { last.s += ` ${e.s}`; last.end = e.x + e.w; } else t.push({ row, b: e.b, s: e.s, x: e.x, y: base - size * 0.36, end: e.x + e.w }); } else d += placed(e.f.d, k, x0 + e.x, base - e.f.up * k);
+      if (e.s) { const last = t[t.length - 1]; if (last && last.row === row && last.b === e.b && last.mono === e.mono && Math.abs(last.end + e.gap - e.x) < 0.01) { last.s += ` ${e.s}`; last.end = e.x + e.w; } else t.push({ row, b: e.b, mono: e.mono, size: e.size, s: e.s, x: e.x, y: base - size * 0.36, end: e.x + e.w }); } else d += placed(e.f.d, k, x0 + e.x, base - e.f.up * k);
     }
     y = base + down + size * 0.12;
   }
-  return { t: t.map((e) => [e.s, x0 + e.x, e.y, size, "left", e.b]), d, w: most, h: y - y0 };
+  return { t: t.map((e) => [e.s, x0 + e.x, e.y, e.size || size, "left", e.b, ...(e.mono ? [null, true] : [])]), d, w: most, h: y - y0 };
 }
 /** An outline at another place and in another size. */
 const placed = (d, k, x, y) => d.replace(/([MLQCZ])([^MLQCZ]*)/g, (_, c, rest) => c + (rest.match(/-?[\d.]+/g) || []).map((n, i) => Math.round((n * k + (i % 2 ? y : x)) * 100) / 100).join(" "));
 const picture = (w, height, lines, d, t, color) => ({ id: uid(), t: "fig", own: { w, h: height, d: lines || d || "M0 0", parts: [...(lines ? [[null, 1, lines]] : []), ...(d ? [[null, 1, d, true]] : [])], t, flat: true, line: true }, x: 0, y: 0, w, h: height, c: color, w0: 1.2 });
+/** Code as one thing on the page, in colors and with every letter in its column. */
+export function codeItem({ code, lang, name, bad }, { width = 460, size = 13, color = "#1e1e1e" } = {}) {
+  const lines = highlight(code, lang), t = [], wide = (s, k) => { measure.font = fontOf({ size: k, mono: true }); return measure.measureText("m").width * s; };
+  const long = Math.max(8, ...lines.map((l) => l.reduce((n, [s]) => n + s.length, 0))), k = Math.min(size, (size * (width - 20)) / wide(long, size)), letter = wide(1, k), step = k * 1.42, title = bad ? "Wrong" : name, top = title ? step + 4 : 6;
+  if (title) t.push([title, 10, step * 0.6, k * 0.92, "left", true, bad ? "#d62828" : "#7d8794"]);
+  lines.forEach((l, i) => { let at = 0; for (const [s, kind] of l) { const lead = s.length - s.trimStart().length; if (s.trim()) t.push([s.trim(), 10 + (at + lead) * letter, top + (i + 0.5) * step, k, "left", kind === "typed", CODE_COLORS[kind] || null, true]); at += s.length; } });
+  const w = Math.min(width, long * letter + 20), high = top + lines.length * step + 6;
+  return picture(w, high, `M0 0V${Math.round(high)}`, "", t, color);
+}
 /** A table as one thing on the page; long cells get several lines. */
 export async function tableItem(rows, { plain = false, width = 460, size = 13.5, color = "#1e1e1e" } = {}) {
   const n = Math.max(...rows.map((r) => r.length)), wanted = [];
@@ -194,7 +215,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
     if (line.table) { const item = await tableItem(line.table, { plain: line.plain, width, size: size * 0.86, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * (item.own ? 1 : 0.7)) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; return; }
-    if (line.code !== undefined) { write(line.code); return; }
+    if (line.code !== undefined) { const item = codeItem(line, { width, size: size * 0.8, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (!line.tex) { await say(line.text ?? line); return; }
     const item = await formulaItem(line.tex, { size: size * 1.12, color }), k = Math.min(1, (width - 20) / item.w);
     const pad = line.framed ? 9 : 0, [w, high] = [item.w * k, item.h * k];

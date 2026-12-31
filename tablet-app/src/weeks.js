@@ -83,7 +83,7 @@ export function chapterPage(use, id, lines) {
   // "p. 23" leads to that page of the workbook, "chapter 7" to that chapter
   for (const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), list = []; ;) {
     const node = walker.nextNode();
-    if (node) { if (/\bpp?\.\s*\d{2,3}|\b[Cc]hapter \d/.test(node.data) && !node.parentElement.closest("svg, .tex, button")) list.push(node); continue; }
+    if (node) { if (/\bpp?\.\s*\d{2,3}|\b[Cc]hapter \d/.test(node.data) && !node.parentElement.closest("svg, .tex, button, code, pre")) list.push(node); continue; }
     for (const text of list) text.replaceWith(...text.data.split(/(\bpp?\.\s*\d{2,3}(?:\u2013\d{2,3})?|\b[Cc]hapter \d+)/).map((s, i) => { const other = i % 2 && deep && /^c/i.test(s) && use.deep.find((c) => c.number === Number(s.match(/\d+/)[0]) && c.id !== id); if (other) return button(s, () => use.chapter(other.id, { link: true }), { class: "page-link", "aria-label": `Chapter ${other.number}: ${other.title}` }); const to = i % 2 && s[0] === "p" && place(Number(s.match(/\d+/)[0])); return to ? button(s, () => use.file(to.file.id, to.at), { class: "page-link", "aria-label": `Workbook page ${s.match(/\d+/)[0]}` }) : s; }));
     break;
   }

@@ -41,6 +41,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *Learn* explains each topic: the idea, how to go about it, examples that show their working step by step, what goes wrong often, and questions. Everything can be put on the page: long notes go on in the next column, or on new pages.
 - ELEC2300, ELEC2400 and CSSE2310 in depth: 34 topics with 169 sections of explanation and derivation, 60 more worked examples, 85 applications with numbers, and 98 coloured illustrations with their formulas in them. A tap on a picture explains it, *Read Large* fills the screen.
 - MATH1052 explained: 25 chapters that teach the whole course from the idea up, with the reason for each step, and 5 about the exam. 109 questions have a full solution that opens with a tap: two past papers, a practice paper, the problem sheets and applied classes, and questions in the style of the exam. *Solve on the Page* puts the question alone on the page. Chosen questions from the workbook are taken apart line by line, 40 illustrations and pictures that can be moved stand in the text. `node tools/deep-pdf.mjs MATH1052 out.pdf` makes a book of them, `python3 tools/smaller.py` makes the file smaller.
+- CSSE2310 explained: 38 chapters from the first C program to a server with threads. Weeks 1 to 4 teach C (types, functions, pointers, strings, structs, `malloc`, files, `gdb`, `valgrind`), weeks 5 to 13 the system behind it. 120 questions have a full solution. *Watch the memory* steps through small programs and shows stack, heap and an arrow for each pointer after every line. Every program in the text was compiled and run: `python3 tools/run-code.py src/catalog/2310/*.md` checks that each output is still what really comes out, `tools/trace-c.py` records the programs for the stepper with `gdb`.
 - *By week*: what you upload goes to its week by its name ("Week 5 slides.pdf") or by hand. If the app was built with a pack of course material, a week also shows its lectures by page of the workbook, applied classes and problem sheets with their solutions, and study guides as pages with real formulas. "p. 23" in a guide opens that page of the workbook beside your note.
 - *Try it out*: 14 pictures that follow your finger, such as a surface with contours and gradient, slope fields with Euler's method, a spring, phasors, the load line of a transistor, a rectifier, a DC motor, subnets and page replacement.
 - *Figures* with explanations and truth tables; *Formulas* go to the page with one tap. *Insert > Formula (LaTeX)* makes your own.
@@ -49,7 +50,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *Put and Try It* with a ready circuit, or *Try It* with circuits you drew: switch the inputs of logic, see truth table, formulas and Karnaugh map, step through counters; for electronics see voltages and currents, the frequency response, and the nodal analysis written out.
 
 **Circuits and computer architecture**
-- The *Catalogue* (bottom right) has 478 symbols, diagrams and illustrations, and 39 ready circuits; see below. Choose a figure, then tap where you want it.
+- The *Catalogue* (bottom right) has 509 symbols, diagrams and illustrations, and 39 ready circuits; see below. Choose a figure, then tap where you want it.
 - *Circuit* opens a panel at the side with parts and gates, so that one hand chooses and the other one draws (it can move to the right side). Tap to place a part, or drag to draw it with its wires, from one pin to the other. Over a wire, a part turns by itself and cuts the wire.
 - Drag from a pin for a wire: corners that you draw stay, a straight drag finds its own way. Move a part and its wires come along. Dots where wires meet come and go by themselves.
 - Select a figure to turn, mirror or label it (`R1 = 4.7 kΩ`).
@@ -145,7 +146,8 @@ Keep an app that was built with such a pack to yourself.
 | Figures and circuits | `src/figures.js`, `src/circuit.js` |
 | What is in the catalogue: courses, lessons, figures, exercises | `src/catalog/` |
 | Notes in depth and illustrations | `src/catalog/depth-*.js`, `src/catalog/art*.js` |
-| MATH1052 explained: the chapters, and what reads them | `src/catalog/1052/`, `src/catalog/md.js`, `tools/deep-pdf.mjs` |
+| MATH1052 and CSSE2310 explained: the chapters, and what reads them | `src/catalog/1052/`, `src/catalog/2310/`, `src/catalog/md.js`, `tools/deep-pdf.mjs` |
+| C programs step by step | `src/stepper.js`, `src/catalog/traces/`, `tools/trace-c.py` |
 | Catalogue, topics, practice, things to try out | `src/catalogue.js`, `src/lesson.js`, `src/practice.js`, `src/explore.js` |
 | Course material, by week, packs | `src/material.js`, `src/materialpage.js`, `src/weeks.js`, `src/pack.js`, `tools/` |
 | Trying out circuits: connections, logic, voltages and currents | `src/tryout.js`, `src/netlist.js`, `src/logic.js`, `src/solver.js` |

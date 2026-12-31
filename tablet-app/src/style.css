@@ -387,10 +387,59 @@ sub { font-size: .72em; line-height: 0; }
 .check-list details { background: var(--back); border-radius: var(--rs); padding: 0 12px; }
 .check-list summary { padding: 10px 0; cursor: pointer; line-height: 1.35; }
 .check-list p { margin: 0 0 10px; color: var(--soft); line-height: 1.45; }
-.code { font: 13px/1.5 "Roboto Mono", "Droid Sans Mono", ui-monospace, Consolas, monospace; background: var(--back); border-radius: var(--rs); padding: 9px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; tab-size: 4; }
+.code { font: 13px/1.5 "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", ui-monospace, Consolas, monospace; background: var(--back); border-radius: var(--rs); padding: 9px 12px; margin: 6px 0; overflow-x: auto; white-space: pre; tab-size: 4; }
+.lesson.long .code { font-size: 14px; margin: 12px 0; }
+.code.term { border: 1px solid var(--line); background: none; }
+.code.bad { border-left: 3px solid #d62828; }
+.code-box { margin: 12px 0; }
+.code-box .code { margin: 0; border-radius: 0 var(--rs) var(--rs) var(--rs); }
+.code-name { display: inline-block; font-size: 12.5px; font-weight: 600; background: var(--back); color: var(--soft); border-radius: var(--rs) var(--rs) 0 0; padding: 4px 12px 0; }
+.code-name.bad { color: #ff5a5a; }
+.box .code, .box .code-name { background: var(--panel); }
+.box.task .code, .box.task .code-name { background: var(--back); }
+.box .code.term { background: none; }
+code { font: .9em "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", ui-monospace, Consolas, monospace; background: var(--back); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }
+.box code { background: var(--panel); }
+.box.task code { background: var(--back); }
+code.strong { font-weight: 700; }
+h2 code, h4 code, .chapter-row code, .box-title code { background: none; padding: 0; }
+.c-note { color: #8a94a0; } .c-text { color: #2e9e44; } .c-pre { color: #b45cd6; } .c-number { color: #d9730d; } .c-word { color: #7c5cff; } .c-type { color: #0e8fa0; } .c-call { color: #2f7bf6; } .c-typed { font-weight: 700; }
 .lesson-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .lesson-list .way { justify-content: flex-start; }
 .lesson-list .way .learn-bar { width: 100%; margin-top: auto; }
+/* A C program, step by step, with its memory */
+.step-panes { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.step-code { flex: 0 1 auto; margin: 0; max-width: 100%; font-size: 13px; padding: 8px 0; }
+.lesson.long .step-code { margin: 0; font-size: 13px; }
+.step-line { padding: 0 12px 0 0; border-left: 3px solid transparent; white-space: pre; }
+.step-line small { display: inline-block; width: 30px; text-align: right; padding-right: 10px; color: var(--soft); font-size: 11px; }
+.step-line.now { background: color-mix(in srgb, var(--accent) 22%, transparent); border-left-color: var(--accent); }
+.step-memory { position: relative; flex: 1 1 210px; min-width: 0; display: flex; gap: 34px; padding: 0 34px 6px 0; align-items: flex-start; overflow: hidden; }
+.mem-stack, .mem-heap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mem-title { font-size: 13px; }
+.mem-frame { position: relative; border: 1px solid var(--line); border-radius: var(--rs); padding: 18px 10px 8px; min-width: 110px; }
+.mem-frame.now { border-color: var(--accent); }
+.mem-owner { position: absolute; top: 2px; left: 10px; font: 11px "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", monospace; color: var(--soft); white-space: nowrap; }
+.mem-block.freed { border: 1px dashed #d62828; opacity: .6; }
+.mem-block.freed .mem-owner { color: #ff5a5a; }
+.mem-row { display: flex; align-items: flex-end; gap: 8px; margin-top: 5px; }
+.mem-name { font: 600 13px/28px "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", monospace; min-width: 14px; }
+.mem-block .mem-name { display: none; }
+.mem-cells { display: flex; flex-wrap: wrap; }
+.mem-part { display: flex; flex-direction: column; align-items: center; }
+.mem-part small { font-size: 10px; color: var(--soft); line-height: 13px; min-height: 13px; }
+.mem-cell { display: inline-flex; justify-content: center; align-items: center; min-width: 32px; height: 28px; padding: 0 7px; border: 1px solid var(--soft); margin-right: -1px; font: 13px "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", monospace; background: var(--back); }
+.mem-cell.unknown { color: var(--soft); }
+.mem-cell.pointer { color: var(--accent); }
+.mem-arrows { position: absolute; left: 0; top: 0; pointer-events: none; }
+.mem-arrows path { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; }
+.mem-arrows path.gone { stroke: #d62828; stroke-dasharray: 5 4; }
+.step-says { min-height: 44px; margin-top: 10px; line-height: 1.45; }
+.step-prints { font: 13px "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", monospace; white-space: pre-wrap; border: 1px solid var(--line); border-radius: var(--rs); padding: 6px 12px; min-height: 34px; }
+.step-bar { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; }
+.step-bar input { flex: 1; min-width: 60px; }
+.step-bar output { font-size: 13px; color: var(--soft); min-width: 62px; text-align: right; }
+.step-choose { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .explore { min-width: 0; }
 .explorer { display: block; background: var(--back); border-radius: var(--rs); }
 .explorer.tappable { touch-action: none; cursor: crosshair; }
@@ -1021,3 +1070,4 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .card .progress i { flex: 1; background: var(--hover); border-radius: 1px; }
 .card .progress .done { background: #2e9e44; }
 .card .progress .again { background: #f77f00; }
+[data-theme=dark] .c-text { color: #6fce83; } [data-theme=dark] .c-pre { color: #d58cf0; } [data-theme=dark] .c-number { color: #ff9f45; } [data-theme=dark] .c-word { color: #a896ff; } [data-theme=dark] .c-type { color: #45c3d1; } [data-theme=dark] .c-call { color: #6ea8ff; }

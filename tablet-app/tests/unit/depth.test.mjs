@@ -14,6 +14,8 @@ import { lines as read } from "../../src/catalog/md.js";
 import { noteOf } from "../../src/catalog/notes.js";
 import { readyCircuit } from "../../src/catalog/ready.js";
 import { figure, newFigure } from "../../src/figures.js";
+import { highlight } from "../../src/highlight.js";
+import { TRACES } from "../../src/catalog/traces.js";
 import { typeset } from "../../src/maths.js";
 
 const PIECES = /\$((?!\s)[^$]*?[^$\s])\$(?![\w])/;
@@ -21,11 +23,11 @@ const typesets = (tex, where) => { const f = typeset(tex, false); assert.ok(f.d 
 /** Every text and formula in lines of notes. */
 function check(lines, where) {
   for (const line of lines.flat()) {
-    if (typeof line === "string") { line.split(PIECES).forEach((part, i) => { if (i % 2) typesets(part, where); else assert.ok(!/\\[a-z]/.test(part.replace(/\\(n|0|r)/g, "")), `${where}: ${part}`); }); continue; }
+    if (typeof line === "string") { line.replace(/`[^`]+`/g, "x").split(PIECES).forEach((part, i) => { if (i % 2) typesets(part, where); else assert.ok(!/\\[a-z]/.test(part.replace(/\\(n|0|r)/g, "")), `${where}: ${part}`); }); continue; }
     if (line.tex) typesets(line.tex, where);
     else if (line.fig) assert.ok(figure(line.fig) || readyCircuit(line.fig), `${where}: no figure ${line.fig}`);
     else if (line.table) { assert.ok(line.table.length > 1 && line.table.every((r) => r.length === line.table[0].length), `${where}: table ${line.table[0]}`); check(line.table, where); }
-    else assert.ok(line.code !== undefined, `${where}: ${JSON.stringify(line)}`);
+    else assert.ok(line.code !== undefined && !/\u0000|^\s*$/.test(line.code), `${where}: ${JSON.stringify(line)}`);
   }
 }
 
@@ -48,7 +50,7 @@ test("each topic of the three courses has notes in depth", () => {
 test("illustrations: explained, used, and nothing reaches out of the picture", () => {
   const list = withFormulas(ILLUSTRATIONS, typeset), used = new Set(COURSES.flatMap((c) => c.topics.flatMap((t) => t.figs)));
   assert.equal(new Set(list.map((f) => f.id)).size, list.length);
-  assert.ok(list.length >= 138);
+  assert.ok(list.length >= 169);
   for (const f of list) {
     assert.ok(noteOf(f.id).length > 40, `${f.id} has an explanation`);
     assert.ok(used.has(f.id), `${f.id} belongs to a topic`);
@@ -108,14 +110,12 @@ $k>0$ & cools \& settles\\ \hline
   assert.deepEqual(b.lines[0], { table: [["Case", "Meaning"], ["$k>0$", "cools & settles"]] });
 });
 
-test("MATH1052 explained in depth: every chapter is complete and can be shown", () => {
-  const chapters = DEEP.MATH1052, shown = new Set(), { topics } = COURSES.find((c) => c.id === "MATH1052");
-  assert.equal(chapters.length, 30);
-  assert.deepEqual([...new Set(chapters.filter((c) => c.number < 26).map((c) => c.topic))], topics.map((_, i) => i), "each topic of the course has a chapter, in order");
-  const tasks = [], wordsIn = (lines) => JSON.stringify(lines).split(/\s+/).length;
+/** Everything that the chapters of a course have in common. `shown` collects the pictures. */
+function chaptersOf(course, shown) {
+  const chapters = DEEP[course], tasks = [], wordsIn = (lines) => JSON.stringify(lines).split(/\s+/).length;
   const walk = (lines, where) => {
     for (const line of lines) {
-      if (typeof line === "string") { check([line], where); assert.ok((line.match(/\*\*/g) || []).length % 2 === 0, `${where}: bold without an end in "${line.slice(0, 80)}"`); assert.ok(!/(^|[^*])\*([^*]|$)|\u201d\w|\s\u201d/.test(line.split(PIECES).map((s, i) => (i % 2 ? "x" : s)).join("")), `${where}: a wrong sign in "${line.slice(0, 80)}"`); }
+      if (typeof line === "string") { check([line], where); assert.ok((line.replace(/`[^`]+`/g, "").match(/\*\*/g) || []).length % 2 === 0, `${where}: bold without an end in "${line.slice(0, 80)}"`); assert.ok(!/(^|[^*])\*([^*]|$)|\u201d\w|\s\u201d/.test(line.replace(/`[^`]+`/g, "x").split(PIECES).map((s, i) => (i % 2 ? "x" : s)).join("")), `${where}: a wrong sign in "${line.slice(0, 80)}"`); }
       else if (line.head) check([line.head], where);
       else if (line.box === "mind") walk(line.lines, where);
       else if (line.box === "task") {
@@ -125,22 +125,60 @@ test("MATH1052 explained in depth: every chapter is complete and can be shown", 
         check([line.title], where); walk(line.lines, where); walk(line.work, where);
       } else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
       else if (line.list) walk(line.list, where);
-      else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore), where);
+      else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore) || TRACES.some((t) => line.explore === `cmemory ${t.id}`), where);
       else { if (line.fig) shown.add(line.fig); check([line], where); }
     }
   };
-  for (const c of chapters) {
-    const where = `${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question");
-    walk(c.lines, where);
-    const solved = c.lines.filter((l) => l.box === "task"), last = heads.slice(-2).map((l) => l.head);
-    if (c.number < 25) assert.ok(heads.length >= 4 && questions.length >= 2 && solved.length >= 2 && last[0] === "What to take along" && last[1] === "Questions with full solutions", where);
-    assert.ok(c.number > 14 ? !c.week : c.week && c.from < c.to, `${where}: pages of the workbook`);
-    assert.ok(JSON.stringify(c.lines).split(/\s+/).length > 700, `${where} is long enough`);
-  }
-  const marks = (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks);
-  assert.deepEqual([27, 28, 29].map((n) => [marks(n).length, marks(n).reduce((a, b) => a + b, 0)]), [[10, 100], [8, 100], [10, 100]], "each paper is complete");
+  /** A chapter that teaches: explanations, what to take along, and at the end questions with solutions. */
+  const teaches = (c) => {
+    const where = `${course} ${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question"), solved = c.lines.filter((l) => l.box === "task"), last = heads.slice(-2).map((l) => l.head);
+    assert.ok(heads.length >= 4 && questions.length >= 2 && solved.length >= 2 && last[0] === "What to take along" && last[1] === "Questions with full solutions", where);
+  };
+  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); assert.ok(wordsIn(c.lines) > 700, `${course} ${c.number} is long enough`); }
+  return { chapters, tasks, teaches, marks: (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks), topics: COURSES.find((c) => c.id === course).topics };
+}
+const sum = (list) => list.reduce((a, b) => a + b, 0), unused = (sign, shown) => ILLUSTRATIONS.filter((f) => sign.test(f.id) && f.g !== undefined && !shown.has(f.id)).map((f) => f.id);
+
+test("MATH1052 explained in depth: every chapter is complete and can be shown", () => {
+  const shown = new Set(), { chapters, tasks, teaches, marks, topics } = chaptersOf("MATH1052", shown);
+  assert.equal(chapters.length, 30);
+  assert.deepEqual([...new Set(chapters.filter((c) => c.number < 26).map((c) => c.topic))], topics.map((_, i) => i), "each topic of the course has a chapter, in order");
+  for (const c of chapters) { if (c.number < 25) teaches(c); assert.ok(c.number > 14 ? !c.week : c.week && c.from < c.to, `${c.title}: pages of the workbook`); }
+  assert.deepEqual([27, 28, 29].map((n) => [marks(n).length, sum(marks(n))]), [[10, 100], [8, 100], [10, 100]], "each paper is complete");
   assert.ok(tasks.length >= 109);
-  assert.deepEqual(ILLUSTRATIONS.filter((f) => /^m\d/.test(f.id) && !shown.has(f.id)).map((f) => f.id), [], "each picture has its place in a text");
+  assert.deepEqual(unused(/^m\d/, shown), [], "each picture has its place in a text");
+});
+
+test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 13", () => {
+  const shown = new Set(), { chapters, tasks, teaches, marks, topics } = chaptersOf("CSSE2310", shown);
+  assert.equal(chapters.length, 38);
+  assert.deepEqual([...new Set(chapters.map((c) => c.topic).filter((i) => i !== undefined))].sort((a, b) => a - b), topics.map((_, i) => i), "each topic has a chapter");
+  assert.deepEqual([...new Set(chapters.map((c) => c.week))], Array.from({ length: 13 }, (_, i) => i + 1), "each week has chapters, in order");
+  assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), [1, 23, 38]);
+  for (const c of chapters) if (c.number < 38) teaches(c);
+  assert.equal(sum(marks(38)), 100);
+  assert.ok(tasks.length >= 120);
+  assert.deepEqual(unused(/^c\d/, shown), []);
+  // Programs, sessions, and those that are wrong on purpose
+  const all = []; (function collect(lines) { for (const l of lines) if (l && typeof l === "object") { if (l.code !== undefined) all.push(l); collect(l.lines || []); collect(l.work || []); } })(chapters.flatMap((c) => c.lines));
+  assert.ok(all.filter((l) => /\.c$/.test(l.name || "")).length > 130 && all.filter((l) => l.lang === "term").length > 130 && all.filter((l) => l.bad).length > 20, `${all.length}`);
+  assert.ok(all.filter((l) => l.lang === "term").every((l) => /^(\$|\(gdb\)) /m.test(l.code)), "sessions show what was typed");
+  for (const { code, lang } of all) assert.equal(highlight(code, lang).map((l) => l.map(([s]) => s).join("")).join("\n"), code, "colors change no letter");
+});
+
+test("the recorded programs: memory, arrows and notes fit together", () => {
+  assert.equal(TRACES.length, 7);
+  for (const t of TRACES) {
+    assert.ok(t.n && t.steps.length > 8 && t.steps.every((s) => s.line >= 1 && s.line <= t.code.length && s.frames.length), t.id);
+    assert.ok(Object.keys(t.notes).every((n) => t.code[n - 1].trim()), t.id);
+    for (const s of t.steps) {
+      const places = new Set(), arrows = [];
+      for (const c of [...s.frames.flatMap((f) => f.vars.map((v) => v.c)), ...s.heap.map((b) => b.c)]) { c.forEach((x, i) => { places.add(x.a); if (c.length > 1 && i === c.length - 1) places.add(2 * x.a - c[i - 1].a); if (x.p) arrows.push(x.p); }); }
+      for (const p of arrows) assert.ok(places.has(p), `${t.id}, line ${s.line}: an arrow leads to nothing`);
+    }
+  }
+  const last = (id) => TRACES.find((t) => t.id === id).steps.at(-1);
+  assert.equal(last("swap").out, "8 3\n"); assert.ok(last("list").heap.length === 3 && last("list").heap.every((b) => !b.live), "everything was released");
 });
 
 test("the signs of the chapters", () => {
@@ -148,6 +186,8 @@ test("the signs of the chapters", () => {
   assert.deepEqual(read("$$ \\boxed{\\ a = \\frac{b}{c}\\ } $$"), [{ tex: "a = \\frac{b}{c}", framed: true }]);
   assert.deepEqual(read(":::task Limits | 10 | 14\nDoes it exist?\n---\n**No.**\n> Look twice\n:::"), [{ box: "task", title: "Limits", marks: 10, see: 14, lines: ["Does it exist?"], work: ["**No.**", { box: "mind", lines: ["Look twice"] }] }]);
   assert.deepEqual(read("$$ \\boxed{a} = \\frac{b}{c} $$"), [{ tex: "\\boxed{a} = \\frac{b}{c}" }], "only a whole formula gets the frame");
+  assert.deepEqual(read("Use `a || \"b\"`.\n\n```c a.c | int x;\nint x;\n\n  y;\n```\n```c bad\nz\n```\n| `p|q` | r |"), ["Use `a || \"b\"`.", { code: "int x;\n\n  y;", lang: "c", name: "a.c" }, { code: "z", lang: "c", bad: true }, { table: [["`p|q`", "r"]], plain: true }]);
+  assert.throws(() => read("```c\nno end"), /without an end/);
   assert.throws(() => read(":::idea\nno end"), /without an end/);
   assert.throws(() => read("a\n\n---\nb"), /without a question/);
 });
