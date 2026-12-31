@@ -164,6 +164,7 @@ test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 1
   assert.ok(all.filter((l) => /\.c$/.test(l.name || "")).length > 130 && all.filter((l) => l.lang === "term").length > 130 && all.filter((l) => l.bad).length > 20, `${all.length}`);
   assert.ok(all.filter((l) => l.lang === "term").every((l) => /^(\$|\(gdb\)) /m.test(l.code)), "sessions show what was typed");
   for (const { code, lang } of all) assert.equal(highlight(code, lang).map((l) => l.map(([s]) => s).join("")).join("\n"), code, "colors change no letter");
+  assert.deepEqual(highlight("/*\n * NULL\n */\nint a; // b\n/* open", "c"), [[["/*", "note"]], [[" * NULL", "note"]], [[" */", "note"]], [["int", "type"], [" a; "], ["// b", "note"]], [["/* open", "note"]]], "a comment may have several lines");
 });
 
 test("the recorded programs: memory, arrows and notes fit together", () => {

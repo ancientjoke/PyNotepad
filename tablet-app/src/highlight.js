@@ -2,7 +2,7 @@
 
 const WORDS = "auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while NULL true false EOF".split(" ");
 const TYPES = "char double float int long short signed unsigned void bool size_t ssize_t FILE time_t pid_t off_t mode_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t uintptr_t va_list pthread_t pthread_mutex_t pthread_cond_t sem_t sigset_t socklen_t".split(" ");
-const C = /(\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(^[ \t]*#[ \t]*\w+)|(\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b)|(\b[A-Za-z_]\w*\b)/gm;
+const C = /(\/\*[\s\S]*?(?:\*\/|$(?![\s\S]))|\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(^[ \t]*#[ \t]*\w+)|(\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b)|(\b[A-Za-z_]\w*\b)/gm;
 const SHELL = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')|(\$\{?[\w?!@#*]+\}?)|(\b(?:if|then|else|elif|fi|for|in|do|done|while|case|esac|function|return|exit)\b)/gm;
 
 /** Pieces of code: [text, kind]; kinds: note, text, pre, number, word, type, call. */

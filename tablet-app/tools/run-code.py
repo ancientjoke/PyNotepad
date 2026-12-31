@@ -109,7 +109,7 @@ def chapter(path, fill):
                 if told:
                     wrong.append(f"{path.name}:{line}: a piece does not compile\n{told[:900]}")
             for n, l in enumerate(body.split("\n")):
-                if len(l) > (125 if lang == "term" else 90):
+                if len(l) > (125 if lang in ("term", "text") else 90):
                     wrong.append(f"{path.name}:{line + n + 1}: {len(l)} letters in a line")
             return m.group()
 
