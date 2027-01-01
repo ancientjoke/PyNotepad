@@ -3,16 +3,17 @@
 
 import { KINDS } from "./boxes.js";
 import { icon } from "./icons.js";
+import { MARKS } from "./pieces.js";
 import { settings } from "./settings.js";
 import { button, h, pickFiles, toast } from "./ui.js";
-import { isOpen } from "./windows.js";
+import { closeWindow, isOpen } from "./windows.js";
 
 const files = (...how) => async (ws) => { const chosen = await pickFiles(...how); if (chosen.length) await ws.insertFiles(chosen); };
 const opens = (id, open) => [(ws) => { open(ws); ws.showTools(); }, () => isOpen(id)];
 const tool = (name) => [(ws) => ws.choose(name), (ws) => ws.editor?.tool === name];
 const zoomed = (by) => (ws) => { const e = ws.editor; e.zoomAt(e.view.scale * by, e.width / 2, e.height / 2); e.quick(); e.rest(); };
 
-export const GROUPS = ["Writing", "Boxes", "Tools", "Insert", "Page", "Windows"];
+export const GROUPS = ["Writing", "Boxes", "Marks", "Tools", "Insert", "Page", "Windows"];
 const LIST = {
   Writing: {
     zoom: ["Zoom Writing", "Zoom", "zoomwrite", (ws) => ws.toggleZoom(), (ws) => Boolean(ws.zoom)],
@@ -21,6 +22,7 @@ const LIST = {
     undo: ["Undo", "Undo", "undo", (ws) => ws.doc.undo()], redo: ["Redo", "Redo", "redo", (ws) => ws.doc.redo()],
     pin: ["Pin", "Pin", "pin", (ws) => { const items = ws.editor.selected(); if (items.length) { ws.pins.add(items); ws.editor.select([]); } else { ws.choose("lasso"); toast("Draw around what you want to pin, then tap Pin again."); } }],
     swap: ["Last Tool", "Last Tool", "again", (ws) => ws.swapTool()],
+    tidy: ["Tidy Up", "Tidy Up", "tidy", (ws) => ws.flow.tidy()], fold: ["Fold", "Fold", "fold", (ws, b) => ws.flow.foldChoice(b)], ruler: ["Ruler", "Ruler", "ruler", (ws) => ws.toggleRuler(), (ws) => Boolean(ws.ruler)],
     helpers: ["Note Helpers", "Helpers", "bolt", (ws, b) => ws.flow.menu(b)],
   },
   Boxes: {
@@ -28,7 +30,12 @@ const LIST = {
     box: ["Other Box", "Box", "plus", (ws, b) => ws.flow.boxMenu(b)],
     missed: ["Missed It", "Missed", "missed", (ws) => ws.flow.missed(), null, "#ff9f45"],
     record: ["Record Sound", "Record", "mic", (ws) => ws.flow.record(), (ws) => Boolean(ws.recorder.active)],
-    nextgap: ["Next Gap", "Next Gap", "next", (ws) => ws.flow.nextGap()], boxes: ["All Boxes", "All Boxes", "list", ...opens("boxes", (ws) => ws.flow.overview())],
+    nextgap: ["Next Gap", "Next Gap", "next", (ws) => ws.flow.nextGap()], boxes: ["All Boxes", "All Boxes", "list", ...opens("boxes", (ws) => (isOpen("boxes") ? closeWindow("boxes") : ws.flow.overview()))],
+  },
+  Marks: {
+    ...Object.fromEntries(MARKS.map(([k, n, , c]) => [`mark${k}`, [`Mark: ${n}`, n, { ask: "hint", exam: "exam", do: "check" }[k], (ws) => ws.marks.put(k), null, c]])),
+    beside: ["Tap beside Lines", "Beside", "list", (ws) => { ws.editor.setTool("mark"); ws.showTools(); }, (ws) => ws.editor?.tool === "mark"], marks: ["All Marks", "All Marks", "list", ...opens("marks", (ws) => ws.marks.window.open(true))], highlights: ["Marked Text", "Marked", "marker", ...opens("highlights", (ws) => ws.highlights.window.open(true))],
+    card: ["Make a Card", "Card", "cardask", (ws) => ws.flow.card()], learn: ["Learn Cards", "Learn", "cards", (ws) => ws.app.cards.open()],
   },
   Tools: {
     pen: ["Pen", "Pen", "pen", ...tool("pen")], marker: ["Marker", "Marker", "marker", ...tool("marker")], eraser: ["Eraser", "Eraser", "eraser", ...tool("eraser")], lasso: ["Lasso Select", "Lasso", "lasso", ...tool("lasso")],

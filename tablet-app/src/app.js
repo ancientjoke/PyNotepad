@@ -19,8 +19,10 @@ import { BLACK, drawPage, GROUNDS, HEADER, thumbnail } from "./render.js";
 import { onSetting, settings } from "./settings.js";
 import { closeWheel, wheelOpen } from "./quick.js";
 import { Todo } from "./todo.js";
+import { Cards } from "./cards.js";
 import { canRecognize, canBeQuick, canStayAwake, keepAwake, quickScreen, nativePen, FileWriter, incomingFiles, languages, shellTheme } from "./shell.js";
 import { store } from "./store.js";
+import { cloned } from "./versions.js";
 import { askText, button, closeTop, dialog, h, pickFiles, segments, toast } from "./ui.js";
 import { Workspace } from "./workspace.js";
 import { updateWriting } from "./writing.js";
@@ -38,6 +40,7 @@ class App {
     this.open_ = new Map(); // id -> { doc, busy, saving, reading } of loaded documents
     this.loading = new Map();
     this.todo = new Todo(this);
+    this.cards = new Cards(this);
     this.library = new Library(this);
     this.workspace = new Workspace(this);
     document.body.append(this.library.root, this.workspace.root);
@@ -55,6 +58,7 @@ class App {
     window.nppBack = () => this.back();
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
+    await this.cards.load();
     await this.todo.load();
     await this.workspace.pins.load();
     await this.library.refresh();
@@ -364,10 +368,7 @@ class App {
     if (!meta || meta === "new") meta = await store.create("board", await this.freeTitle("Whiteboard"), newContent("board"));
     const doc = await this.load(meta.id), all = doc.extent(), box = items.reduce((b, i) => union(b, boundsOf(i)), null);
     const [dx, dy] = all ? [all.x + all.w + 60 - box.x, all.y - box.y] : [-box.x - box.w / 2, -box.y - box.h / 2];
-    doc.add(items.map((item) => {
-      const { p, g, lock, ...rest } = moved(item, dx, dy);
-      return { ...rest, id: uid() };
-    }));
+    doc.add(cloned(items.map((item) => moved(item, dx, dy))).map(({ p, g, lock, ...rest }) => rest));
     const current = this.workspace.active, from = this.workspace.doc?.meta.id, view = { ...this.workspace.editor.view };
     await this.save(this.open_.get(meta.id));
     toast(`Added to "${doc.meta.title}".`, { label: "Open", action: async () => {
@@ -920,9 +921,11 @@ class App {
     try {
       await this.saveAll();
       await this.todo.saved;
-      const { count, folders } = await readBackup(file);
+      const { count, folders, learn } = await readBackup(file);
       await this.todo.load();
       await this.workspace.pins.load();
+      await this.cards.load();
+      if (learn) settings.learn = { ...learn, ...settings.learn };
       settings.folders = [...new Set([...(settings.folders || []), ...folders])];
       await this.library.refresh();
       toast(count === 1 ? "1 document restored." : `${count} documents restored.`);

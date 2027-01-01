@@ -43,6 +43,8 @@ const DEFAULTS = {
   practice: "tasks",
   quick: true, // tapping twice on an empty place opens a menu there
   boxKinds: [], // own kinds of boxes: [id, name, color]
+  mark: "ask", // which mark a tap beside a line makes
+  ruler: {}, // its last angle
   zoomWrite: {}, // the strip to write large in: how large, and its height
   wheel: {}, // the pen wheel: its two pens and its colors, see quick.js
   dock: false, // favorite pens at the side

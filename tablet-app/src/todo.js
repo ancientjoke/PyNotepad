@@ -91,14 +91,14 @@ export class Todo {
     host.hidden = !settings.todo;
     this.day = T.today();
     if (host.hidden) return;
-    const now = T.today(), { open, later, old, all } = T.summary(this.data, now), room = innerHeight < 620 ? 1 : 3, shown = open.slice(0, room);
+    const now = T.today(), { open, later, old, all } = T.summary(this.data, now), { due } = this.app.cards, room = innerHeight < 620 ? 1 : 3, shown = open.slice(0, room);
     const count = open.length ? `${open.length} open` : all ? "All done today" : "Nothing for today";
     host.replaceChildren(
       button([h("span", { class: "todo-top" }, h("strong", {}, "To-Do"), h("span", {}, T.dayName(now)))], () => this.open(), { class: "todo-open", "aria-label": `To-Do, ${count}` }),
       ...shown.map((e) => h("div", { class: "todo-line" },
         button(h("i"), () => { this.set(T.toggle(this.data, now, e.id)); toast("Done.", { label: "Undo", action: () => this.undo() }); }, { class: "todo-tick", "aria-label": `Done: ${e.text || "handwriting"}` }),
         e.ink ? this.inkOf(e) : h("span", { class: "todo-words" }, e.text))),
-      h("span", { class: "todo-foot" }, [count, later && `${later} later this week`, old && `${old} left over`].filter(Boolean).join(", ")),
+      h("span", { class: "todo-foot" }, [count, later && `${later} later this week`, old && `${old} left over`, due && `${due} ${due === 1 ? "card" : "cards"} to learn`].filter(Boolean).join(", ")),
       h("b", { class: "todo-count", "aria-hidden": "true" }, String(open.length)),
     );
   }
@@ -168,7 +168,7 @@ class Panel {
       h("h2", {}, "To-Do"),
       segments([["pen", "Pen"], ["type", "Type"], ["eraser", "Eraser"]], todo.mode, (mode) => { this.finishTyping(); todo.mode = mode; this.showHead(); }),
       iconButton("undo", "Undo", () => todo.undo(), { disabled: !todo.undos.length }), iconButton("redo", "Redo", () => todo.redo(), { disabled: !todo.redos.length }),
-      h("span", { class: "space" }), button("Today", () => this.toToday(), { class: "chip" }), button("+ Repeat", () => this.askWeekly(), { class: "chip", "aria-label": "Something for Every Week" }), iconButton("close", "Close", () => this.close()),
+      h("span", { class: "space" }), todo.app.cards.due > 0 && button(`Learn ${todo.app.cards.due} ${todo.app.cards.due === 1 ? "Card" : "Cards"}`, () => todo.app.cards.open(), { class: "chip" }) || "", button("Today", () => this.toToday(), { class: "chip" }), button("+ Repeat", () => this.askWeekly(), { class: "chip", "aria-label": "Something for Every Week" }), iconButton("close", "Close", () => this.close()),
     );
     // Beside the name of this week, where it moves nothing when it appears
     this.old?.replaceChildren(...(old ? [h("span", {}, `${old} left over`), button("Move to Today", (e) => menu(e.currentTarget, [

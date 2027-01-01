@@ -3,12 +3,15 @@
 // in boxes.js.
 
 import { boxesIn, contentOf, GAP, KINDS, newBox, nextLine, roomFor, wrapped } from "./boxes.js";
+import { all as allFolds, closed, folded, foldsIn, followed, opened, unfolded } from "./fold.js";
 import { union } from "./geometry.js";
 import { icon } from "./icons.js";
-import { boundsOf } from "./ink.js";
+import { boundsOf, moved } from "./ink.js";
+import { lineBeside, MARKS } from "./pieces.js";
 import { background, drawItem } from "./render.js";
 import { settings } from "./settings.js";
 import { canRecord, playing } from "./sound.js";
+import { remarked, tidied } from "./tidy.js";
 import { askText, button, h, iconButton, menu, palette, popover, time, toast } from "./ui.js";
 import { closeWindow, isOpen, toggleWindow } from "./windows.js";
 
@@ -46,7 +49,7 @@ export class Flow {
   // The next line ------------------------------------------------------------------------------------
 
   next() {
-    const { editor } = this, { doc } = editor, chosen = editor.selected().filter((i) => !i.lock && !["tape", "alt", "box", "clip", "pdf"].includes(i.t)), made = nextLine(doc, chosen);
+    const { editor } = this, { doc } = editor, chosen = editor.selected().filter((i) => !i.lock && !["tape", "alt", "box", "clip", "pdf", "fold", "mark"].includes(i.t)), made = nextLine(doc, chosen);
     if (!made) return toast("Write a line first. This copies it below itself, so that you only change what changes.");
     doc.apply({ items: made.items, ...(made.pages ? { pages: made.pages } : {}) });
     const page = made.line[0].p || null, box = made.line.reduce((all, i) => union(all, boundsOf(i)), null);
@@ -98,6 +101,8 @@ export class Flow {
 
   /** A tap on the name of a box, or on a gap. */
   tapped(box, at) {
+    if (box.t === "fold") return this.toggleFold(box);
+    if (box.t === "mark") return this.ws.marks.tapped(box, at);
     const { doc } = this.editor, sound = box.a && doc.audio.find((s) => s.id === box.a[0]);
     if (box.k === "gap" && sound) return playing(sound, box.a[1], [["Filled In", () => this.filled(box)], ["Next Gap", () => this.nextGap(box)]]);
     if (box.k === "gap" && box.a && this.ws.recorder.active?.id === box.a[0]) toast("You can listen to it as soon as the recording has ended.");
@@ -111,6 +116,81 @@ export class Flow {
       { icon: "list", label: `All ${box.n} Boxes...`, action: () => this.overview(box.k) }, "-",
       { icon: "close", label: "Remove Only the Box", action: () => doc.remove(new Set([box.id])) },
       { icon: "trash", label: "Delete with Content", danger: true, action: () => doc.remove(new Set([box.id, ...content.map((i) => i.id)])) },
+    ]);
+  }
+
+  // Tidy Up ------------------------------------------------------------------------------------------------
+
+  /** What is selected, or what one draws around next. */
+  chosen(what, then) {
+    const { editor } = this, items = editor.selected().filter((i) => !i.lock);
+    if (items.length) return then(items);
+    if (editor.tool !== "lasso") this.ws.choose("lasso");
+    this.wish = then;
+    toast(what);
+  }
+  /** Something was selected: whoever asked for it gets it. */
+  selected(items) {
+    const { wish } = this;
+    if (!wish || !items.length) return;
+    this.wish = null;
+    wish(items);
+  }
+
+  tidy() {
+    this.chosen("Draw around the writing that should be tidied up.", (items) => {
+      const { doc } = this.editor, pages = new Set(items.map((i) => i.p || null)), changes = new Map();
+      for (const page of pages) {
+        const ink = items.filter((i) => i.t === "pen" && (i.p || null) === page), paper = doc.pages.find((p) => p.id === page), rule = paper && !paper.pdf ? { lined: 24, grid: 24, cornell: 24, narrow: 18 }[paper.paper] || 0 : 0, found = tidied(ink, rule), all = [...found.values()].map(boundsOf);
+        // It stays on its page
+        const over = paper && all.length ? Math.max(...all.map((b) => b.y + b.h)) - paper.h + 4 : 0, up = over > 0 ? (rule ? Math.ceil(over / rule) * rule : over) : 0, after = up ? new Map([...found].map(([id, s]) => [id, moved(s, 0, -up)])) : found;
+        for (const [id, s] of [...after, ...remarked(items.filter((i) => i.t === "marker" && (i.p || null) === page), new Map(ink.map((s) => [s.id, s])), after)]) changes.set(id, s);
+      }
+      // The triangle of a fold and the marks beside a line go with it
+      const on = (kind) => [...doc.atlas.of(kind)].filter((i) => pages.has(i.p || null)), follow = followed(on("fold"), changes, doc.items), box = (list) => list.reduce((b, i) => union(b, boundsOf(i)), null);
+      for (const m of on("mark")) { const line = lineBeside(doc, m.p || null, m.y + m.h / 2, m.x + m.w), [a, b] = [box(line), box(line.map((i) => changes.get(i.id) || i))]; if (line.some((i) => changes.has(i.id))) follow.set(m.id, moved(m, b.x - a.x, b.y + b.h / 2 - a.y - a.h / 2)); }
+      for (const [id, i] of follow) changes.set(id, i);
+      if (!changes.size) return toast("There is no handwriting in it.");
+      doc.replace(changes);
+      toast("Tidied up.", { label: "Undo", action: () => doc.undo() });
+    });
+  }
+
+  // Folding ------------------------------------------------------------------------------------------------------
+
+  fold() {
+    this.chosen("Draw around a heading and what belongs to it.", (items) => {
+      const { editor } = this, { doc } = editor, made = new Set(items.map((i) => i.p || null)).size === 1 && folded(doc, items);
+      if (!made) return toast("The first line is the heading. There has to be something below it, on the same page.");
+      doc.apply({ items: made.items, ...(made.pages ? { pages: made.pages } : {}) });
+      this.write();
+    });
+  }
+
+  /** The triangle: open or close. */
+  toggleFold(fold) {
+    const { doc } = this.editor;
+    const next = fold.open ? closed(doc, fold) : opened(doc, fold);
+    if (!next) return this.foldMenu(fold);
+    doc.apply({ items: next.items, ...(next.pages ? { pages: next.pages } : {}) });
+  }
+
+  foldMenu(fold) {
+    const { doc } = this.editor, [x, y] = this.editor.toScreen(fold.x + doc.origin(fold.p).x, fold.y + doc.origin(fold.p).y), b = this.editor.host.getBoundingClientRect();
+    menu({ getBoundingClientRect: () => new DOMRect(b.left + x, b.top + y, 20, 24) }, [{ icon: "close", label: "Remove the Fold", action: () => { const { items, pages } = unfolded(doc, fold); doc.apply({ items, ...(pages ? { pages } : {}) }); } }]);
+  }
+
+  allFolds(open) {
+    const { doc } = this.editor, { items, pages } = allFolds(doc, open);
+    if (items !== doc.items) doc.apply({ items, ...(pages !== doc.pages ? { pages } : {}) });
+  }
+
+  /** Without folds one is made; with some, one can open or close all of them. */
+  foldChoice(anchor) {
+    const folds = foldsIn(this.editor.doc);
+    if (!folds.length || this.editor.selection.size) return this.fold();
+    menu(anchor, [
+      { icon: "plus", label: "Fold Something Else", action: () => this.fold() }, folds.some((f) => f.open) && { icon: "up", label: "Close All", action: () => this.allFolds(false) }, folds.some((f) => !f.open) && { icon: "down", label: "Open All", action: () => this.allFolds(true) },
     ]);
   }
 
@@ -200,13 +280,27 @@ export class Flow {
 
   /** All of this in one menu. */
   menu(anchor) {
-    const tile = (picture, label, action, on = false) => button([icon(picture), h("span", {}, label)], () => { entry.close(); action(); }, { class: `quick-tile${on ? " on" : ""}`, "aria-label": label });
-    const { ws } = this, entry = popover(anchor, () => h("div", { class: "quick-grid", style: { gridTemplateColumns: "repeat(4, 1fr)" } }, [
-      tile("zoomwrite", "Zoom Writing", () => ws.toggleZoom(), Boolean(ws.zoom)), tile("nextline", "Next Line", () => this.next()), tile("missed", "Missed It", () => this.missed()), tile("mic", ws.recorder.active ? "Stop Sound" : "Record", () => this.record(), Boolean(ws.recorder.active)),
-      ...KINDS.map(([id, n, c]) => { const t = tile("box2", n, () => this.box(id)); t.querySelector("svg").style.color = c; return t; }),
-      tile("plus", "Other Box", () => this.boxMenu(anchor)), tile("list", "All Boxes", () => this.overview()), tile("wheel", "Pen Wheel", () => ws.openWheel()), tile("check", "To-Do", () => ws.app.openTodo()),
+    const tile = (picture, label, action, on = false, color = null) => { const t = button([typeof picture === "string" ? icon(picture) : picture, h("span", {}, label)], () => { entry.close(); action(); }, { class: `quick-tile${on ? " on" : ""}`, "aria-label": label }); if (color) t.firstChild.style.color = color; return t; };
+    const sign = ([, , s, c]) => h("i", { class: "mark-sign", style: { background: c } }, s), { ws } = this, narrow = innerWidth < 560, entry = popover(anchor, () => h("div", { class: "quick-grid", style: { gridTemplateColumns: `repeat(${narrow ? 4 : 6}, 1fr)` } }, [
+      tile("zoomwrite", "Zoom Writing", () => ws.toggleZoom(), Boolean(ws.zoom)), tile("nextline", "Next Line", () => this.next()), tile("tidy", "Tidy Up", () => this.tidy()), tile("fold", "Fold", () => this.foldChoice(anchor)), tile("ruler", "Ruler", () => ws.toggleRuler(), Boolean(ws.ruler)), tile("wheel", "Pen Wheel", () => ws.openWheel()),
+      ...KINDS.map(([id, n, c]) => tile("box2", n, () => this.box(id), false, c)), tile("plus", "Other Box", () => this.boxMenu(anchor)), tile("list", "All Boxes", () => this.overview()),
+      ...MARKS.map((m) => tile(sign(m), `Mark: ${m[1]}`, () => ws.marks.put(m[0]))), tile("list", "All Marks", () => ws.marks.window.open()), tile("marker", "Marked Text", () => ws.highlights.window.open()), tile("check", "To-Do", () => ws.app.openTodo()),
+      tile("missed", "Missed It", () => this.missed()), tile("mic", ws.recorder.active ? "Stop Sound" : "Record", () => this.record(), Boolean(ws.recorder.active)), tile("cardask", ws.app.cards.question ? "Answer" : "Make a Card", () => this.card()), tile("cards", "Learn Cards", () => ws.app.cards.open()),
     ]));
     return entry;
+  }
+
+  /** The question of a card, or its answer if there is a question already. */
+  card() {
+    const { cards } = this.ws.app, waits = cards.question;
+    this.chosen(waits ? "Draw around the answer." : "Draw around the question.", (items) => {
+      const used = items.filter((i) => !["fold", "mark", "box", "alt"].includes(i.t));
+      if (!used.length) return;
+      if (waits) cards.answer(used); else cards.ask(used, this.editor.doc);
+      this.editor.select([]);
+      // The answer usually follows at once
+      if (!waits) this.wish = (more) => { if (cards.question) { const back = more.filter((i) => !["fold", "mark", "box", "alt"].includes(i.t)); if (back.length) { cards.answer(back); this.editor.select([]); } } };
+    });
   }
 }
 

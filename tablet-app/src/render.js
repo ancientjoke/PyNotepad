@@ -5,6 +5,7 @@ import { boundsOf, opacityOf, pathOf } from "./ink.js";
 import { hasPdfPicture, pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
 import { goodRange, parseFormula, tick } from "./formula.js";
 import { placeIn, shapeOf, traceFigure } from "./figures.js";
+import { words as foldWords } from "./fold.js";
 import { store } from "./store.js";
 
 export const CANVAS = { light: "#e9ebee", dark: "#000000" };
@@ -171,6 +172,10 @@ export function drawItem(ctx, item, env = {}) {
     drawCover(ctx, item, env);
   } else if (item.t === "box") {
     drawBox(ctx, item, env);
+  } else if (item.t === "fold") {
+    if (env.frames !== false) drawFold(ctx, item, env);
+  } else if (item.t === "mark") {
+    drawMark(ctx, item, env);
   } else if (item.t === "alt") {
     if (env.frames) drawFrame(ctx, item, env);
   } else if (item.t === "shape") {
@@ -377,6 +382,44 @@ function drawLabel(ctx, { x, y, label, c, of, mark }) {
   ctx.textBaseline = "middle";
   ctx.fillText(label, x + w / 2, y + 10.5);
 }
+
+/** The triangle beside a heading, and how much is hidden below it. */
+function drawFold(ctx, item, env) {
+  const c = shown(item.c, env), x = item.x + 10, y = item.y + item.h / 2;
+  ctx.fillStyle = c;
+  ctx.beginPath();
+  for (const [u, v] of item.open ? [[-6, -4], [6, -4], [0, 5]] : [[-4, -6], [5, 0], [-4, 6]]) ctx.lineTo(x + u, y + v);
+  ctx.closePath();
+  ctx.fill();
+  if (item.open) return;
+  const text = foldWords(item), left = item.x + item.tx;
+  ctx.font = `10.5px ${FONT}`;
+  const w = ctx.measureText(text).width + 14;
+  ctx.globalAlpha = 0.16;
+  ctx.beginPath();
+  ctx.roundRect(left, y - 9, w, 18, 4);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, left + 7, y + 0.5);
+}
+
+/** A round mark at the margin: to ask, for the exam, to do. */
+function drawMark(ctx, { x, y, w, k, c, done }, env) {
+  const color = shown(c, env), r = w / 2 - 1, [cx, cy] = [x + w / 2, y + w / 2];
+  if (done) ctx.globalAlpha = 0.45;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = ctx.fillStyle = env.dark ? "#000000" : "#ffffff";
+  if (k === "do") { ctx.lineWidth = 2.6; ctx.lineCap = ctx.lineJoin = "round"; ctx.beginPath(); for (const [u, v] of CHECK) ctx.lineTo(cx + u, cy + v); ctx.stroke(); return; }
+  ctx.font = `bold 15px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(k === "ask" ? "?" : "!", cx, cy + 1);
+}
+export const CHECK = [[-5, 0.5], [-1.5, 4], [5, -4]];
 
 /** A box with a name: a strong line at the left, a thin one around it. Gaps are dashed and can be heard. */
 function drawBox(ctx, item, env) {

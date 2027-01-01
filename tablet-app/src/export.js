@@ -14,7 +14,7 @@ import { placeIn, shapeOf, traceFigure } from "./figures.js";
 import { grow, uid } from "./geometry.js";
 import { opacityOf, round, trace } from "./ink.js";
 import { preparePdfPicture } from "./pdf.js";
-import { drawScene, fontOf, linesOf, loadImages, ruling, spacing, wordsOf } from "./render.js";
+import { drawScene, fontOf, linesOf, loadImages, ruling, spacing, CHECK, wordsOf } from "./render.js";
 import { filesOf, store } from "./store.js";
 
 // PDF ------------------------------------------------------------------------------
@@ -159,6 +159,14 @@ class PdfPainter {
       if (item.t === "marker") ops.push(this.transparency(page, 0.5, "Multiply"));
       if (item.d) ops.push(setDashPattern([width * 3, width * 2.6], 0));
       ops.push(setStrokingColor(colorOf(item.c)), setLineWidth(width), setLineCap(item.t === "marker" ? 0 : 1), setLineJoin(1), ...path.ops, stroke());
+    } else if (item.t === "mark") {
+      const path = new PdfPath(), r = item.w / 2 - 1, [cx, cy] = [item.x + item.w / 2, item.y + item.h / 2];
+      path.ellipse(cx, cy, r, r, 0, 0, Math.PI * 2);
+      ops.push(setFillingColor(colorOf(item.c)), ...path.ops, fill());
+      if (item.k === "do") { const tick = new PdfPath(); CHECK.forEach(([u, v]) => tick.lineTo(cx + u, cy + v)); ops.push(setStrokingColor(rgb(1, 1, 1)), setLineWidth(2.6), setLineCap(1), setLineJoin(1), ...tick.ops, stroke()); }
+      else { const text = item.k === "ask" ? "?" : "!"; ops.push(...(await this.text(page, { t: "text", text, size: 15, b: true, c: "#ffffff", x: cx - widthOf({ text, size: 15, b: true }) / 2, y: cy - 10, w: 30 }))); }
+    } else if (item.t === "fold") {
+      // Everything is open in a PDF, so there is nothing to tap
     } else if (item.t === "box") {
       const path = new PdfPath(), bar = new PdfPath(), gap = item.k === "gap";
       path.rect(item.x, item.y, item.w, item.h);
@@ -439,7 +447,7 @@ export async function writeBackup(writer, progress) {
     add(`documents/${meta.id}.json`, strToU8(JSON.stringify({ meta, content }, compact)), true);
     for (const file of filesOf(content)) files.set(file, "");
   }
-  for (const place of ["elements", "pins"]) for (const file of filesOf((await store.content(place)) || { pages: [], items: [] })) files.set(file, "");
+  for (const place of ["elements", "pins", "cards"]) for (const file of filesOf((await store.content(place)) || { pages: [], items: [] })) files.set(file, "");
   for (const id of files.keys()) {
     const entry = await store.file(id);
     if (!entry) continue;
@@ -450,6 +458,8 @@ export async function writeBackup(writer, progress) {
   if (elements) add("elements.json", strToU8(JSON.stringify(elements, compact)), true);
   const pins = await store.content("pins");
   if (pins?.list?.length) add("pins.json", strToU8(JSON.stringify({ list: pins.list }, compact)), true);
+  const cards = await store.content("cards");
+  if (cards?.list?.length) add("cards.json", strToU8(JSON.stringify({ list: cards.list, learn: JSON.parse(localStorage.getItem("settings") || "{}").learn || {} }, compact)), true);
   const todo = await store.content("todo");
   if (todo) add("todo.json", strToU8(JSON.stringify({ days: todo.days, weekly: todo.weekly }, compact)), true);
   add("files.json", strToU8(JSON.stringify(Object.fromEntries(files))), true);
@@ -475,6 +485,12 @@ export async function readBackup(blob) {
     const mine = await loadElements(), known = new Set(mine.map((e) => e.id));
     await saveElements([...mine, ...json("elements.json").list.filter((e) => !known.has(e.id))]);
   }
+  let learn = null;
+  if (parts["cards.json"]) {
+    const mine = (await store.content("cards"))?.list || [], known = new Set(mine.map((c) => c.id)), more = json("cards.json"), list = [...mine, ...more.list.filter((c) => !known.has(c.id))];
+    await store.saveContent("cards", { pages: [], items: list.flatMap((c) => [...c.ask.items, ...c.answer.items]), list });
+    learn = more.learn;
+  }
   if (parts["pins.json"]) {
     const mine = (await store.content("pins"))?.list || [], known = new Set(mine.map((p) => p.id)), list = [...mine, ...json("pins.json").list.filter((p) => !known.has(p.id))];
     await store.saveContent("pins", { pages: [], items: list.flatMap((p) => p.items), list });
@@ -489,6 +505,6 @@ export async function readBackup(blob) {
     await store.save(meta, doc.content);
     count++;
   }
-  return { count, folders: json("backup.json").folders || [] };
+  return { count, folders: json("backup.json").folders || [], learn };
 }
 

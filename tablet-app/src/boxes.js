@@ -31,13 +31,13 @@ export function lineOf(doc, stroke) {
   while (to < line.length - 1 && boundsOf(line[to + 1]).x - right < gap) { to++; right = Math.max(right, boundsOf(line[to]).x + boundsOf(line[to]).w); }
   const ink = line.slice(from, to + 1), box = boxOf(ink), have = new Set(ink.map((s) => s.id));
   // Typed text, formulas and marks in the same line belong to it
-  const more = doc.atlas.near(page, box).filter((i) => !have.has(i.id) && !i.lock && !["tape", "box", "image", "clip", "pdf", "alt", "pen"].includes(i.t) && boundsOf(i).h < box.h * 2 && contains(box, boundsOf(i).x + boundsOf(i).w / 2, boundsOf(i).y + boundsOf(i).h / 2));
+  const more = doc.atlas.near(page, box).filter((i) => !have.has(i.id) && !i.lock && !["tape", "box", "image", "clip", "pdf", "alt", "pen", "fold", "mark"].includes(i.t) && boundsOf(i).h < box.h * 2 && contains(box, boundsOf(i).x + boundsOf(i).w / 2, boundsOf(i).y + boundsOf(i).h / 2));
   return [...ink, ...more];
 }
 const median = (list) => [...list].sort((a, b) => a - b)[list.length >> 1] || 0;
 
 /** On ruled paper boxes begin and end on a line. */
-const ruledOf = (paper) => (paper && !paper.pdf ? { lined: RULE, grid: RULE, cornell: RULE, narrow: 18 }[paper.paper] || 0 : 0);
+export const ruledOf = (paper) => (paper && !paper.pdf ? { lined: RULE, grid: RULE, cornell: RULE, narrow: 18 }[paper.paper] || 0 : 0);
 const onLine = (v, step) => (step ? Math.ceil(v / step - 0.01) * step : v);
 
 /** What lies below a height in the same column. On a page the whole width is one column. */
@@ -65,10 +65,10 @@ export function cleared(doc, page, area, without = new Set(), space = 10) {
   return new Map(items.map((i) => [i.id, moved(i, 0, step)]));
 }
 
-/** The page after this one; the list of pages with a new one if there is none. */
-function pageAfter(doc, page) {
+/** The page after this one if there is room for something so high; otherwise the list of pages with a new one. */
+function pageAfter(doc, page, height) {
   const i = doc.pages.findIndex((p) => p.id === page), next = doc.pages[i + 1];
-  if (next && !next.pdf) return { id: next.id, pages: null };
+  if (next && !next.pdf && endOf(doc, next.id) + height < next.h - FOOT) return { id: next.id, pages: null };
   const { pdf, ...like } = doc.pages[i], made = { ...like, id: uid(), ...(pdf ? { paper: "blank" } : {}) };
   return { id: made.id, pages: [...doc.pages.slice(0, i + 1), made, ...doc.pages.slice(i + 1)] };
 }
@@ -96,7 +96,7 @@ export function roomFor(doc, h, { at = null, seen, width = 560 }) {
   if (!moves) {
     // No room here: below everything on this page, or on the next one
     y = onLine(endOf(doc, page.id), step);
-    if (y + h > page.h - FOOT) { const next = pageAfter(doc, page.id); pages = next.pages; page = (pages || doc.pages).find((p) => p.id === next.id); y = pages ? 48 : onLine(endOf(doc, page.id), step); if (y + h > page.h - FOOT) y = Math.max(20, page.h - FOOT - h); }
+    if (y + h > page.h - FOOT) { const next = pageAfter(doc, page.id, h + step); pages = next.pages; page = (pages || doc.pages).find((p) => p.id === next.id); y = pages ? 48 : onLine(endOf(doc, page.id), step); if (y + h > page.h - FOOT) y = Math.max(20, page.h - FOOT - h); }
     area = { ...area, y, w: page.w - left - SIDE };
     moves = new Map();
   }
@@ -142,8 +142,8 @@ export function nextLine(doc, chosen = []) {
   const by = Math.max(b.h + 12, Math.min(b.h * 2.2, b.h + (gap > 4 ? gap : b.h * 0.45))), dy = ruled ? Math.ceil((by - 5) / ruled) * ruled : by;
   let area = { ...b, y: b.y + dy }, target = page, pages = null, moves = paper && below(area) > paper.h - 8 ? null : cleared(doc, page, area, ids, 4), move = [0, dy];
   if (!moves) {
-    const end = endOf(doc, page), fits = !paper || end + b.h < paper.h - 8;
-    if (fits) move = [0, end - b.y]; else { const next = pageAfter(doc, page); [target, pages] = [next.id, next.pages]; move = [0, (pages ? 60 : endOf(doc, target)) - b.y]; }
+    const to = (y) => [0, onLine(y - b.y, ruled)], end = to(endOf(doc, page)), fits = !paper || below(b) + end[1] < paper.h - 8;
+    if (fits) move = end; else { const next = pageAfter(doc, page, b.h + ruled); [target, pages] = [next.id, next.pages]; move = to(pages ? 60 : endOf(doc, target)); }
     moves = new Map();
   }
   const copies = line.map((i) => { const { a, g, ...rest } = moved(i, ...move); return { ...rest, id: uid(), ...(target ? { p: target } : {}) }; }), copied = { items: doc.items.map((i) => moves.get(i.id) || i).concat(copies), pages, line: copies };

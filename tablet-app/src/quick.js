@@ -3,13 +3,14 @@
 
 import { icon } from "./icons.js";
 import { PENS } from "./ink.js";
+import { MARKS } from "./pieces.js";
 import { readClipboard } from "./shell.js";
 import { onSetting, settings } from "./settings.js";
 import { button, h, palette, pickFiles, popover, toast } from "./ui.js";
 
 /** Something to put a menu next to that is only a point. */
 const at = (x, y) => ({ getBoundingClientRect: () => new DOMRect(x - 1, y - 14, 2, 28) });
-const tile = (picture, label, action, props = {}) => button([icon(picture), h("span", {}, label)], action, { class: "quick-tile", "aria-label": label, ...props });
+const tile = (picture, label, action, props = {}) => button([typeof picture === "string" ? icon(picture) : picture, h("span", {}, label)], action, { class: "quick-tile", "aria-label": label, ...props });
 const rows = (list, wide) => h("div", { class: "quick-grid", style: { gridTemplateColumns: `repeat(${wide}, 1fr)` } }, list.filter(Boolean));
 
 /**
@@ -40,6 +41,8 @@ export function quickMenu(ws, editor, point, spot, own) {
       tile("room", "Make Room", tool("room")), tile("gate", "Circuit", tool("wire")),
       tile("zoomwrite", "Zoom Writing", go(() => { if (!ws.zoom) ws.toggleZoom(); const [wx, wy] = editor.toWorld(spot.x, spot.y); ws.zoom.moveTo({ x: wx, y: wy }); })), tile("nextline", "Next Line", go(() => ws.flow.next())),
       tile("box2", "Box", go(() => { editor.landAt(spot); ws.flow.boxMenu(anchor); })), tile("missed", "Missed It", go(() => { editor.landAt(spot); ws.flow.missed(); })),
+      ...MARKS.map(([k, name, sign, color]) => tile(h("i", { class: "mark-sign", style: { background: color } }, sign), `Mark: ${name}`, go(() => { editor.landAt(spot); ws.marks.put(k); }))),
+      tile("ruler", "Ruler", go(() => ws.toggleRuler())), tile("tidy", "Tidy Up", go(() => ws.flow.tidy())), tile("fold", "Fold", go(() => ws.flow.fold())),
       tile("formula", "Formula", land(() => ws.editFormula())), tile("table", "Table", land(() => ws.insertTable())), tile("graph", "Graph", land(() => ws.editGraph())),
       tile("element", "My Elements", go(() => { editor.landAt(spot); ws.elements(anchor); })),
       tile("book", "Catalogue", go(() => { ws.openFigures(); ws.showTools(); })), tile("calc", "Calculator", go(() => { ws.openCalculator(); ws.showTools(); })),

@@ -10,7 +10,7 @@ import { flyBy, knownLines, onPdfPicture } from "./pdf.js";
 import { figure, GRID, newFigure } from "./figures.js";
 import { nativePen } from "./shell.js";
 import { changedItems } from "./atlas.js";
-import { adopt, framesOf, membersOf } from "./versions.js";
+import { adopt, cloned, framesOf, membersOf } from "./versions.js";
 import { background, BLACK, drawItem, drawScene, HEADER, onImage, OPEN, onRules, shown, spacing, textHeight, TICKED, toggleBox } from "./render.js";
 import { settings } from "./settings.js";
 import { Sheet } from "./sheet.js";
@@ -908,7 +908,7 @@ export class Editor {
       this.action = { type: "laser", id, live: true };
       return;
     }
-    if (tool === "text" || tool === "note") {
+    if (tool === "text" || tool === "note" || tool === "mark") {
       this.action = { type: "place", id, tool, x, y };
       return;
     }
@@ -921,6 +921,9 @@ export class Editor {
     if (tool === "marker" && paper?.pdf) knownLines(paper.pdf); // looked up while the line is drawn
     const builder = new StrokeBuilder(tool, style.c, style.w, { ...(style.k ? { k: style.k } : {}), ...(style.o < 1 ? { o: style.o } : {}), ...(style.tip === "round" ? { tip: "round" } : {}), ...(place.page ? { p: place.page } : {}) }, settings.calm);
     this.action = { type: "draw", id, live: true, page: place.page, builder, x, y, held: null, from: [x, y], begun: performance.now(), fixed: 0, dark: this.darkAt(place.page, place.x, place.y), native: (tool === "pen" || (tool === "marker" && !settings.marker.straight)) && event.pointerType === "pen" && Editor.told === this && nativePen.there && !this.inHole(event) };
+    // Along a ruler the line is straight, however the hand moves
+    const edge = this.events.edge?.(x, y, style.w * this.view.scale);
+    if (edge) Object.assign(this.action, { edge, native: false });
     this.clearLive();
     this.addSamples([event]);
   }
@@ -945,8 +948,8 @@ export class Editor {
   addSamples(samples, ahead = []) {
     const action = this.action;
     for (const sample of samples) {
-      const place = this.place(...this.position(sample), action.page);
-      action.builder.add(place.x, place.y, this.pressure(sample), sample.timeStamp);
+      const [sx, sy] = this.position(sample), place = this.place(...(action.edge ? action.edge.along(sx, sy) : [sx, sy]), action.page);
+      action.builder.add(place.x, place.y, action.edge ? 0.5 : this.pressure(sample), sample.timeStamp);
     }
     this.drawLive(ahead);
   }
@@ -993,7 +996,7 @@ export class Editor {
   /** Where the system expects the pen in a moment. Showing that hides the delay of the screen. */
   expected(event) {
     const { action } = this, { raw } = action.builder, next = event.getPredictedEvents?.() || [];
-    if (!raw || !settings.ahead || action.builder.item.t !== "pen") return [];
+    if (!raw || !settings.ahead || action.edge || action.builder.item.t !== "pen") return [];
     const reach = 14 / this.view.scale, points = [];
     for (const e of next.slice(0, 2)) {
       const { x, y } = this.place(...this.position(e), action.page);
@@ -1014,7 +1017,7 @@ export class Editor {
       this.addSamples(action.direct ? [] : samples.length ? samples : [event], ahead);
       clearTimeout(this.resting);
       if (ahead.length) this.resting = setTimeout(() => this.action === action && !action.held && this.drawLive(), 40); // the pen stopped after all
-      if (distance(action.x, action.y, x, y) > 4) {
+      if (!action.edge && distance(action.x, action.y, x, y) > 4) {
         [action.x, action.y] = [x, y];
         clearTimeout(this.holding);
         // Twice, because after a stutter of the tablet movements may still be waiting in line
@@ -1045,7 +1048,7 @@ export class Editor {
     else if (action.type === "erase") this.finishErasing(action);
     else if (action.type === "lasso") this.finishLasso(action, x, y);
     else if (action.type === "move" || action.type === "scale") this.finishTransform(action);
-    else if (action.type === "place") this.placeText(action.tool, x, y);
+    else if (action.type === "place") action.tool === "mark" ? this.events.mark?.(x, y) : this.placeText(action.tool, x, y);
   }
 
   // Drawing
@@ -1090,10 +1093,10 @@ export class Editor {
     return true;
   }
 
-  /** The name of a gap: a tap with the pen plays what one missed, as long as nothing is written there. */
+  /** What a tap with the pen uses as well: the name of a gap, a mark, and the triangle of a fold. */
   gapAt(x, y) {
-    const item = this.events.box && this.doc.atlas.of("box").size ? this.itemAt(x, y) : null;
-    return item?.t === "box" && item.k === "gap" ? item : null;
+    const { atlas } = this.doc, item = this.events.box && ["box", "mark", "fold"].some((k) => atlas.of(k).size) ? this.itemAt(x, y) : null;
+    return item && ((item.t === "box" && item.k === "gap") || item.t === "mark" || item.t === "fold") ? item : null;
   }
 
   /**
@@ -1116,6 +1119,12 @@ export class Editor {
 
   finishStroke(action, x, y) {
     this.short = false;
+    if (action.edge) {
+      this.clearLive();
+      const line = action.edge.line()?.map((p) => this.place(...p, action.page));
+      if (line) this.commit({ ...action.builder.item, pts: Float32Array.from(line.flatMap((p) => [p.x, p.y, 0.5])) });
+      return;
+    }
     if (action.held) {
       this.clearLive();
       this.commit(action.held);
@@ -1920,7 +1929,7 @@ export class Editor {
       if (ticked) return this.doc.replace(new Map([[item.id, ticked]]));
     }
     if (item?.link && this.tool !== "lasso") return this.events.follow?.(item.link);
-    if (item?.t === "box" && this.events.box) return this.events.box(item, x, y);
+    if (["box", "mark", "fold"].includes(item?.t) && this.events.box) return this.events.box(item, x, y);
     if (item?.q || item?.of) return this.events.openCard?.(item.of ? this.doc.items.find((i) => i.q && i.doc === item.of) || item : item);
     if (item?.t === "pdf") {
       const [wx, wy] = this.toWorld(x, y);
@@ -2111,7 +2120,7 @@ export class Editor {
   }
 
   copies(items, offset = 18) {
-    return items.map((item) => ({ ...moved(item, offset, offset), id: uid() })).map(({ g, ...item }) => item);
+    return cloned(items.map((item) => moved(item, offset, offset))).map(({ g, ...item }) => item);
   }
 
   duplicate() {
@@ -2169,10 +2178,7 @@ export class Editor {
     // Circuits come to the grid, so that new wires fit
     const pin = fits === 1 && items.filter((i) => isWire(i) || isPart(i)).flatMap((i) => (isWire(i) ? [i.poly[0]] : connections(i)))[0];
     if (pin) [dx, dy] = [Math.round((pin[0] + dx) / GRID) * GRID - pin[0], Math.round((pin[1] + dy) / GRID) * GRID - pin[1]];
-    const next = items.map((item) => {
-      const { p, g, ...rest } = { ...moved(item, dx, dy), id: uid() };
-      return page ? { ...rest, p: page.id } : rest;
-    });
+    const next = cloned(items.map((item) => moved(item, dx, dy))).map(({ p, g, ...rest }) => (page ? { ...rest, p: page.id } : rest));
     this.landing = null;
     this.join(next) || this.doc.add(next);
     this.setTool("lasso");

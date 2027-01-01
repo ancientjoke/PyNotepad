@@ -35,6 +35,13 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *Missed It* leaves a gap with the time. While sound is recorded, a tap on the gap later plays that moment, beginning 12 seconds earlier. *Filled In* takes the frame away.
 - *Pin* (after selecting something, or in the menu of a snippet) lets a piece float above the page, also in other notes. Drag and resize it, tap it to go where it is from, hold it for more.
 
+- *Tidy Up*: draw around something you wrote in a hurry. The lines become straight, the gaps even and the letters one size; it stays your handwriting. On ruled paper it lands on the lines. Drawings stay as they are.
+- *Fold*: draw around a heading and what belongs to it. Everything below the heading disappears and the rest moves up; the triangle opens and closes it. What you write into an open section belongs to it, and folds can lie in folds. What has no room on a page while a fold is open goes on to an extra page, which disappears again. With folds in a note, the same button opens or closes all of them. Saved PDFs contain everything.
+- *Marked Text* collects what you highlighted, in all colours or one, also on PDFs. A tap leads to the place. *Put on a New Page* makes a summary whose page labels lead back.
+- *Mark: Ask*, *Exam* and *To Do* put a round mark beside the line you wrote last, or the one you selected or tapped twice; a second time takes it away. *To Do* puts the line on your to-do list as well. *All Marks* lists them. A tap on a mark changes it or sets it to done. (*Tap beside Lines*, a button for the layout editor, marks any line you tap.)
+- *Ruler*: fingers move it and turn it with two, the button at its end turns it with the pen. Draw along an edge for a straight line; its length and angle are shown. It jumps to multiples of 15 degrees; tap the angle to type one.
+- *Make a Card*: draw around a question, then around its answer. *Learn Cards* asks what is due: what you did not know comes again at once, the rest after 1 day up to 5 weeks. The course is taken from the name of the note, and the cards also come up when you practise the whole course in the catalogue. The to-do note counts what is due.
+
 **To-do list**
 - The yellow note at the bottom left of the home screen shows what is open today; tick it off right there. A tap opens a table with this week and the ones after it. On an upright screen each day is a row.
 - Write into a day with the pen, or type (*Type*, or tap an empty line). Each line has its own box to tick. After a full line, the small arrow beside the next one makes both one entry. A tap on the name of a day gives it more room.
@@ -101,7 +108,7 @@ Removing the app deletes the notes, so make a backup now and then: *View > Setti
 - *More > Removed Pieces* lists what you deleted since the note was opened, to bring back a single piece.
 
 **The screen as you like it**
-- *More > Design Layout* works on the real screen. Drag every bar to where you want it: at the sides bars stand, above and below they lie. Tap a bar for its direction, size and more; then its single buttons can be dragged as well, also to sort the tools. *Add Buttons* has over 45 functions to drag onto the screen or into a bar of your own (Zoom Writing, Next Line, boxes, Missed It, pen wheel, paste, calculator, to-do and others). *Preview* shows the result, and you can try it out. *Ready Layouts* has nine to start from, such as *Lecture* and *Exercises*. For all notes or this one only; upright and lying screens have their own places.
+- *More > Design Layout* works on the real screen. Drag every bar to where you want it: at the sides bars stand, above and below they lie. Tap a bar for its direction, size and more; then its single buttons can be dragged as well, also to sort the tools. *Add Buttons* has over 60 functions to drag onto the screen or into a bar of your own (Zoom Writing, Next Line, boxes, Missed It, pen wheel, paste, calculator, to-do and others). *Preview* shows the result, and you can try it out. *Ready Layouts* has nine to start from, such as *Lecture* and *Exercises*. For all notes or this one only; upright and lying screens have their own places.
 - *More > Choose Tools*: which tools you see, and in which order.
 - *More > Background*: whiteboards are plain; dots, a grid or lines can be chosen for one or for all.
 - *More > Show Hovering Pen* shows where the pen is before it touches the screen. It is off at first. (If your tablet still shows a pointer, switch it off in the settings of Android for the pen.)
@@ -173,6 +180,7 @@ Keep an app that was built with such a pack to yourself.
 | Notes beside each other | `src/tabs.js` |
 | Where the bars are, and designing it | `src/layout.js`, `src/designer.js`, `src/actions.js`, `src/toolchoice.js` |
 | Boxes, next line, recordings, pins, writing large | `src/boxes.js`, `src/flow.js`, `src/pins.js`, `src/zoomwrite.js` |
+| Tidy Up, folds, marks and marked text, ruler, cards | `src/tidy.js`, `src/fold.js`, `src/pieces.js`, `src/lists.js`, `src/ruler.js`, `src/cards.js`, `src/learn.js` |
 | Exams, taking over whiteboards | `src/paper.js`, `src/exampanel.js`, `src/chunks.js`, `src/boardpicker.js` |
 | Moving and zooming without painting again | `src/sheet.js` |
 | PDFs in a thread of their own | `src/pdfpaint.js` |

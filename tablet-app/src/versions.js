@@ -75,12 +75,12 @@ export function adopt(doc, items) {
   return { items: next, grown };
 }
 
-/** Copies for somewhere else: new names, and versions stay together. */
+/** Copies for somewhere else: new names, and versions and folds stay together with what belongs to them. */
 export function cloned(items, values = {}) {
-  const names = new Map(items.filter((i) => i.t === "alt").map((i) => [i.id, uid()]));
+  const names = new Map(items.map((i) => [i.id, uid()]));
   const copy = (item) => {
-    const { g, ...rest } = item, group = names.get(g);
-    return { ...rest, ...values, id: names.get(item.id) || uid(), ...(group ? { g: group } : {}), ...(item.v ? { v: item.v.map((v) => v && v.map(copy)) } : {}) };
+    const { g, fo, next, ...rest } = item, group = names.get(g), fold = names.get(fo), after = names.get(next);
+    return { ...rest, ...values, id: names.get(item.id) || uid(), ...(group ? { g: group } : {}), ...(fold ? { fo: fold } : {}), ...(after ? { next: after } : {}), ...(item.v ? { v: item.v.map((v) => v && v.map(copy)) } : {}) };
   };
   return items.map(copy);
 }

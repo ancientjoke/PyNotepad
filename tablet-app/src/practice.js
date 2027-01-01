@@ -6,11 +6,12 @@ import { figure } from "./figures.js";
 import { formula, linesOf, sheet } from "./formulas.js";
 import { productsTex, simplest } from "./logic.js";
 import { amount } from "./netlist.js";
+import { boxOf, isDue, keep, queued, shuffled } from "./learn.js";
+import { face, ownCards } from "./cards.js";
 import { stepwise } from "./lesson.js";
 import { settings } from "./settings.js";
 import { button, h, iconButton, toast, withSubs } from "./ui.js";
 
-const DAY = 864e5, WAIT = [0, 1, 3, 7, 16, 35]; // days until a card comes back
 const code = (text) => { let n = 7; for (const c of text) n = (n * 31 + c.charCodeAt(0)) % 1e9; return n.toString(36); };
 
 /** All cards of a topic: { key, topic, ask, answer, tex, figure } */
@@ -20,14 +21,14 @@ export function cardsOf(topic) {
     ...topic.topic.formulas.map(([name, tex, about]) => ({ key: `${topic.id}|${code(name)}`, topic, ask: `Write down the formula: ${name}`, tex, answer: about })),
   ];
 }
-export const boxOf = (key) => settings.learn[key]?.[0] ?? 0;
-const keep = (key, known) => { const box = known ? Math.min(5, boxOf(key) + 1) : 0; settings.learn = { ...settings.learn, [key]: [box, Date.now() + WAIT[box] * DAY] }; };
+export { boxOf };
+/** The cards of some topics; for a whole course also those from one's own notes. */
+const everyCard = (topics) => [...topics.flatMap(cardsOf), ...(topics.length > 1 ? ownCards([...new Set(topics.map((t) => t.course.id))]) : [])];
 /** How far one is with some topics: { all, known, due } */
 export function progress(topics) {
-  const all = topics.flatMap(cardsOf), now = Date.now();
-  return { all: all.length, known: all.filter((c) => boxOf(c.key) > 0).length, due: all.filter((c) => settings.learn[c.key] && settings.learn[c.key][1] <= now).length };
+  const all = everyCard(topics);
+  return { all: all.length, known: all.filter((c) => boxOf(c.key) > 0).length, due: all.filter((c) => isDue(c.key)).length };
 }
-const shuffled = (list) => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const k = Math.floor(Math.random() * (i + 1)); [a[i], a[k]] = [a[k], a[i]]; } return a; };
 
 export class Practice {
   /** `topics()` are those that are chosen in the catalogue, `picture(id)` draws a figure. */
@@ -60,19 +61,16 @@ export class Practice {
   }
 
   card() {
-    if (!this.queue) {
-      const now = Date.now(), all = this.topics().flatMap(cardsOf), old = all.filter((c) => settings.learn[c.key] && settings.learn[c.key][1] <= now), fresh = all.filter((c) => !settings.learn[c.key]), later = all.filter((c) => settings.learn[c.key]?.[1] > now);
-      this.queue = [...shuffled(old), ...shuffled(fresh), ...(old.length + fresh.length ? [] : shuffled(later))].slice(0, 15);
-    }
+    this.queue ||= queued(everyCard(this.topics()));
     const c = this.queue.shift();
     if (!c) return this.end();
-    this.where = c.topic;
+    this.where = c.topic || null;
     const answer = h("div", { class: "answer" }), left = this.queue.length;
     const show = () => {
-      answer.replaceChildren(...[c.tex && h("div", { class: "tex-line" }, formula(c.tex, { size: 21 })), c.answer && h("p", {}, withSubs(c.answer))].filter(Boolean));
+      answer.replaceChildren(...[c.card && face(c.card.answer), c.tex && h("div", { class: "tex-line" }, formula(c.tex, { size: 21 })), c.answer && h("p", {}, withSubs(c.answer))].filter(Boolean));
       foot.replaceChildren(button("Again", () => { keep(c.key, false); this.queue.splice(Math.min(3, this.queue.length), 0, c); this.done[1]++; this.card(); }), button("Knew It", () => { keep(c.key, true); this.done[0]++; this.done[1]++; this.card(); }, { class: "main" }));
     };
-    this.frame([h("h2", {}, withSubs(c.ask)), answer], [h("span", { class: "info" }, left ? `${left} more` : "the last one"), h("span", { class: "space" }), button("Show Answer", show, { class: "main" })]);
+    this.frame([c.card ? h("div", {}, h("p", { class: "info" }, `From "${c.card.title}"`), face(c.card.ask), h("hr")) : h("h2", {}, withSubs(c.ask)), answer], [h("span", { class: "info" }, left ? `${left} more` : "the last one"), h("span", { class: "space" }), button("Show Answer", show, { class: "main" })]);
     const foot = this.host.querySelector(".practice-foot");
   }
 
