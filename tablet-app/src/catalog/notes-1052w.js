@@ -60,6 +60,7 @@ export const NOTES_1052W = {
   w38gallery: "Six curves with their formulas. The dot is the start, the arrow shows the direction.",
   w38helix: "Cut the cylinder open and unroll it: the helix becomes the diagonal of a rectangle, and Pythagoras gives its length.",
   w38throw: "To the right the ball moves evenly, upwards it gets slower by 10 m/s each second. Together that is a parabola.",
+  w38drag: "Blue: without air, a parabola. Orange: with air the path is shorter and falls more steeply than it rose. Green: Euler's method with large steps of half a second.",
   w38collide: "The paths cross twice. But only at one of the two points are both bodies there at the same time.",
   w38ellipse: "The velocity runs along the curve, the acceleration to the centre. It is fastest where the curve is closest to the centre.",
   w38cubic: "The velocity at t = 1 gives the direction of the tangent line in space.",
