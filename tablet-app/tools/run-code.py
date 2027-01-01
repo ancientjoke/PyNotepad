@@ -103,9 +103,9 @@ def session(body, folder):
     return "\n".join(shown) + "\n"
 
 
-def compiles(text, declared, avr=False):
+def compiles(text, declared, avr=False, folder=None):
     tries = [text, f"{declared or ''}\n{text}", f"void piece(void) {{ {declared or ''}\n{text}\n}}", f"int piece(void) {{ {declared or ''}\n{text}\nreturn 0; }}", f"char *piece(void) {{ {declared or ''}\n{text}\nreturn NULL; }}"]
-    told = [subprocess.run(AVR if avr else GCC, input=((AVR_INCLUDES if avr else INCLUDES) + "#line 1\n" + t).encode(), capture_output=True).stderr.decode() for t in tries]
+    told = [subprocess.run((AVR + (["-I", str(folder)] if folder else [])) if avr else GCC, input=((AVR_INCLUDES if avr else INCLUDES) + "#line 1\n" + t).encode(), capture_output=True).stderr.decode() for t in tries]
     return None if "" in told else min(told, key=len)
 
 
@@ -115,10 +115,13 @@ def chapter(path, fill):
     walks = [(m.start(), m.end()) for m in WALK.finditer(text)]
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
+        for m in FENCE.finditer(text) if avr else ():  # headers first, so that the programs find them
+            if (m.group(2) or "").endswith(".h"):
+                (folder / m.group(2)).write_text(m.group(4))
         for file, lang, body, line in joined(text):
             (folder / file).parent.mkdir(parents=True, exist_ok=True)
             (folder / file).write_text(body)
-            told = (compiles(body, "", avr) if lang == "c" else assembles(body, folder) if lang == "asm" else None) if avr else None
+            told = (compiles(body, "", avr, folder) if lang == "c" else assembles(body, folder) if lang == "asm" else None) if avr else None
             if told:
                 wrong.append(f"{path.name}:{line}: {file} does not build\n{told[:900]}")
 

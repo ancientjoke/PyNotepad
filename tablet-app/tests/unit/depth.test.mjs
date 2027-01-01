@@ -157,12 +157,13 @@ test("MATH1052 explained in depth: every chapter is complete and can be shown", 
   assert.deepEqual(unused(/^[mw]\d/, shown), [], "each picture has its place in a text");
 });
 
-test("CSSE2010 explained in depth: from the bit to the stopwatch, weeks 1 to 10", () => {
+test("CSSE2010 explained in depth: from the bit to a game in C, weeks 1 to 10", () => {
   const shown = new Set(), { chapters, tasks, teaches, topics } = chaptersOf("CSSE2010", shown);
-  assert.equal(chapters.length, 23); for (const c of chapters) teaches(c);
+  assert.equal(chapters.length, 32); for (const c of chapters) teaches(c);
+  assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), [1, 13, 24]);
   assert.deepEqual([...new Set(chapters.map((c) => c.topic))].sort((a, b) => a - b), topics.map((_, i) => i), "each topic has a chapter");
   assert.deepEqual([...new Set(chapters.map((c) => c.week))].sort((a, b) => a - b), Array.from({ length: 10 }, (_, i) => i + 1));
-  assert.ok(tasks.length >= 46 && tasks.every(([t]) => t.why), "each solution in two views"); assert.deepEqual(unused(/^a\d\d/, shown), []);
+  assert.ok(tasks.length >= 64 && tasks.every(([t]) => t.why), "each solution in two views"); assert.deepEqual(unused(/^a\d\d/, shown), []);
 });
 
 test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 13", () => {

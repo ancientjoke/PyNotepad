@@ -514,7 +514,7 @@ for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^
 const C_CHAPTERS = [2, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 3, 1, 2, 2, 1, 4, 0, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 10, 11];
 for (const { id } of ILLUSTRATIONS) { const chapter = id.match(/^w3(\d)[a-z]/)?.[1]; if (chapter) math.topics[chapter - 1].figs.push(id); }
 /** The topic of each chapter in catalog/2010 */
-const CHIP_CHAPTERS = [0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 7, 5, 6, 6, 6, 6, 6, 8, 8, 9];
+const CHIP_CHAPTERS = [0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 7, 5, 6, 6, 6, 6, 6, 8, 8, 9, 6, 6, 6, 6, 6, 6, 8, 8, 6];
 for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^a(\d\d)[a-z]/)?.[1]; if (chapter) LIST.find((c) => c.id === "CSSE2010").topics[CHIP_CHAPTERS[chapter - 1]].figs.unshift(id); }
 for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^c(\d+)[a-z]/)?.[1]; if (chapter) CSSE2310.topics[C_CHAPTERS[chapter - 1]].figs.unshift(id); }
 /** And the pictures of the guide to the C book. */
