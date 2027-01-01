@@ -413,7 +413,7 @@ export async function the_c_book_section_by_section() {
 
 export async function elec_exams_solved_at_the_end_of_each_topic() {
   const t = await open({ dark: true, pinned: false }), inks = () => t.page.locator(".cat-main").evaluate((m) => [...new Set([...m.querySelectorAll("p, h2, h3, h4, li, b, span, small, .code, .tex")].filter((e) => e.offsetParent && !e.closest("button.main, .segments, .stepper")).map((e) => getComputedStyle(e).color))]);
-  await course(t, "ELEC2300"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep h3").textContent(), "Past exams, solved in full"); assert.equal(await t.page.locator(".cat-side button", { hasText: "Workbook" }).count(), 0);
+  await course(t, "ELEC2300"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep h3").first().textContent(), "Explained in depth"); assert.equal(await t.page.locator(".deep .chapter-row").count(), 18); assert.equal(await t.page.locator(".cat-side button", { hasText: "Workbook" }).count(), 0);
   await topic(t, "Transformers"); await t.wait(400); const parts = await t.page.locator(".lesson-body > section").evaluateAll((l) => l.map((e) => e.className)); assert.match(parts[parts.length - 1], /exams/);
   assert.deepEqual(await t.page.locator(".exams .box.task .cat-heading b").allTextContents(), ["Question 3: design of a toroidal transformer", "Question 5: input voltage and regulation of a transformer"]);
   await t.page.locator(".exams .box.task").nth(1).getByRole("button", { name: "Full Solution" }).click(); await t.wait(500); assert.equal(await t.page.locator(".exams .box.task").nth(1).locator(".lesson-figure").count(), 2); assert.ok(await t.page.locator(".exams .box.task").nth(1).locator(".framed").count() === 2);
