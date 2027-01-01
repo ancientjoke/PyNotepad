@@ -24,7 +24,7 @@ import { button, h, iconButton, menu, segments, withSubs } from "./ui.js";
 import { icon } from "./icons.js";
 
 /** Courses that are explained in depth; each is loaded when it is opened. */
-const BOOKS = { MATH1052: () => import("./catalog/deep-1052.js"), CSSE2310: () => import("./catalog/deep-2310.js"), ELEC2300: () => import("./catalog/deep-2300.js"), ELEC2400: () => import("./catalog/deep-2400.js") };
+const BOOKS = { CSSE2010: () => import("./catalog/deep-2010.js"), MATH1052: () => import("./catalog/deep-1052.js"), CSSE2310: () => import("./catalog/deep-2310.js"), ELEC2300: () => import("./catalog/deep-2300.js"), ELEC2400: () => import("./catalog/deep-2400.js") };
 /** A course may also have a guide to its book. */
 const GUIDES = { CSSE2310: () => import("./catalog/cbook.js") };
 const words = (text) => text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -106,7 +106,7 @@ export function catalogue(ws, start = null) {
       const parts = general
         ? [entry("recent", "Recent", settings.recentFigures.filter((id) => figure(id) || readyCircuit(id)).length), entry("favorites", "Favorites", settings.favoriteFigures.length), entry("ready", "Ready circuits", READY.length), ...GROUPS.map((g) => entry(`group ${g}`, g, FIGURES.filter((f) => f.g === g).length))]
         : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length))),
-          weeks.length > 0 && h("p", { class: "info" }, "By week"), ...weeks.map((n) => entry(`${now.id} w${n}`, `Week ${n}`, null)), pack?.book.length > 0 && entry(`${now.id} book`, "Workbook", null), cbook.length > 0 && h("p", { class: "info" }, "The book"), cbook.length > 0 && entry(`${now.id} cbook`, "The C Programming Language", null)].filter(Boolean);
+          weeks.length > 0 && h("p", { class: "info" }, "By week"), ...weeks.map((n) => entry(`${now.id} w${n}`, `Week ${n}`, null)), pack?.book.length > 0 && entry(`${now.id} book`, pack.slides ? "All Slides" : "Workbook", null), cbook.length > 0 && h("p", { class: "info" }, "The book"), cbook.length > 0 && entry(`${now.id} cbook`, "The C Programming Language", null)].filter(Boolean);
       side.hidden = !general && !now.topics.length && !weeks.length;
       const top = side.scrollTop;
       side.replaceChildren(...parts);

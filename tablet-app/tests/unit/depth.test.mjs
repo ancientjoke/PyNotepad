@@ -121,11 +121,13 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
       else if (line.box === "mind") walk(line.lines, where);
       else if (line.box === "task") {
         tasks.push([line, where]);
-        assert.ok(line.title && line.lines.length && line.work?.length >= (DEEP[course] ? 3 : 2) && (chapters[line.see - 1] || line.topics || !DEEP[course]), `${where}: ${line.title}`);
-        assert.ok(wordsIn(line.work) > 60, `${where}: ${line.title} is explained, not only calculated`);
-        check([line.title], where); walk(line.lines, where); walk(line.work, where);
+        assert.ok(line.title && line.lines.length && line.work?.length >= (DEEP[course] && !line.why ? 3 : 1) && (chapters[line.see - 1] || line.topics || !DEEP[course]), `${where}: ${line.title}`);
+        assert.ok(wordsIn(line.work) + wordsIn(line.why || []) > 60, `${where}: ${line.title} is explained, not only calculated`);
+        check([line.title], where); walk(line.lines, where); walk(line.work, where); if (line.why) { assert.ok(wordsIn(line.why) > 80, `${where}: ${line.title}: the explained version explains`); walk(line.why, where); }
       } else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
       else if (line.list) walk(line.list, where);
+      else if (line.walk) { walk(line.intro || [], where); assert.ok(line.steps.length > 1, where); line.steps.forEach((s, i) => { assert.ok(s.lines.length && wordsIn(s.lines) > 4, `${where}: ${line.walk} line ${s.from} is explained`); assert.equal(s.from, i ? line.steps[i - 1].from + line.steps[i - 1].code.split("\n").length : 1); walk(s.lines, where); }); }
+      else if (line.slide) { assert.match(line.slide, /^[A-Z]{4}\d{4}\/\w+$/); check([line.text], where); }
       else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore) || TRACES.some((t) => line.explore === `cmemory ${t.id}`), where);
       else { if (line.fig) shown.add(line.fig); check([line], where); }
     }
@@ -150,6 +152,14 @@ test("MATH1052 explained in depth: every chapter is complete and can be shown", 
   assert.deepEqual(unused(/^m\d/, shown), [], "each picture has its place in a text");
 });
 
+test("CSSE2010 explained in depth: from the bit to the stopwatch, weeks 1 to 10", () => {
+  const shown = new Set(), { chapters, tasks, teaches, topics } = chaptersOf("CSSE2010", shown);
+  assert.equal(chapters.length, 23); for (const c of chapters) teaches(c);
+  assert.deepEqual([...new Set(chapters.map((c) => c.topic))].sort((a, b) => a - b), topics.map((_, i) => i), "each topic has a chapter");
+  assert.deepEqual([...new Set(chapters.map((c) => c.week))].sort((a, b) => a - b), Array.from({ length: 10 }, (_, i) => i + 1));
+  assert.ok(tasks.length >= 46 && tasks.every(([t]) => t.why), "each solution in two views"); assert.deepEqual(unused(/^a\d\d/, shown), []);
+});
+
 test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 13", () => {
   const shown = new Set(), { chapters, tasks, teaches, marks, topics } = chaptersOf("CSSE2310", shown);
   assert.equal(chapters.length, 38);
@@ -161,7 +171,7 @@ test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 1
   assert.ok(tasks.length >= 120);
   assert.deepEqual(unused(/^c\d/, shown), []);
   // Programs, sessions, and those that are wrong on purpose
-  const all = []; (function collect(lines) { for (const l of lines) if (l && typeof l === "object") { if (l.code !== undefined) all.push(l); collect(l.lines || []); collect(l.work || []); } })(chapters.flatMap((c) => c.lines));
+  const all = []; (function collect(lines) { for (const l of lines) if (l && typeof l === "object") { if (l.code !== undefined) all.push(l); collect(l.lines || []); collect(l.work || []); collect(l.why || []); collect(l.steps || []); } })(chapters.flatMap((c) => c.lines));
   assert.ok(all.filter((l) => /\.c$/.test(l.name || "")).length > 130 && all.filter((l) => l.lang === "term").length > 130 && all.filter((l) => l.bad).length > 20, `${all.length}`);
   assert.ok(all.filter((l) => l.lang === "term").every((l) => /^(\$|\(gdb\)) /m.test(l.code)), "sessions show what was typed");
   for (const { code, lang } of all) assert.equal(highlight(code, lang).map((l) => l.map(([s]) => s).join("")).join("\n"), code, "colors change no letter");

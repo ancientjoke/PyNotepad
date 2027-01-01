@@ -104,8 +104,23 @@ export function lineOf(line, size = 17, draw = null) {
   if (line.table) return h("div", { class: "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
   if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
   if (line.head) return h("h4", {}, rich(line.head, size));
-  if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines), line.work && [h("b", { class: "box-title" }, "Solution"), ...inner(line.work)]);
+  if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines), line.work && [h("b", { class: "box-title" }, line.why ? "Full working" : "Solution"), ...inner(line.work)], line.why && [h("b", { class: "box-title" }, "Explained"), ...inner(line.why)]);
+  if (line.walk) return walkOf(line, size, draw);
+  if (line.slide) return slideOf(line, size);
   return h("p", { class: line.soft ? "why" : "" }, rich(line.text, line.soft ? size - 2 : size));
+}
+/** A program piece by piece, each with what it does beside it. All pieces together are the whole program. */
+function walkOf({ walk: name, lang, intro = [], steps }, size, draw) {
+  const whole = codeOf({ code: steps.map((s) => s.code).join("\n"), lang }), list = h("div", { class: "walk-steps" }, steps.map((s) => h("div", { class: "walk-step" }, h("div", { class: "walk-code" }, h("div", { class: "walk-numbers", "aria-hidden": "true" }, s.code.split("\n").map((_, i) => s.from + i).join("\n")), codeOf({ code: s.code, lang })), h("div", { class: "walk-text" }, s.lines.map((l) => lineOf(l, size - 1, draw))))));
+  const more = h("button", { type: "button", class: "chip", onclick: () => { whole.hidden = !whole.hidden; list.hidden = !whole.hidden; more.textContent = whole.hidden ? "Whole Program" : "Piece by Piece"; } }, "Whole Program");
+  whole.hidden = true;
+  return h("div", { class: "walk" }, h("div", { class: "cat-heading" }, h("b", { class: "walk-name" }, name), more), intro.map((l) => lineOf(l, size, draw)), list, whole);
+}
+/** A picture from the course material. If that is not part of the app, nothing is shown. */
+function slideOf({ slide, text, photo }, size) {
+  const [course, file] = slide.split("/"), box = h("figure", { class: photo ? "slide photo" : "slide" }, h("img", { src: `material/${course}/img/${file}.webp`, alt: text || "", loading: "lazy", decoding: "async" }), text && h("figcaption", {}, rich(text, size - 3)));
+  box.firstChild.addEventListener("error", () => box.remove());
+  return box;
 }
 /** A program or a session in the shell, in colors. */
 export const codeOf = ({ code, lang, name, bad }) => {
@@ -211,7 +226,9 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     if (line.explore) return; // only in the catalogue one can move the sliders
     if (line.head) { y += 8; await say(line.head, true); heads.add(items[items.length - 1]); return; }
     if (line.own) { const k = Math.min(1.2, width / line.own.w); items.push({ id: uid(), t: "fig", own: line.own, x: x + (width - line.own.w * k) / 2, y: y + 4, w: line.own.w * k, h: line.own.h * k, c: color, w0: 1.4 }); y += line.own.h * k + 14; return; }
-    if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); if (line.work) { y += 4; await say("Solution", true); heads.add(items[items.length - 1]); for (const l of line.work) await add(l); } return; }
+    if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); for (const [name, list] of [[line.why ? "Full working" : "Solution", line.work], ["Explained", line.why]]) if (list) { y += 4; await say(name, true); heads.add(items[items.length - 1]); for (const l of list) await add(l); } return; }
+    if (line.walk) { await say(line.walk, true); for (const l of line.intro || []) await add(l); for (const s of line.steps) { await add({ code: s.code, lang: line.lang }); for (const l of s.lines) await add(l); } return; }
+    if (line.slide) return;
     if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
     if (line.table) { const item = await tableItem(line.table, { plain: line.plain, width, size: size * 0.86, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * (item.own ? 1 : 0.7)) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; return; }
