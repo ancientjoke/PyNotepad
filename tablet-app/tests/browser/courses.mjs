@@ -272,7 +272,7 @@ export async function a_course_by_week() {
   const docs = await t.page.evaluate(async () => { const d = await new Promise((r) => { const q = indexedDB.open("notepadppp"); q.onsuccess = () => { q.result.transaction("docs").objectStore("docs").getAll().onsuccess = (e) => r(e.target.result); }; }); return d.filter((x) => x.pack).map((x) => [x.title, x.pack, x.course, x.part]); });
   assert.deepEqual(docs, [["Lecture 1", "MATH1052 L1", "MATH1052", "lecture"]]);
   // The explained chapters lead to the workbook as well
-  await t.click("Catalogue"); await t.wait(300); await topic(t, "Week 1"); await t.wait(200); await t.page.locator(".deep .chapter-row").first().click(); await t.wait(300);
+  await t.click("Catalogue"); await t.wait(300); await topic(t, "Week 1"); await t.wait(200); await t.page.locator(".deep .chapter-row").first().click(); await t.wait(300); await t.page.locator(".views button", { hasText: "In Detail" }).click(); await t.wait(300);
   assert.ok((await t.page.locator(".page-link").allTextContents()).includes("p. 13") && await t.page.getByRole("button", { name: "Open the Workbook" }).isVisible());
   await done(t);
 }
@@ -305,7 +305,7 @@ export async function math1052_explained_in_depth() {
   await course(t, "MATH1052"); await t.page.waitForSelector(".deep");
   assert.equal(await t.page.locator(".deep .chapter-row").count(), 39); assert.deepEqual(await t.page.locator(".deep h4").allTextContents(), ["Ordinary differential equations", "Functions of several variables", "Derivatives in several variables", "Curves and fields", "The exam", "Questions by topic, each solved in two views"]);
   await topic(t, "First-order ODEs"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep .chapter-row").count(), 7);
-  await t.page.locator(".deep .chapter-row", { hasText: "Euler" }).click(); await t.wait(400);
+  await t.page.locator(".deep .chapter-row", { hasText: "Euler" }).click(); await t.wait(400); assert.equal(await t.page.locator(".in-text").count(), 1, "the moving picture is in the short version too"); await t.page.locator(".views button", { hasText: "In Detail" }).click(); await t.wait(400);
   assert.match(await t.page.locator(".lesson h2").textContent(), /^3\. Euler\u2019s method/); assert.match(await t.page.locator(".lesson .info").first().textContent(), /Workbook 1\.3 \u00b7 pages 30\u201334 \u00b7 Week 1/);
   assert.ok(await t.page.locator(".lesson-nav button").count() >= 4 && await t.page.locator(".box.question").count() >= 2 && await t.page.locator(".lesson .tex").count() > 40);
   assert.ok(!/\$|\*\*|\\[a-z]/.test(await t.page.locator(".notes-page").evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex").forEach((x) => x.remove()); return c.textContent; })), "no signs are left over");
@@ -366,6 +366,7 @@ export async function csse2310_c_from_the_beginning() {
   await topic(t, "Week 2"); await t.page.waitForSelector(".week .chapter-row"); const names = await t.page.locator(".week .chapter-row").allTextContents(); assert.ok(names.filter((n) => /^\d+[A-Z]/.test(n) && !/Essential|Helpful|In passing|Outdated/.test(n)).length === 7 && /^9Pointers/.test(names[0]), names.join("\n"));
   await t.page.locator(".week .chapter-row").first().click(); await t.wait(500);
   assert.match(await t.page.locator(".lesson .info").first().textContent(), /Week 2 \u00b7 3 questions with full solutions/);
+  assert.equal(await t.page.locator(".stepper").count(), 1); await t.page.locator(".views button", { hasText: "In Detail" }).click(); await t.wait(500);
   // Programs in colors with the name of their file, sessions, wrong ones, and code inside of sentences
   assert.equal(await t.page.locator(".code-name").first().textContent(), "first.c"); assert.match(await t.page.locator(".code.term").first().innerText(), /^\$ gcc .*\n\$ \.\/first\n42\n42\n7$/);
   assert.ok(await t.page.locator(".code .c-type").count() > 10 && await t.page.locator(".code.bad").count() >= 2 && await t.page.locator(".lesson p code").count() > 40);
@@ -437,14 +438,34 @@ export async function solutions_in_two_views() {
   const q = t.page.locator(".box.task").first(), tab = (name) => q.getByRole("button", { name, exact: true }), shown = () => q.locator(".work:visible"), pressed = () => q.locator(".detail-actions .btn.on, .detail-actions .on").allTextContents();
   assert.equal(await shown().count(), 0);
   // The working, then the same with reasons, and a second tap closes it
-  await tab("Full Working").click(); await t.wait(400); const work = await shown().innerText(); assert.match(work, /falls to/); assert.ok(!/What is asked/.test(work));
-  await tab("Explained").click(); await t.wait(400); assert.equal(await shown().count(), 1, "one view at a time"); const why = await shown().innerText(); assert.match(why, /What is asked/); assert.ok(why.length > 2 * work.length && await shown().locator(".lesson-figure").count() >= 1 && await shown().locator(".box").count() >= 2, "theory and a picture between the steps");
+  await tab("Full Working").click(); await t.wait(400); const work = await shown().innerText(); assert.match(work, /falls to/); assert.ok(!/one point for each region/.test(work));
+  await tab("Explained").click(); await t.wait(400); assert.equal(await shown().count(), 1, "one view at a time"); const why = await shown().innerText(); assert.match(why, /one point for each region/); assert.ok(await shown().locator(".proof-row").count() >= 10 && await shown().locator(".proof-why").count() >= 7 && await shown().locator(".lesson-figure").count() >= 1, "each line with its reason, and a picture");
   assert.ok(!/\$|\*\*|\\[a-z]/.test(await q.evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex").forEach((x) => x.remove()); return c.textContent; })), `no signs are left over ${await pressed()}`);
   await tab("Explained").click(); await t.wait(200); assert.equal(await shown().count(), 0);
   // The view that is open goes onto the page; a frame around a result may lie over it
   const placed = async () => { const { items } = await t.state(), loose = items.filter((a) => a.text || a.tex || !items.some((b) => b !== a && b.tex && a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h)); apart(loose); return items; };
   await q.getByRole("button", { name: "With Solution" }).click(); await t.wait(1200); const short = await placed(); assert.ok(short.some((i) => i.text?.trim() === "Solution") && short.length >= 10);
   await tab("Explained").click(); await t.wait(300); await q.getByRole("button", { name: "With Solution" }).click(); await t.wait(1500); const long = await placed(); assert.ok(long.some((i) => i.text?.trim() === "Explained") && long.length > short.length + 15, `${short.length}, ${long.length}`);
+  await done(t);
+}
+
+export async function concise_and_in_detail() {
+  const t = await open();
+  const chapter = async (id, name) => { await course(t, id); await t.page.locator(".cat-side button", { hasText: "Whole course" }).first().click(); await t.page.locator(".deep .chapter-row", { hasText: name }).click(); await t.wait(600); };
+  await chapter("MATH1052", "Constant coefficients"); const views = t.page.locator(".views button"), body = () => t.page.locator(".lesson-body").innerText();
+  // The short version comes first: working with the reason beside each line, and the questions at the end
+  assert.deepEqual(await views.allTextContents(), ["Concise", "In Detail"]); const short = await body(); assert.match(short, /One example for each case/); assert.match(short, /Questions with full solutions/); assert.ok(await t.page.locator(".proof").count() >= 6 && await t.page.locator(".lesson-body .box.task").count() === 4);
+  const beside = () => t.page.locator(".proof-row", { has: t.page.locator(".proof-why") }).first().evaluate((e) => { const [a, b] = [...e.children].map((c) => c.getBoundingClientRect()); return b.left >= a.right - 1 && b.top < a.bottom; });
+  assert.equal(await beside(), true); assert.ok(await t.page.locator(".proof-row").evaluateAll((l) => l.every((e) => e.scrollWidth <= e.clientWidth + 1)), "nothing is cut off");
+  await views.nth(1).click(); await t.wait(500); const long = await body(); assert.ok(!/One example for each case/.test(long) && /The right guess/.test(long) && long.length > 1.5 * short.length); assert.match(await t.page.locator(".lesson h2").textContent(), /Constant coefficients/); assert.equal(await t.page.locator(".lesson-body .box.task").count(), 4);
+  // The choice stays, also for other chapters, and chapters with one version only have no switch
+  await chapter("CSSE2310", "Networks: layers"); assert.equal(await t.page.locator(".views .on, .views [aria-pressed=true], .views .active").first().textContent(), "In Detail"); await t.page.locator(".views button", { hasText: "Concise" }).click(); await t.wait(500); assert.match(await body(), /Subnet by hand/);
+  await chapter("ELEC2400", "Biasing"); assert.equal(await t.page.locator(".views").count(), 0); assert.ok(await t.page.locator(".proof").count() >= 6);
+  // On the page each reason stands beside its line
+  await t.page.locator(".lesson > .detail-actions").first().getByRole("button", { name: "On the Page" }).click(); await t.wait(1800); const { items } = await t.state(); assert.ok(items.length > 60, `${items.length}`); apart(items.filter((a) => a.text || a.tex));
+  const middle = (i) => i.y + i.h / 2, reasons = items.filter((i) => i.t === "fig" && !i.tex && items.some((f) => f.tex && f.x + f.w <= i.x + 1 && i.x - f.x - f.w < 40 && Math.abs(middle(i) - middle(f)) < 30)); assert.ok(reasons.length >= 12, `${reasons.length} reasons beside formulas`);
+  // What stands only in the short version is found too
+  await course(t, "CSSE2310"); await t.page.locator(".cat-top input").fill("Subnet by hand"); await t.page.waitForSelector(".cat-main .chapter-row"); assert.ok((await t.page.locator(".cat-main .chapter-row").allTextContents()).some((s) => /Networks: layers/.test(s)));
   await done(t);
 }
 
