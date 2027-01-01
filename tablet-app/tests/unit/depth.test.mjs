@@ -110,6 +110,8 @@ $k>0$ & cools \& settles\\ \hline
   assert.deepEqual(b.lines[0], { table: [["Case", "Meaning"], ["$k>0$", "cools & settles"]] });
 });
 
+/** Lines of a solution; working written as steps counts line by line. */
+const stretch = (lines) => lines.reduce((n, l) => n + (l.rows?.length || 1), 0);
 const wordsIn = (lines) => JSON.stringify(lines).split(/\s+/).length;
 /** Everything that the chapters of a course have in common. `shown` collects the pictures. */
 function chaptersOf(course, shown, chapters = DEEP[course]) {
@@ -121,11 +123,12 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
       else if (line.box === "mind") walk(line.lines, where);
       else if (line.box === "task") {
         tasks.push([line, where]);
-        assert.ok(line.title && line.lines.length && line.work?.length >= (DEEP[course] && !line.why ? 3 : 1) && (chapters[line.see - 1] || line.topics || !DEEP[course]), `${where}: ${line.title}`);
-        assert.ok(wordsIn(line.work) + wordsIn(line.why || []) > 60, `${where}: ${line.title} is explained, not only calculated`);
+        assert.ok(line.title && line.lines.length && stretch(line.work || []) >= (DEEP[course] && !line.why ? 3 : 1) && (chapters[line.see - 1] || line.topics || !DEEP[course]), `${where}: ${line.title}`);
+        assert.ok(wordsIn(line.work) + wordsIn(line.why || []) > 60 || line.work.some((l) => l.rows), `${where}: ${line.title} is explained, not only calculated`);
         check([line.title], where); walk(line.lines, where); walk(line.work, where); if (line.why) { assert.ok(wordsIn(line.why) > 80, `${where}: ${line.title}: the explained version explains`); walk(line.why, where); }
       } else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
       else if (line.list) walk(line.list, where);
+      else if (line.rows) { if (line.steps) check([line.steps], where); assert.ok(line.rows.length > 1 && line.rows.filter((r) => r.why).length * 2 >= line.rows.length, `${where}: ${line.steps || line.rows[0].tex}: most steps have a reason`); for (const r of line.rows) { if (r.tex) typesets(r.tex, where); else walk([r.text], where); if (r.why) { assert.ok(r.why.length <= 130, `${where}: a short reason: ${r.why}`); walk([r.why], where); } } }
       else if (line.walk) { walk(line.intro || [], where); assert.ok(line.steps.length > 1, where); line.steps.forEach((s, i) => { assert.ok(s.lines.length && wordsIn(s.lines) > 4, `${where}: ${line.walk} line ${s.from} is explained`); assert.equal(s.from, i ? line.steps[i - 1].from + line.steps[i - 1].code.split("\n").length : 1); walk(s.lines, where); }); }
       else if (line.slide) { assert.match(line.slide, /^[A-Z]{4}\d{4}\/\w+$/); check([line.text], where); }
       else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore) || TRACES.some((t) => line.explore === `cmemory ${t.id}`), where);
@@ -137,7 +140,7 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
     const where = `${course} ${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question"), solved = c.lines.filter((l) => l.box === "task"), last = heads.slice(-2).map((l) => l.head);
     assert.ok(heads.length >= 4 && questions.length >= 2 && solved.length >= 2 && last[0] === "What to take along" && last[1] === "Questions with full solutions", where);
   };
-  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); if (DEEP[course]) assert.ok(wordsIn(c.lines) > 700, `${course} ${c.number} is long enough`); }
+  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); if (c.brief) { walk(c.brief, `${course} ${c.number} in short`); assert.ok(c.brief.some((l) => l.rows) && !c.brief.some((l) => l.box === "task"), `${course} ${c.number}: the concise version has working, and the questions come from the full one`); } if (DEEP[course]) assert.ok(wordsIn(c.lines) > (/^ELEC/.test(course) ? 450 : 700), `${course} ${c.number} is long enough`); }
   return { chapters, tasks, teaches, marks: (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks), topics: COURSES.find((c) => c.id === course)?.topics };
 }
 const sum = (list) => list.reduce((a, b) => a + b, 0), unused = (sign, shown) => ILLUSTRATIONS.filter((f) => sign.test(f.id) && f.g !== undefined && !shown.has(f.id)).map((f) => f.id);
@@ -186,10 +189,27 @@ test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 1
   assert.deepEqual(highlight("/*\n * NULL\n */\nint a; // b\n/* open", "c"), [[["/*", "note"]], [[" * NULL", "note"]], [[" */", "note"]], [["int", "type"], [" a; "], ["// b", "note"]], [["/* open", "note"]]], "a comment may have several lines");
 });
 
+test("ELEC2300 and ELEC2400 explained in depth: concept, derivation, working, pictures", () => {
+  for (const [course, count, sign, parts] of [["ELEC2300", 17, /^u\d/, [1, 10, 15, 18]], ["ELEC2400", 16, /^v\d/, [1, 10, 14, 17]]]) {
+    const shown = new Set(), { chapters, teaches, topics } = chaptersOf(course, shown), taught = chapters.slice(0, count);
+    assert.equal(chapters.length, count + 1);
+    assert.deepEqual([...new Set(taught.map((c) => c.topic))], topics.map((_, i) => i), "each topic has a chapter, in order");
+    assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), parts);
+    for (const c of taught) {
+      teaches(c);
+      const all = (lines) => lines.flatMap((l) => [l, ...all(l.lines || [])]), flat = all(c.lines), where = `${course} ${c.number} ${c.title}`;
+      assert.ok(flat.filter((l) => l.rows).length >= 3 && flat.some((l) => l.box === "recipe") && flat.some((l) => l.box === "trap"), `${where}: working line by line, a process, mistakes`);
+      assert.ok(flat.filter((l) => l.fig).length >= 2, `${where} has pictures`);
+      assert.ok(c.lines.filter((l) => l.box === "task").every((t) => t.work.some((l) => l.rows?.some((r) => r.framed))), `${where}: each solution has a result`);
+    }
+    assert.deepEqual(unused(sign, shown), []);
+  }
+});
+
 test("ELEC2300 and ELEC2400: the past papers are complete, and each question belongs to topics", () => {
   for (const [course, marks, sign, about] of [["ELEC2300", [8, 7, 8, 7, 5], /^pq\d/, [7, 6, 10, 8, 10]], ["ELEC2400", [15, 8, 15, 6, 4, 2], /^eq\d/, [2, 6, 3, 7, 8, 6]]]) {
-    const shown = new Set(), { chapters, tasks, topics } = chaptersOf(course, shown);
-    assert.equal(chapters.length, 1); assert.ok(chapters[0].short && chapters[0].topic === undefined && chapters[0].week === undefined);
+    const exam = DEEP[course].at(-1), shown = new Set(), { tasks, topics } = chaptersOf(course, shown, [exam]);
+    assert.ok(exam.short && exam.topic === undefined && exam.week === undefined);
     assert.deepEqual(tasks.map(([t]) => t.marks), marks); assert.deepEqual(tasks.map(([t]) => t.topics[0]), about); assert.ok(tasks.every(([t]) => t.topics.every((i) => topics[i])));
     assert.ok(tasks.every(([t]) => t.work.some((l) => l.framed) && t.work.some((l) => l.fig)), "each has results in a frame and a picture"); assert.deepEqual(unused(sign, shown), []);
   }
@@ -232,6 +252,8 @@ test("the signs of the chapters", () => {
   assert.deepEqual(read(":::task Limits | 10 | 14\nDoes it exist?\n---\n**No.**\n> Look twice\n:::"), [{ box: "task", title: "Limits", marks: 10, see: 14, lines: ["Does it exist?"], work: ["**No.**", { box: "mind", lines: ["Look twice"] }] }]);
   assert.deepEqual(read("$$ \\boxed{a} = \\frac{b}{c} $$"), [{ tex: "\\boxed{a} = \\frac{b}{c}" }], "only a whole formula gets the frame");
   assert.deepEqual(read("Use `a || \"b\"`.\n\n```c a.c | int x;\nint x;\n\n  y;\n```\n```c bad\nz\n```\n| `p|q` | r |"), ["Use `a || \"b\"`.", { code: "int x;\n\n  y;", lang: "c", name: "a.c" }, { code: "z", lang: "c", bad: true }, { table: [["`p|q`", "r"]], plain: true }]);
+  assert.deepEqual(read(":::steps Solve\n$|a| = 2$ | both sides\n\n!! $a = 2$ or $-2$\n:::"), [{ steps: "Solve", rows: [{ tex: "|a| = 2", why: "both sides" }, { text: "$a = 2$ or $-2$", framed: true }] }]);
+  assert.throws(() => read(":::steps\n$a$"), /steps without an end/);
   assert.throws(() => read("```c\nno end"), /without an end/);
   assert.throws(() => read(":::idea\nno end"), /without an end/);
   assert.throws(() => read("a\n\n---\nb"), /without a question/);

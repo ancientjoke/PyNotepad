@@ -12,7 +12,8 @@ import { ART_W2 } from "./art-w2.js";
 import { ART_W3 } from "./art-w3.js";
 import { ART_W4 } from "./art-w4.js";
 import { ART_2300 } from "./art-2300.js";
+import { ART_2300B } from "./art-2300b.js";
 import { ART_2310 } from "./art-2310.js";
 import { ART_2400 } from "./art-2400.js";
 
-export const ILLUSTRATIONS = [...ART_2010, ...ART_2010C, ...ART_2300, ...ART_2400, ...ART_2310, ...ART_C, ...ART_C2, ...ART_K, ...ART_EXAM, ...ART_1052, ...ART_W1, ...ART_W2, ...ART_W3, ...ART_W4];
+export const ILLUSTRATIONS = [...ART_2010, ...ART_2010C, ...ART_2300, ...ART_2300B, ...ART_2400, ...ART_2310, ...ART_C, ...ART_C2, ...ART_K, ...ART_EXAM, ...ART_1052, ...ART_W1, ...ART_W2, ...ART_W3, ...ART_W4];

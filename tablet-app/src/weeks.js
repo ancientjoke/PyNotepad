@@ -4,7 +4,7 @@
 import { linesOf, rich, sheet, titleOf } from "./formulas.js";
 import { contents, jump, notes } from "./lesson.js";
 import { settings } from "./settings.js";
-import { button, h, iconButton } from "./ui.js";
+import { button, h, iconButton, segments } from "./ui.js";
 import { icon } from "./icons.js";
 import { bookChips, bookRows } from "./cbook.js";
 
@@ -89,8 +89,8 @@ export function bookPage(use) {
 }
 
 /** One chapter, of a guide or of the course explained in depth. `lines`: what is in it. */
-export function chapterPage(use, id, lines) {
-  const { pack } = use, deep = use.deep.some((c) => c.id === id), all = deep ? use.deep : pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = deep ? null : pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, ""), place = (page) => pack?.place(page), paper = chapter.short && pack?.files.find((f) => f.part === "exam" && f.title.endsWith(chapter.short));
+export function chapterPage(use, id, full) {
+  const { pack } = use, deep = use.deep.some((c) => c.id === id), all = deep ? use.deep : pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = deep ? null : pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, ""), place = (page) => pack?.place(page), brief = deep && chapter.brief, lines = brief && !settings.detail ? [...brief, ...full.slice(full.findIndex((l, i) => l.box === "task" || (l.head && full[i + 1]?.box === "task")))] : full, paper = chapter.short && pack?.files.find((f) => f.part === "exam" && f.title.endsWith(chapter.short));
   const put = async (list, name) => use.put(await sheet(list, { title: name, width: 540, color: settings.shape.c }));
   const tasks = [], task = (line) => { const e = taskBox(line, chapter, use, put); tasks.push(e); return e; };
   const box = (line) => line.box === "task" ? task(line) : (line.box === "example" || line.box === "question") && h("div", { class: `box ${line.box}` }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(titleOf(line), 15)), button("On the Page", () => put(line.lines, titleOf(line)), { class: "chip" })), notes(line.lines, use));
@@ -110,6 +110,7 @@ export function chapterPage(use, id, lines) {
     h("div", { class: "lesson-title" }, iconButton("back", use.backTo || "Back to the List", use.back), h("h2", {}, rich(`${deep ? `${chapter.number}. ` : chapter.q ? `Q${chapter.q}. ` : ""}${chapter.title}`, 20)), use.grow && iconButton("full", "Read Large", use.grow)),
     h("p", { class: "info" }, (deep ? [chapter.n && `Workbook ${chapter.n}`, chapter.from && `pages ${chapter.from}\u2013${chapter.to}`, chapter.week ? `Week ${chapter.week}` : chapter.topic === undefined ? "The exam" : chapter.short ? "" : "Later in the course", tasks.length > 0 && `${tasks.length} questions with full solutions`] : [chapter.sheet, guide.title, `Week ${chapter.week}`]).filter(Boolean).join(" \u00b7 ")),
     h("div", { class: "detail-actions" }, button("On the Page", () => put(lines, title), {}), tasks.length > 0 && everySolution(), paper && button("Open the Paper", () => use.file(paper.id, 0)), guide && button("Open the PDF", () => use.file(guide.id, chapter.page)), place(chapter.from) && button("Open the Workbook", () => { const to = place(chapter.from); use.file(to.file.id, to.at); }), chapter.sheet && pack.files.filter((f) => f.group === chapter.sheet && f.role === "questions").map((f) => button("Questions", () => use.file(f.id, 0)))),
+    brief && h("div", { class: "views" }, segments([["short", "Concise"], ["long", "In Detail"]], settings.detail ? "long" : "short", (view) => { settings.detail = view === "long"; use.redraw(); })),
     names.length > 2 && contents(names), body,
     deep && bookChips(use, chapter.number),
     done && h("div", { class: "detail-actions" }, done),

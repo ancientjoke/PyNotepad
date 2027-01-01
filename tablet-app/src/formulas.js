@@ -105,9 +105,14 @@ export function lineOf(line, size = 17, draw = null) {
   if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
   if (line.head) return h("h4", {}, rich(line.head, size));
   if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines), line.work && [h("b", { class: "box-title" }, line.why ? "Full working" : "Solution"), ...inner(line.work)], line.why && [h("b", { class: "box-title" }, "Explained"), ...inner(line.why)]);
+  if (line.rows) return stepsOf(line, size);
   if (line.walk) return walkOf(line, size, draw);
   if (line.slide) return slideOf(line, size);
   return h("p", { class: line.soft ? "why" : "" }, rich(line.text, line.soft ? size - 2 : size));
+}
+/** Working, line by line: on the left what one writes, on the right why. */
+function stepsOf({ steps: title, rows }, size) {
+  return h("div", { class: "proof" }, title && h("b", { class: "proof-title" }, rich(title, size - 1)), rows.map((r) => h("div", { class: `proof-row${r.framed ? " framed" : ""}${r.why ? "" : " alone"}` }, h("div", { class: "proof-left" }, r.tex ? formula(r.tex, { size }) : rich(r.text, size)), r.why && h("div", { class: "proof-why" }, rich(r.why, size - 2.5)))));
 }
 /** A program piece by piece, each with what it does beside it. All pieces together are the whole program. */
 function walkOf({ walk: name, lang, intro = [], steps }, size, draw) {
@@ -229,6 +234,7 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     if (line.box) { if (titleOf(line)) await say(titleOf(line), true); for (const l of line.lines) await add(l); for (const [name, list] of [[line.why ? "Full working" : "Solution", line.work], ["Explained", line.why]]) if (list) { y += 4; await say(name, true); heads.add(items[items.length - 1]); for (const l of list) await add(l); } return; }
     if (line.walk) { await say(line.walk, true); for (const l of line.intro || []) await add(l); for (const s of line.steps) { await add({ code: s.code, lang: line.lang }); for (const l of s.lines) await add(l); } return; }
     if (line.slide) return;
+    if (line.rows) { if (line.steps) { await say(line.steps, true); heads.add(items[items.length - 1]); } for (const r of line.rows) await add(r.tex ? { tex: r.tex, framed: r.framed, why: r.why } : r.why ? `${r.text} (${r.why})` : r.text); return; }
     if (line.list) { const sign = (i) => (!line.numbered ? "\u2022" : line.numbered === "a" ? `(${String.fromCharCode(97 + i)})` : line.numbered === "i" ? `(${["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"][i]})` : `${i + 1}.`); for (const [i, l] of line.list.entries()) for (const [k, p] of [l].flat().entries()) { if (!k && typeof p !== "string") await say(sign(i)); await (typeof p === "string" ? say(k ? p : `${sign(i)}  ${p}`) : add(p)); } return; }
     if (line.table) { const item = await tableItem(line.table, { plain: line.plain, width, size: size * 0.86, color }); items.push({ ...item, x, y: y + 4 }); y += item.h + 14; return; }
     if (line.fig) { const item = newFigure(line.fig, color), k = Math.min(1.25, (width * (item.own ? 1 : 0.7)) / item.w); items.push({ ...item, id: uid(), x: x + (width - item.w * k) / 2, y: y + 4, w: item.w * k, h: item.h * k }); y += item.h * k + 14; return; }
@@ -238,7 +244,9 @@ export async function sheet(lines, { x = 0, y = 0, width = 460, size = 16, color
     const pad = line.framed ? 9 : 0, [w, high] = [item.w * k, item.h * k];
     items.push({ ...item, x: x + 20 + pad, y: y + 2 + pad, w, h: high });
     if (line.framed) items.push({ ...picture(w + 2 * pad, high + 2 * pad, `M0 0H${w + 2 * pad}V${high + 2 * pad}H0Z`, "", [], color), x: x + 20, y: y + 2 });
-    y += high + 12 + 2 * pad;
+    const left = x + 20 + w + 2 * pad + 18, room = x + width - left;
+    if (line.why && room > 130) { const f = await flow(line.why, room, size * 0.8), at = y + 2 + Math.max(0, (high + 2 * pad - f.h) / 2); items.push({ ...picture(f.w, f.h, "", f.d, f.t, color), x: left, y: at }); y += Math.max(high + 2 * pad, f.h) + 12; }
+    else { y += high + 12 + 2 * pad; if (line.why) { const f = await flow(line.why, width - 40, size * 0.8); items.push({ ...picture(f.w, f.h, "", f.d, f.t, color), x: x + 34, y: y - 6 }); y += f.h + 4; } }
   };
   if (title) { await say(title, true, true); heads.add(items[0]); }
   for (const line of lines) await add(line);

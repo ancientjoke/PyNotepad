@@ -9,6 +9,7 @@
 //                                               t7,6: it is about topic 7, and also about 6
 //                                               a second line "--- why" begins the explained version of the solution
 //   :::walk name.c ... :::                      a program piece by piece: each ``` block goes with the text after it
+//   :::steps Title ... :::                      working, line by line: "formula | reason"; "!! formula | reason" is a result
 //   !slide CSSE2010/L15-18 What it shows        a picture from the course material, if that is part of the app;
 //                                               !photo keeps its colours on black
 //   > a remark beside the working
@@ -36,6 +37,12 @@ function walkOf({ title, lines: inside }) {
   return { walk: title, lang, ...(intro.length ? { intro } : {}), steps };
 }
 
+/** One line of working: { tex or text, why, framed }. */
+function stepOf(row) {
+  const framed = row.startsWith("!!"), [left, ...rest] = cells(`| ${framed ? row.slice(2) : row} |`), why = rest.join(" | "), only = left.match(/^\$([^$]+)\$$/);
+  return { ...(only ? { tex: only[1].trim() } : { text: quoted(left) }), ...(why ? { why: quoted(why) } : {}), ...(framed ? { framed: true } : {}) };
+}
+
 export function lines(text) {
   const out = [], stack = [out], rows = text.replace(/\r/g, "").split("\n");
   let words = [];
@@ -58,6 +65,13 @@ export function lines(text) {
       const inner = tex.trimEnd().slice(0, -2).trim(), framed = inner.match(/^\\boxed\{(?:\\ )?(.*?)(?:\\ )?\}$/s); // the most important ones get a frame
       top().push(framed && whole(framed[1]) ? { tex: framed[1].trim(), framed: true } : { tex: inner });
     } else if (s === ":::") { flush(); if (stack.length < 2) throw new Error("a box ends that never began"); stack.pop(); const box = top().at(-1); if (box.box === "walk") top()[top().length - 1] = walkOf(box); }
+    else if (/^:::steps\b/.test(s)) {
+      flush();
+      const made = [], title = s.slice(8).trim();
+      while (++i < rows.length && rows[i].trim() !== ":::") { const row = rows[i].trim(); if (row) made.push(stepOf(row)); }
+      if (i >= rows.length || !made.length) throw new Error(`steps without an end or without a line: ${s}`);
+      top().push({ steps: quoted(title), rows: made });
+    }
     else if (/^!(slide|photo) /.test(s)) { flush(); const [, kind, slide, text] = s.match(/^!(\w+) (\S+)\s*(.*)$/); top().push({ slide, ...(kind === "photo" ? { photo: true } : {}), ...(text ? { text: quoted(text) } : {}) }); }
     else if (s.startsWith(":::")) {
       flush();

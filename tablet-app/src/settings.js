@@ -38,7 +38,7 @@ const DEFAULTS = {
   sideWidth: 46, // percent
   recentFigures: [], favoriteFigures: [],
   catalogue: { place: "ELEC2300", tab: "learn" }, // what the catalogue shows
-  courses: [], hiddenCourses: [], read: {}, solutions: false, cbookAll: true, // courses that were added, and those of the app that are not wanted
+  courses: [], hiddenCourses: [], read: {}, solutions: false, detail: false, cbookAll: true, // courses that were added, and those of the app that are not wanted
   learn: {}, // cards of the catalogue: { key: [how often known, when it comes back] }
   practice: "tasks",
   quick: true, // tapping twice on an empty place opens a menu there
