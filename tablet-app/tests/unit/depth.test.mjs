@@ -144,12 +144,17 @@ const sum = (list) => list.reduce((a, b) => a + b, 0), unused = (sign, shown) =>
 
 test("MATH1052 explained in depth: every chapter is complete and can be shown", () => {
   const shown = new Set(), { chapters, tasks, teaches, marks, topics } = chaptersOf("MATH1052", shown);
-  assert.equal(chapters.length, 30);
+  assert.equal(chapters.length, 39);
   assert.deepEqual([...new Set(chapters.filter((c) => c.number < 26).map((c) => c.topic))], topics.map((_, i) => i), "each topic of the course has a chapter, in order");
   for (const c of chapters) { if (c.number < 25) teaches(c); assert.ok(c.number > 14 ? !c.week : c.week && c.from < c.to, `${c.title}: pages of the workbook`); }
   assert.deepEqual([27, 28, 29].map((n) => [marks(n).length, sum(marks(n))]), [[10, 100], [8, 100], [10, 100]], "each paper is complete");
-  assert.ok(tasks.length >= 109);
-  assert.deepEqual(unused(/^m\d/, shown), [], "each picture has its place in a text");
+  assert.ok(tasks.length >= 185);
+  const apart = chapters.slice(30); // the questions of each topic, each solved in two views
+  assert.deepEqual(apart.map((c) => c.topic), topics.map((_, i) => i));
+  for (const c of apart) { const list = c.lines.filter((l) => l.box === "task"); assert.ok(list.length >= 7 && list.length <= 10 && list.every((l) => l.why && l.see), c.title); assert.ok(list.filter((l) => l.why.some((w) => w.fig)).length >= 6, `${c.title}: most have a picture`); }
+  const from = (sheet) => tasks.filter(([l, where]) => l.why && l.title.startsWith(sheet)).length;
+  assert.deepEqual([1, 2, 3, 4].map((n) => from(`Problem Sheet ${n},`)), [3, 3, 3, 3], "three of each problem sheet");
+  assert.deepEqual(unused(/^[mw]\d/, shown), [], "each picture has its place in a text");
 });
 
 test("CSSE2010 explained in depth: from the bit to the stopwatch, weeks 1 to 10", () => {
