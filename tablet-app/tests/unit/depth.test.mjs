@@ -168,13 +168,15 @@ test("CSSE2010 explained in depth: from the bit to a game in C, weeks 1 to 10", 
 
 test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 13", () => {
   const shown = new Set(), { chapters, tasks, teaches, marks, topics } = chaptersOf("CSSE2310", shown);
-  assert.equal(chapters.length, 38);
+  assert.equal(chapters.length, 50);
   assert.deepEqual([...new Set(chapters.map((c) => c.topic).filter((i) => i !== undefined))].sort((a, b) => a - b), topics.map((_, i) => i), "each topic has a chapter");
   assert.deepEqual([...new Set(chapters.map((c) => c.week))], Array.from({ length: 13 }, (_, i) => i + 1), "each week has chapters, in order");
-  assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), [1, 23, 38]);
-  for (const c of chapters) if (c.number < 38) teaches(c);
+  assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), [1, 23, 38, 39]);
+  for (const c of chapters) if (c.number !== 38) teaches(c);
+  assert.deepEqual(chapters.slice(38).map((c) => c.topic), topics.map((_, i) => i), "a program for each topic, built step by step");
+  for (const c of chapters.slice(38)) { const walks = c.lines.filter((l) => l.walk); assert.ok(walks.length && walks.flatMap((w) => w.steps).length >= 8 && c.lines.filter((l) => l.fig).length >= 2, `${c.title}: explained line by line, with pictures`); assert.ok(c.lines.filter((l) => l.box === "task").every((t) => t.why), c.title); }
   assert.equal(sum(marks(38)), 100);
-  assert.ok(tasks.length >= 120);
+  assert.ok(tasks.length >= 144);
   assert.deepEqual(unused(/^c\d/, shown), []);
   // Programs, sessions, and those that are wrong on purpose
   const all = []; (function collect(lines) { for (const l of lines) if (l && typeof l === "object") { if (l.code !== undefined) all.push(l); collect(l.lines || []); collect(l.work || []); collect(l.why || []); collect(l.steps || []); } })(chapters.flatMap((c) => c.lines));

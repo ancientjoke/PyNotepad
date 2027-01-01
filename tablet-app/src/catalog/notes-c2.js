@@ -1,0 +1,28 @@
+// What the illustrations of CSSE2310, chapters 39 to 50, show. See notes.js.
+
+export const NOTES_C2 = {
+  c39stream: "A tool reads from one place and has three ways out: the result, the complaints and a status for scripts.",
+  c39stages: "The program grows in four steps. After each one it runs, so a mistake can only be in what was added last.",
+  c40cut: "Above the line as it was read, below after splitting. Three bytes have become zeros, and three pointers show where the words begin.",
+  c40room: "The array holds addresses. When it is full, realloc gives twice the room; NULL marks the end.",
+  c41modules: "An arrow means: depends on. If the header changes, both object files are out of date.",
+  c41stack: "The stack after each word. An operator takes two values and puts one back.",
+  c42back: "Only the last block is read. If it holds too few line ends, the one before it is next.",
+  c42partial: "Each write accepts as much as there is room for. The loop goes on with the rest until nothing is left.",
+  c43fork: "The child begins as a copy and becomes the command with exec. The parent sleeps until the child has ended.",
+  c43status: "The number from waitpid holds two things: the exit status in the upper byte, the signal in the lower one.",
+  c44pipe: "The command writes to descriptor 1 as always, but now it leads into the pipe. Everything that is not needed is closed.",
+  c44signal: "The signal sets a flag and wakes up the waiting read. The loop ends, closes the pipe, and so the command ends too.",
+  c45pool: "Main puts descriptions of work into a ring, the workers take them out. The two semaphores count full and free places.",
+  c45locks: "Waiting for room comes before the lock. Whoever sleeps with the lock in hand stops everybody.",
+  c46bytes: "Twenty bytes of a real packet. Equal colors belong to one field.",
+  c46sum: "The carry at the top is added again at the bottom. With an undamaged packet all bits are one.",
+  c47server: "Each client has a thread of its own. They all use the same store, and only the store knows the lock.",
+  c47pointer: "find gives the address of the pointer that would lead to the entry. So adding and removing need no special cases.",
+  c48walk: "The page number is looked up in three places, each much slower than the one before. The offset stays the same.",
+  c48lru: "The pages in the three frames after each access. Orange is a page fault, green a hit.",
+  c49tree: "Each call gives the size of its own subtree back to the one above. The file with two names is counted only once.",
+  c49inode: "Two names in two directories lead to the same inode. Size, owner and blocks stand there, not in the directory.",
+  c50gate: "Only what passes every test becomes an item. Behind the gate nothing has to be checked again.",
+  c50overflow: "The array has room for eight letters. Everything beyond that lands in the memory next to it.",
+};
