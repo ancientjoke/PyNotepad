@@ -1100,12 +1100,12 @@ export class Editor {
       const see = opacityOf(line) < 1 ? opacityOf(line) : ""; // of the whole line, so that pieces may overlap
       if (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) { this.shows(live); live.style.opacity = see; place(live.ctx); }
       while (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) {
-        live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k, true));
+        live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k));
         action.fixed += SETTLE;
       }
       const last = { ...line, pts: line.pts.slice(Math.max(0, action.fixed - 3) * 3) }, canvas = small(last);
       canvas.style.opacity = see;
-      canvas.ctx.fill(penPath(last.pts, line.w, new Path2D(), line.k, true));
+      canvas.ctx.fill(penPath(last.pts, line.w, new Path2D(), line.k));
     } else {
       const last = (settings.marker.straight && straightened(line)) || line;
       drawItem(small(last).ctx, last, env);

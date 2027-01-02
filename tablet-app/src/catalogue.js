@@ -86,7 +86,7 @@ export function catalogue(ws, start = null) {
       if (readFor !== now.id) return;
       const before = `${Boolean(pack)}${weeks}${deep.length}`;
       pack = found; docs = material; deep = texts; cbook = guide; weeks = weeksWith(pack, docs, deep);
-      if (`${Boolean(pack)}${weeks}${deep.length}` !== before || special()) { if (!state.query && !state.detail && !state.explore && state.tab === "learn") show(); else showSide(); }
+      if (`${Boolean(pack)}${weeks}${deep.length}` !== before || special()) { if (!state.detail && !state.explore && (state.query.trim() || state.tab === "learn")) show(); else showSide(); } // whoever searched before all was there gets the rest now
     };
     const goTo = (place, values = {}) => { search.value = state.query = ""; state.detail = state.explore = state.chapter = null; keep({ place, ...values }); show(); };
     const courseMenu = (anchor) => {

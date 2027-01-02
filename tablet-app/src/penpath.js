@@ -73,51 +73,22 @@ export function dashes(samples, width) {
 
 // Lines are turned into outlines very often: whenever a page comes into view for the first time.
 // So this works in the same few arrays each time instead of making thousands of small ones.
-let room = new Float64Array(3 * 2048), left = new Float64Array(2 * 8192), right = new Float64Array(2 * 8192);
-const NEAR = 0.01, EVEN = 0.015; // how far a point may lie beside the line of its neighbours and still be left out, and its pressure
+let left = new Float64Array(2 * 8192), right = new Float64Array(2 * 8192);
 /** How thick a line is for each pressure, for the pens where that takes long to calculate. */
 const table = (f) => Float64Array.from({ length: 1025 }, (_, i) => f(i / 1024)), FOUNTAIN = table((p) => 0.35 + 1.15 * Math.pow(p, 0.8)), BRUSH = table((p) => 0.12 + 2.3 * Math.pow(p, 1.4));
 
 /**
- * The points that matter, in `room`. A pen tells its place up to 240 times a second; where a line is
- * nearly straight, most of these places change nothing that one could see.
- */
-function thinned(pts, most = 5) {
-  const n = pts.length / STEP;
-  if (room.length < pts.length) room = new Float64Array(pts.length * 2);
-  room[0] = pts[0]; room[1] = pts[1]; room[2] = pts[2];
-  let count = 1, last = 0;
-  for (let i = 1; i < n; i++) {
-    if (i < n - 1 && i - last < most) {
-      const lx = pts[last * 3], ly = pts[last * 3 + 1], dx = pts[i * 3 + 3] - lx, dy = pts[i * 3 + 4] - ly, long = dx * dx + dy * dy;
-      const press = pts[last * 3 + 2], more = pts[i * 3 + 5] - press;
-      let even = long > 0;
-      for (let k = last + 1; even && k <= i; k++) {
-        const ax = pts[k * 3] - lx, ay = pts[k * 3 + 1] - ly, off = ax * dy - ay * dx, along = ax * dx + ay * dy, other = press + (more * along) / long - pts[k * 3 + 2];
-        even = off * off < NEAR * NEAR * long && along > 0 && along < long && other < EVEN && other > -EVEN;
-      }
-      if (even) continue;
-    }
-    room[count * 3] = pts[i * 3]; room[count * 3 + 1] = pts[i * 3 + 1]; room[count * 3 + 2] = pts[i * 3 + 2];
-    count++;
-    last = i;
-  }
-  return count;
-}
-
-/**
  * Outline of a pen stroke as a closed path that can be filled. `path` is anything
  * with the drawing methods of a canvas, so the PDF export uses the same shape.
- * While a line is drawn it comes in `pieces`; these keep all points, so that they fit together.
+ * Every place the pen was at counts: a line looks the same while it is drawn, in pieces, and afterwards.
  */
-export function penPath(samples, width, path = new Path2D(), kind = undefined, pieces = false) {
+export function penPath(samples, width, path = new Path2D(), kind = undefined) {
   if (kind === "dash") {
-    for (const piece of dashes(samples, width)) penPath(piece, width, path, "liner", pieces);
+    for (const piece of dashes(samples, width)) penPath(piece, width, path, "liner");
     return path;
   }
   if (!samples.length) return path;
-  // The flat nib is as wide as its direction says, and that depends on the points next to each other: it keeps all
-  const kept = thinned(samples, pieces || kind === "quill" ? 1 : 5), bent = kept > 2 && curved(kept), pts = bent ? dense(room.slice(0, kept * 3)) : room, n = bent ? pts.length / STEP : kept;
+  const pts = curved(samples) ? dense(samples) : samples, n = pts.length / STEP;
   if (n === 1) {
     path.arc(pts[0], pts[1], radiusAt(width, pts[2], kind), 0, Math.PI * 2);
     return path;
@@ -160,10 +131,10 @@ export function penPath(samples, width, path = new Path2D(), kind = undefined, p
   return path;
 }
 
-/** Whether the line through the points in `room` turns so much between two of them that it needs more. */
-function curved(n) {
-  for (let i = 1; i < n - 1; i++) {
-    const k = i * 3, bx = room[k - 3] - 2 * room[k] + room[k + 3], by = room[k - 2] - 2 * room[k + 1] + room[k + 4];
+/** Whether a line turns so much between two of its points that it needs more. */
+function curved(pts) {
+  for (let k = 3; k < pts.length - 3; k += 3) {
+    const bx = pts[k - 3] - 2 * pts[k] + pts[k + 3], by = pts[k - 2] - 2 * pts[k + 1] + pts[k + 4];
     if (bx * bx + by * by > 64 * OFF * OFF) return true;
   }
   return false;

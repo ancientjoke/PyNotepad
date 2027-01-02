@@ -324,6 +324,7 @@ export async function several_pages_at_once() {
   const list = t.page.locator(".pages"), row = (i) => list.locator(".small").nth(i);
   await list.getByRole("button", { name: "Select", exact: true }).click();
   await row(1).locator("button").first().click(); await row(2).locator("button").first().click();
+  assert.deepEqual(await list.evaluate((e) => { const top = (n) => Math.round(n.getBoundingClientRect().top), [all, done] = [...e.querySelectorAll(".pages-head > .chip")]; return [top(all) === top(done), getComputedStyle(e.querySelector(".small .grip")).backgroundImage]; }), [true, "none"], "the buttons above stand in one row, and each page has one handle");
   assert.equal(await list.locator(".chosen").count(), 2); assert.match(await list.locator(".pages-head b").textContent(), /^2 chosen/);
   // Dragged by the grip of one of them, both go to the top
   await row(1).locator(".grip").scrollIntoViewIfNeeded();

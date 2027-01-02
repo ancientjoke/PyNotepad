@@ -144,7 +144,9 @@ export function shown(color, env) {
   if (!light) {
     light = color;
     // First as bright as the color can get, and only then paler
-    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)), full = 255 / Math.max(...rgb, 1);
+    const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)), most = Math.max(...rgb), full = 255 / Math.max(most, 1);
+    // Every kind of black is ink, so it becomes white
+    if (most < 64 && most - Math.min(...rgb) < 16) light = "#ffffff";
     for (let k = 0.1; k <= 2 && (lightness(light) + 0.05) / (PAPER + 0.05) < 6.2; k += 0.1) {
       const bright = 1 + (full - 1) * Math.min(1, k), pale = Math.max(0, k - 1);
       light = `#${rgb.map((v) => Math.round(Math.min(255, v * bright) + (255 - Math.min(255, v * bright)) * pale).toString(16).padStart(2, "0")).join("")}`;

@@ -533,6 +533,9 @@ export async function dark_by_default_with_readable_ink() {
     return dots.map((c) => (light(c) + 0.05) / (light([0, 0, 0]) + 0.05));
   });
   assert.ok(contrast.length > 5 && contrast.every((c) => c >= 6), `contrast of the pens: ${contrast.map((c) => c.toFixed(1))}`);
+  // Black of every kind is white there, also one that somebody mixed
+  await t.page.evaluate(() => { const { doc } = npp.workspace; doc.add([{ id: "black", t: "pen", p: doc.pages[0].id, w: 14, c: "#000000", k: "liner", pts: [100, 300, 0.5, 200, 300, 0.5, 300, 300, 0.5] }]); });
+  await t.wait(400); assert.ok((await t.color(...(await t.at(200, 300)))).every((v) => v > 245));
   await t.click("More");
   await t.click("Dark Mode", { role: "menuitemcheckbox" });
   await t.wait(200);

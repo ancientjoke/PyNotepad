@@ -451,6 +451,15 @@ export async function elec_topics_in_full() {
   await done(t);
 }
 
+export async function a_search_before_the_chapters_are_there() {
+  const t = await open({ dark: true, pinned: false });
+  await t.page.route("**/more-deep-2310*.js", async (route) => { await new Promise((go) => setTimeout(go, 900)); await route.continue(); });
+  await course(t, "CSSE2310"); const field = t.page.locator(".cat-top input"); await field.click(); for (const key of "subnet") { await t.page.keyboard.press(key); await t.wait(20); }
+  assert.equal(await t.page.locator(".cat-main .chapter-row").count(), 0, "the chapters are still on their way");
+  await t.page.locator(".cat-main .chapter-row").first().waitFor({ timeout: 5000 }); await t.page.keyboard.press("s"); await t.wait(300);
+  assert.equal(await field.inputValue(), "subnets", "and one can go on typing"); await done(t);
+}
+
 export async function solutions_in_two_views() {
   const t = await open();
   await course(t, "MATH1052"); await topic(t, "First-order"); await t.page.waitForSelector(".solved");
