@@ -16,6 +16,7 @@ import { readyCircuit } from "../../src/catalog/ready.js";
 import { figure, newFigure } from "../../src/figures.js";
 import { highlight } from "../../src/highlight.js";
 import { TRACES } from "../../src/catalog/traces.js";
+import { CHIP_TRACES } from "../../src/catalog/traces-avr.js";
 import { typeset } from "../../src/maths.js";
 
 const PIECES = /\$((?!\s)[^$]*?[^$\s])\$(?![\w])/;
@@ -113,6 +114,14 @@ $k>0$ & cools \& settles\\ \hline
 /** Lines of a solution; working written as steps counts line by line. */
 const stretch = (lines) => lines.reduce((n, l) => n + (l.rows?.length || 1), 0);
 const wordsIn = (lines) => JSON.stringify(lines).split(/\s+/).length;
+/** The coding concepts of a chapter: each has a program or a table, and there is nothing to practise. */
+function coding(c, course) {
+  const parts = [];
+  for (const l of c.code) { if (l.head) parts.push([l.head]); else parts.at(-1).push(l); }
+  assert.ok(parts.length >= 3 && !c.code.some((l) => l.box === "task" || l.box === "question"), `${course} ${c.number}`);
+  for (const [head, ...rest] of parts) assert.ok(rest.some((l) => l.walk || l.table || l.code || l.rows), `${course} ${c.number}: ${head}`);
+  assert.ok(c.code.filter((l) => l.tight).length >= 1, `${course} ${c.number} has a program`);
+}
 /** Everything that the chapters of a course have in common. `shown` collects the pictures. */
 function chaptersOf(course, shown, chapters = DEEP[course]) {
   const tasks = [];
@@ -120,6 +129,7 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
     for (const line of lines) {
       if (typeof line === "string") { check([line], where); assert.ok((line.replace(/`[^`]+`/g, "").match(/\*\*/g) || []).length % 2 === 0, `${where}: bold without an end in "${line.slice(0, 80)}"`); assert.ok(!/(^|[^*])\*([^*]|$)|\u201d\w|\s\u201d/.test(line.replace(/`[^`]+`/g, "x").split(PIECES).map((s, i) => (i % 2 ? "x" : s)).join("")), `${where}: a wrong sign in "${line.slice(0, 80)}"`); }
       else if (line.head) check([line.head], where);
+      else if (line.after) assert.match(line.text, /^(`[\w.\[\]]+ = [^`]+`( {2}|$))+$/, where);
       else if (line.box === "mind") walk(line.lines, where);
       else if (line.box === "task") {
         tasks.push([line, where]);
@@ -129,9 +139,9 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
       } else if (line.box) { assert.ok(["idea", "trap", "question", "recipe", "note"].includes(line.box) && line.title && line.lines.length, `${where}: ${line.title}`); check([line.title], where); walk(line.lines, where); }
       else if (line.list) walk(line.list, where);
       else if (line.rows) { if (line.steps) check([line.steps], where); assert.ok(line.rows.length > 1 && line.rows.filter((r) => r.why).length * 2 >= line.rows.filter((r) => !r.framed).length, `${where}: ${line.steps || line.rows[0].tex}: most steps have a reason`); for (const r of line.rows) { if (r.tex) typesets(r.tex, where); else walk([r.text], where); if (r.why) { assert.ok(r.why.length <= 130, `${where}: a short reason: ${r.why}`); walk([r.why], where); } } }
-      else if (line.walk) { walk(line.intro || [], where); assert.ok(line.steps.length > 1, where); line.steps.forEach((s, i) => { assert.ok(s.lines.length && wordsIn(s.lines) > 4, `${where}: ${line.walk} line ${s.from} is explained`); assert.equal(s.from, i ? line.steps[i - 1].from + line.steps[i - 1].code.split("\n").length : 1); walk(s.lines, where); }); }
+      else if (line.walk) { walk(line.intro || [], where); assert.ok(line.steps.length > 1, where); line.steps.forEach((s, i) => { assert.ok(line.tight ? s.lines.length || i < line.steps.length - 1 && line.steps[i + 1].lines.length : s.lines.length && wordsIn(s.lines) > 4, `${where}: ${line.walk} line ${s.from} is explained`); assert.equal(s.from, i ? line.steps[i - 1].from + line.steps[i - 1].code.split("\n").length : 1); walk(s.lines, where); }); }
       else if (line.slide) { assert.match(line.slide, /^[A-Z]{4}\d{4}\/\w+$/); check([line.text], where); }
-      else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore) || TRACES.some((t) => line.explore === `cmemory ${t.id}`), where);
+      else if (line.explore) assert.ok(["surface", "ode", "spring", "field"].includes(line.explore) || TRACES.some((t) => line.explore === `cmemory ${t.id}`) || CHIP_TRACES.some((t) => line.explore === `creg ${t.id}`), `${where}: ${line.explore}`);
       else { if (line.fig) shown.add(line.fig); check([line], where); }
     }
   };
@@ -140,7 +150,7 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
     const where = `${course} ${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question"), solved = c.lines.filter((l) => l.box === "task"), last = heads.slice(-2).map((l) => l.head);
     assert.ok(heads.length >= 4 && questions.length >= 2 && solved.length >= 2 && last[0] === "What to take along" && last[1] === "Questions with full solutions", where);
   };
-  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); if (c.brief) { walk(c.brief, `${course} ${c.number} in short`); assert.ok(c.brief.some((l) => l.rows) && !c.brief.some((l) => l.box === "task"), `${course} ${c.number}: the concise version has working, and the questions come from the full one`); } if (DEEP[course]) assert.ok(wordsIn(c.lines) > (/^ELEC/.test(course) ? 450 : 700), `${course} ${c.number} is long enough`); }
+  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); if (c.brief) { walk(c.brief, `${course} ${c.number} in short`); assert.ok(c.brief.some((l) => l.rows) && !c.brief.some((l) => l.box === "task"), `${course} ${c.number}: the concise version has working, and the questions come from the full one`); } if (c.code) { walk(c.code, `${course} ${c.number} code`); coding(c, course); } if (DEEP[course]) assert.ok(wordsIn(c.lines) > (/^ELEC/.test(course) ? 450 : 700), `${course} ${c.number} is long enough`); }
   return { chapters, tasks, teaches, marks: (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks), topics: COURSES.find((c) => c.id === course)?.topics };
 }
 const sum = (list) => list.reduce((a, b) => a + b, 0), unused = (sign, shown) => ILLUSTRATIONS.filter((f) => sign.test(f.id) && f.g !== undefined && !shown.has(f.id)).map((f) => f.id);
@@ -232,7 +242,7 @@ test("the C book: every section of it, with what is needed for the course", () =
 });
 
 test("the recorded programs: memory, arrows and notes fit together", () => {
-  assert.equal(TRACES.length, 8);
+  assert.ok(TRACES.length >= 27);
   for (const t of TRACES) {
     assert.ok(t.n && t.steps.length > 8 && t.steps.every((s) => s.line >= 1 && s.line <= t.code.length && s.frames.length), t.id);
     assert.ok(Object.keys(t.notes).every((n) => t.code[n - 1].trim()), t.id);
@@ -246,6 +256,19 @@ test("the recorded programs: memory, arrows and notes fit together", () => {
   assert.equal(last("swap").out, "8 3\n"); assert.ok(last("list").heap.length === 3 && last("list").heap.every((b) => !b.live), "everything was released");
 });
 
+test("the recorded programs of the chip: registers bit by bit", () => {
+  assert.ok(CHIP_TRACES.length >= 28);
+  for (const t of CHIP_TRACES) {
+    assert.ok(t.n && t.steps.length >= 7 && t.regs.length && t.steps.every((s) => s.line >= 1 && s.line <= t.code.length && s.regs.length === t.regs.length && s.regs.every((v, i) => v >= 0 && v < 2 ** t.regs[i][1])), t.id);
+    assert.ok(Object.keys(t.notes).every((n) => t.code[n - 1].trim()) && t.steps.some((s, i) => i && s.regs.some((v, k) => v !== t.steps[i - 1].regs[k])), t.id);
+  }
+  const at = (id, line) => { const t = CHIP_TRACES.find((x) => x.id === id), s = t.steps[t.steps.findIndex((x) => x.line === line) + 1]; return Object.fromEntries(t.regs.map(([n], i) => [n, s.regs[i]])); };
+  assert.equal(at("bits", 6).PORTB, 0b00101000); assert.deepEqual([at("flags", 3).r16, at("flags", 3).SREG & 1], [44, 1]); assert.equal(at("adc", 10).ADC, 614); assert.equal(at("isr", 15).SREG_I, 1);
+  // Everything that was recorded is shown somewhere
+  const used = new Set(["CSSE2010", "CSSE2310"].flatMap((c) => DEEP[c].flatMap((x) => [...(x.code || []), ...(x.brief || [])]).filter((l) => l.explore).map((l) => l.explore)));
+  assert.deepEqual([...CHIP_TRACES.map((t) => `creg ${t.id}`), ...TRACES.map((t) => `cmemory ${t.id}`)].filter((id) => !used.has(id)), []);
+});
+
 test("the signs of the chapters", () => {
   assert.deepEqual(read("a\nb\n\n$$ x\n= 1 $$\n- one\n- two $|x|$\n\n:::trap Mind\n1. first\n\n| $|a|$ | b |\n|---|---|\n| 1 | 2 |\n:::\n![fig]"), ["a b", { tex: "x = 1" }, { list: ["one", "two $|x|$"] }, { box: "trap", title: "Mind", lines: [{ list: ["first"], numbered: "1" }, { table: [["$|a|$", "b"], ["1", "2"]] }] }, { fig: "fig" }]);
   assert.deepEqual(read("$$ \\boxed{\\ a = \\frac{b}{c}\\ } $$"), [{ tex: "a = \\frac{b}{c}", framed: true }]);
@@ -253,6 +276,8 @@ test("the signs of the chapters", () => {
   assert.deepEqual(read("$$ \\boxed{a} = \\frac{b}{c} $$"), [{ tex: "\\boxed{a} = \\frac{b}{c}" }], "only a whole formula gets the frame");
   assert.deepEqual(read("Use `a || \"b\"`.\n\n```c a.c | int x;\nint x;\n\n  y;\n```\n```c bad\nz\n```\n| `p|q` | r |"), ["Use `a || \"b\"`.", { code: "int x;\n\n  y;", lang: "c", name: "a.c" }, { code: "z", lang: "c", bad: true }, { table: [["`p|q`", "r"]], plain: true }]);
   assert.deepEqual(read(":::steps Solve\n$|a| = 2$ | both sides\n\n!! $a = 2$ or $-2$\n:::"), [{ steps: "Solve", rows: [{ tex: "|a| = 2", why: "both sides" }, { text: "$a = 2$ or $-2$", framed: true }] }]);
+  assert.deepEqual(read(":::lines a.c\n#include <x.h>\n\nint main(void) {\n    int a = 1;   //@ One `a`. => a = 1, B = 0000 0010\n    f();\n}\n\nint g;   //< PINA=1 //@ Later.\n:::"), [{ walk: "a.c", lang: "c", tight: true, steps: [{ code: "#include <x.h>\n\nint main(void) {", from: 1, lines: [] }, { code: "    int a = 1;\n    f();\n}", from: 4, lines: ["One `a`.", { text: "`a = 1`  `B = 0000 0010`", after: true }] }, { code: "", from: 7, lines: [] }, { code: "int g;", from: 8, lines: ["Later."] }] }]);
+  assert.throws(() => read(":::lines a.c\nint a;\n:::"), /no line is explained/); assert.throws(() => read(":::lines a.c\nint a; //@ x"), /without an end/);
   assert.throws(() => read(":::steps\n$a$"), /steps without an end/);
   assert.throws(() => read("```c\nno end"), /without an end/);
   assert.throws(() => read(":::idea\nno end"), /without an end/);

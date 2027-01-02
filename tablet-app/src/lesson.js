@@ -5,7 +5,7 @@ import { DEPTH } from "./catalog/depth.js";
 import { lessonOf } from "./catalog/lessons.js";
 import { readyCircuit } from "./catalog/ready.js";
 import { EXPLORERS, explorer as slider } from "./explore.js";
-import { STEPPER, isStepper, stepper, stepperName } from "./stepper.js";
+import { CHIP, STEPPER, isStepper, stepper, stepperName } from "./stepper.js";
 import { figure } from "./figures.js";
 import { linesOf, rich, sheet } from "./formulas.js";
 import { cardsOf, progress } from "./practice.js";
@@ -91,7 +91,7 @@ export function lessonPage(entry, use, more = [], first = [], last = []) {
 
 /** All topics of a course with how far one is, and what can be tried out. */
 export function courseOverview(topics, open, explore) {
-  const course = topics[0].course, first = (entry) => lessonOf(entry.id)?.idea[0] || entry.topic.cards[0]?.[0] || "", list = [...Object.entries(EXPLORERS), [STEPPER.id, STEPPER]].filter(([, e]) => e.course === course.id);
+  const course = topics[0].course, first = (entry) => lessonOf(entry.id)?.idea[0] || entry.topic.cards[0]?.[0] || "", list = [...Object.entries(EXPLORERS), [STEPPER.id, STEPPER], [CHIP.id, CHIP]].filter(([, e]) => e.course === course.id);
   return [
     list.length && heading("Try it out"), list.length && h("div", { class: "ways" }, list.map(([id, e]) => button([h("b", {}, e.n), h("span", {}, e.about.split(/(?<=[.:]) /)[0])], () => explore(id), { class: "way" }))),
     heading("Topics"), h("div", { class: "lesson-list" }, topics.map((entry) => { const p = progress([entry]); return button([h("b", {}, entry.topic.n), h("span", {}, first(entry)), h("div", { class: "learn-bar" }, h("i", { style: { width: `${p.all ? (100 * p.known) / p.all : 0}%` } }))], () => open(entry), { class: "way", "aria-label": entry.topic.n }); })),

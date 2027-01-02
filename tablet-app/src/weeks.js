@@ -88,9 +88,17 @@ export function bookPage(use) {
     h("div", { class: "lesson-body" }, chapters.map((c) => h("section", {}, heading(`${c}. ${names[c] || ""}`), pack.book.filter((s) => s.n.split(".")[0] === c).map((s) => bookSection(use, s))))));
 }
 
+/** Every coding concept of a course, by chapter; a tap opens the chapter at it. */
+export function conceptPage(use) {
+  const list = use.deep.filter((c) => c.code), all = list.reduce((n, c) => n + c.code.filter((l) => l.head).length, 0), name = use.course === "CSSE2010" ? "AVR Coding" : "C Coding";
+  return h("article", { class: "lesson week concepts" }, h("div", { class: "lesson-title" }, h("h2", {}, name), use.grow && iconButton("full", "Read Large", use.grow)),
+    h("p", { class: "info" }, `${all} concepts in ${list.length} chapters. Each with a complete small program, every line explained, and what happens in ${use.course === "CSSE2010" ? "the registers of the chip" : "memory"}.`),
+    h("div", { class: "lesson-body" }, list.map((c) => h("section", {}, heading(`${c.number}. ${c.title}`.replace(/\*\*|__/g, ""), c.week && h("span", { class: "info" }, `Week ${c.week}`)), h("div", { class: "concept-list" }, c.code.filter((l) => l.head).map((l, i) => button(h("span", { class: "text" }, rich(l.head, 14)), () => use.chapter(c.id, { concept: i }), { class: "chip" })))))));
+}
+
 /** One chapter, of a guide or of the course explained in depth. `lines`: what is in it. */
 export function chapterPage(use, id, full) {
-  const { pack } = use, deep = use.deep.some((c) => c.id === id), all = deep ? use.deep : pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = deep ? null : pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, ""), place = (page) => pack?.place(page), brief = deep && chapter.brief, lines = brief && !settings.detail ? [...brief, ...full.slice(full.findIndex((l, i) => l.box === "task" || (l.head && full[i + 1]?.box === "task")))] : full, paper = chapter.short && pack?.files.find((f) => f.part === "exam" && f.title.endsWith(chapter.short));
+  const { pack } = use, deep = use.deep.some((c) => c.id === id), all = deep ? use.deep : pack.chapters, at = all.findIndex((c) => c.id === id), chapter = all[at], guide = deep ? null : pack.file(chapter.guide), title = chapter.title.replace(/\*\*|__/g, ""), place = (page) => pack?.place(page), brief = deep && chapter.brief, ways = [chapter.code && ["code", "Code"], brief && ["short", "Concise"], (brief || chapter.code) && ["long", "In Detail"]].filter(Boolean), wanted = chapter.code ? settings.codeView : settings.detail ? "long" : "short", way = ways.some(([w]) => w === wanted) ? wanted : ways.length ? "long" : "", lines = way === "code" ? chapter.code : way === "short" ? [...brief, ...full.slice(full.findIndex((l, i) => l.box === "task" || (l.head && full[i + 1]?.box === "task")))] : full, paper = chapter.short && pack?.files.find((f) => f.part === "exam" && f.title.endsWith(chapter.short));
   const put = async (list, name) => use.put(await sheet(list, { title: name, width: 540, color: settings.shape.c }));
   const tasks = [], task = (line) => { const e = taskBox(line, chapter, use, put); tasks.push(e); return e; };
   const box = (line) => line.box === "task" ? task(line) : (line.box === "example" || line.box === "question") && h("div", { class: `box ${line.box}` }, h("div", { class: "cat-heading" }, h("b", { class: "box-title" }, rich(titleOf(line), 15)), button("On the Page", () => put(line.lines, titleOf(line)), { class: "chip" })), notes(line.lines, use));
@@ -106,11 +114,11 @@ export function chapterPage(use, id, full) {
   const key = readKey(use, chapter), done = deep && button("", () => { const read = { ...(settings.read || {}) }; if (read[key]) delete read[key]; else read[key] = 1; settings.read = read; tell(); }, { class: "chip" }), tell = () => { done.textContent = settings.read?.[key] ? "\u2713 Read" : "Mark as Read"; };
   if (done) tell();
   const everySolution = () => { const b = button("", () => { settings.solutions = !settings.solutions; for (const e of tasks) e.set(settings.solutions); say(); }), say = () => { b.textContent = settings.solutions ? "Hide All Solutions" : "Show All Solutions"; }; say(); return b; };
-  return h("article", { class: deep ? "lesson long" : "lesson" },
+  return h("article", { class: way === "code" ? "lesson long coding" : deep ? "lesson long" : "lesson" },
     h("div", { class: "lesson-title" }, iconButton("back", use.backTo || "Back to the List", use.back), h("h2", {}, rich(`${deep ? `${chapter.number}. ` : chapter.q ? `Q${chapter.q}. ` : ""}${chapter.title}`, 20)), use.grow && iconButton("full", "Read Large", use.grow)),
     h("p", { class: "info" }, (deep ? [chapter.n && `Workbook ${chapter.n}`, chapter.from && `pages ${chapter.from}\u2013${chapter.to}`, chapter.week ? `Week ${chapter.week}` : chapter.topic === undefined ? "The exam" : chapter.short ? "" : "Later in the course", tasks.length > 0 && `${tasks.length} questions with full solutions`] : [chapter.sheet, guide.title, `Week ${chapter.week}`]).filter(Boolean).join(" \u00b7 ")),
     h("div", { class: "detail-actions" }, button("On the Page", () => put(lines, title), {}), tasks.length > 0 && everySolution(), paper && button("Open the Paper", () => use.file(paper.id, 0)), guide && button("Open the PDF", () => use.file(guide.id, chapter.page)), place(chapter.from) && button("Open the Workbook", () => { const to = place(chapter.from); use.file(to.file.id, to.at); }), chapter.sheet && pack.files.filter((f) => f.group === chapter.sheet && f.role === "questions").map((f) => button("Questions", () => use.file(f.id, 0)))),
-    brief && h("div", { class: "views" }, segments([["short", "Concise"], ["long", "In Detail"]], settings.detail ? "long" : "short", (view) => { settings.detail = view === "long"; use.redraw(); })),
+    ways.length > 1 && h("div", { class: "views" }, segments(ways, way, (view) => { if (chapter.code) settings.codeView = view; if (view !== "code") settings.detail = view === "long"; use.redraw(); })),
     names.length > 2 && contents(names), body,
     deep && bookChips(use, chapter.number),
     done && h("div", { class: "detail-actions" }, done),

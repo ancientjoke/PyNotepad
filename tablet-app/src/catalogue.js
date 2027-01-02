@@ -5,11 +5,11 @@ import { TOPICS } from "./catalog/courses.js";
 import { noteOf } from "./catalog/notes.js";
 import { build as buildReady, READY, readyCircuit } from "./catalog/ready.js";
 import { figure, FIGURES, GROUPS } from "./figures.js";
-import { formula, formulaItem, sheet } from "./formulas.js";
+import { formula, formulaItem, rich, sheet } from "./formulas.js";
 import { allCourses, materialOf, topicsIn } from "./material.js";
 import { addCourse, askCourse, materialPage, pagesAbout, uploadInto } from "./materialpage.js";
 import { bring, notesOf, packOf, plainNotes, wordsOf } from "./pack.js";
-import { bookPage, chapterPage, deepParts, examParts, taskParts, topicParts, weekPage, weeksWith } from "./weeks.js";
+import { bookPage, chapterPage, conceptPage, deepParts, examParts, taskParts, topicParts, weekPage, weeksWith } from "./weeks.js";
 import { cbookPage, cbookSection, sectionsOf } from "./cbook.js";
 import { courseOverview, explorer, jump, lessonPage, nameOf, pictures } from "./lesson.js";
 import { drawFigureInto } from "./gadgets.js";
@@ -70,10 +70,10 @@ export function catalogue(ws, start = null) {
 
     // Each course is a catalogue of its own, and one has all figures ------------------------------------
     const GENERAL = /^(recent|favorites|ready|group .*)$/;
-    const PLACE = /^(.*?)(?: (\d+|w\d+|book|cbook))?$/; // a course, its topic 3, its week 3, or its workbook
+    const PLACE = /^(.*?)(?: (\d+|w\d+|book|cbook|code))?$/; // a course, its topic 3, its week 3, or its workbook
     const split = () => (allCourses().some((c) => c.id === state.place) ? [state.place] : state.place.match(PLACE).slice(1));
     const courseNow = () => { const [id] = split(); return allCourses().find((c) => c.id === id) || null; };
-    const special = () => split()[1]?.match(/^(book|cbook|w)(\d*)$/)?.slice(1) || null;
+    const special = () => split()[1]?.match(/^(book|cbook|code|w)(\d*)$/)?.slice(1) || null;
     const chosen = () => { const [course, index] = split(), all = TOPICS.filter((t) => t.course.id === course), of = special(); return of ? all.filter((t) => of[0] !== "w" || pack?.book.some((s) => s.week === Number(of[1]) && s.topic === t.index)) : all.filter((t) => index === undefined || t.index === Number(index)); };
     // What belongs to the course besides the topics: { pack, docs, weeks }, read when the course is opened
     let pack = null, docs = [], weeks = [], deep = [], cbook = [], readFor = null;
@@ -105,7 +105,7 @@ export function catalogue(ws, start = null) {
       const entry = (id, name, n) => button([h("span", { class: "text" }, name), n !== null && h("span", { class: "count" }, String(n))], () => goTo(id), { class: state.place === id && !state.query ? "on" : "", "aria-pressed": String(state.place === id && !state.query) });
       const parts = general
         ? [entry("recent", "Recent", settings.recentFigures.filter((id) => figure(id) || readyCircuit(id)).length), entry("favorites", "Favorites", settings.favoriteFigures.length), entry("ready", "Ready circuits", READY.length), ...GROUPS.map((g) => entry(`group ${g}`, g, FIGURES.filter((f) => f.g === g).length))]
-        : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length))),
+        : [now?.n && h("p", { class: "info" }, now.n), entry(now.id, "Whole course", count(new Set(now.topics.flatMap((t) => [...t.figs, ...t.ready])).size)), deep.some((c) => c.code) && entry(`${now.id} code`, now.id === "CSSE2010" ? "AVR Coding" : "C Coding", null), ...now.topics.map((t, i) => entry(`${now.id} ${i}`, t.n, count(t.figs.length + t.ready.length))),
           weeks.length > 0 && h("p", { class: "info" }, "By week"), ...weeks.map((n) => entry(`${now.id} w${n}`, `Week ${n}`, null)), pack?.book.length > 0 && entry(`${now.id} book`, pack.slides ? "All Slides" : "Workbook", null), cbook.length > 0 && h("p", { class: "info" }, "The book"), cbook.length > 0 && entry(`${now.id} cbook`, "The C Programming Language", null)].filter(Boolean);
       side.hidden = !general && !now.topics.length && !weeks.length;
       const top = side.scrollTop;
@@ -149,9 +149,10 @@ export function catalogue(ws, start = null) {
 
     /** The chapters of the study guides with all the words of the search. */
     const inGuides = async () => {
-      const now = courseNow(), where = now && pack, all = words(state.query), inDepth = now ? deep.filter((c) => { const text = `${c.title} ${wordsOf(c.brief || [])} ${wordsOf(c.lines)}`.toLowerCase(); return all.length && all.every((w) => text.includes(w)); }).slice(0, 8) : [], hit = (text) => all.every((w) => text.toLowerCase().includes(w));
+      const now = courseNow(), where = now && pack, all = words(state.query), inDepth = now ? deep.filter((c) => { const text = `${c.title} ${wordsOf(c.brief || [])} ${wordsOf(c.code || [])} ${wordsOf(c.lines)}`.toLowerCase(); return all.length && all.every((w) => text.includes(w)); }).slice(0, 8) : [], hit = (text) => all.every((w) => text.toLowerCase().includes(w));
       const inBook = now && all.length ? sectionsOf(cbook).filter((s) => { const text = `${s.n} ${s.title} ${wordsOf(s.lines)}`.toLowerCase(); return all.every((w) => text.includes(w)); }).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 10) : [];
-      const first = [...(inDepth.length ? [heading(inDepth.every((c) => c.short) ? "Past exams, solved in full" : "Explained in depth"), h("div", {}, inDepth.map((c) => button([h("span", { class: "number" }, String(c.number)), h("span", { class: "text" }, c.title), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : []), ...(inBook.length ? [heading("In the C book"), h("div", {}, inBook.map((s) => button([h("span", { class: "number" }, s.n), h("span", { class: "text" }, s.title), icon("next")], () => openChapter(s.id), { class: "chapter-row" })))] : [])];
+      const concepts = now && all.length ? deep.flatMap((c) => (c.code || []).filter((l) => l.head).map((l, i) => [c, l.head, i])).filter(([, head]) => hit(wordsOf(head))).slice(0, 12) : [];
+      const first = [...(concepts.length ? [heading("Coding concepts"), h("div", { class: "concept-list" }, concepts.map(([c, head, i]) => button(h("span", { class: "text" }, rich(head, 14)), () => openChapter(c.id, { concept: i }), { class: "chip" })))] : []), ...(inDepth.length ? [heading(inDepth.every((c) => c.short) ? "Past exams, solved in full" : "Explained in depth"), h("div", {}, inDepth.map((c) => button([h("span", { class: "number" }, String(c.number)), h("span", { class: "text" }, c.title), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : []), ...(inBook.length ? [heading("In the C book"), h("div", {}, inBook.map((s) => button([h("span", { class: "number" }, s.n), h("span", { class: "text" }, s.title), icon("next")], () => openChapter(s.id), { class: "chapter-row" })))] : [])];
       if (!where || !all.length) return first.length ? first : null;
       const texts = await plainNotes(now.id).catch(() => ({})), hits = where.chapters.filter((c) => hit(`${c.title} ${c.sheet || ""} ${texts[c.id]}`)).sort((a, b) => hit(b.title) - hit(a.title)).slice(0, 14);
       return hits.length || first.length ? [...first, ...(hits.length ? [heading("In your study guides"), h("div", {}, hits.map((c) => button([c.q && h("span", { class: "number" }, `Q${c.q}`), h("span", { class: "text" }, c.title.replace(/\$/g, ""), h("small", {}, ` ${c.sheet || where.file(c.guide).title}`)), icon("next")], () => openChapter(c.id), { class: "chapter-row" })))] : [])] : null;
@@ -188,7 +189,7 @@ export function catalogue(ws, start = null) {
     const fitted = (id) => { const ready = readyCircuit(id), f = ready ? null : figure(id), room = Math.max(240, main.clientWidth - 26), wide = Math.min(room, f?.art ? 640 : ready ? 560 : 420), high = f ? (wide * f.h) / f.w : wide * 0.52, k = Math.min(1, 360 / high); return picture(id, Math.round(wide * k), Math.round(high * k) + (f?.art ? 0 : 10), true, true); };
     const drawing = (own) => { const room = Math.max(240, main.clientWidth - 60), k = Math.min(room / own.w, 1.3), canvas = h("canvas", { class: "big", width: Math.round(own.w * k * 2) + 16, height: Math.round(own.h * k * 2) + 16, style: { width: `${Math.round(own.w * k) + 8}px`, height: `${Math.round(own.h * k) + 8}px` } }), paint = () => { const ctx = canvas.getContext("2d"); ctx.setTransform(2 * k, 0, 0, 2 * k, 8, 8); drawItem(ctx, { t: "fig", own, x: 0, y: 0, w: own.w, h: own.h, c: "#1e1e1e", w0: 1.4 }, { dark: dark(), pixels: 2 * k }); }; return lazily(canvas, paint); };
     /** `at`: which question to go to; `link`: it was a link in a chapter, so back leads there again */
-    const openChapter = (id, { at = null, link = false } = {}) => { if (!state.chapter) state.from = main.scrollTop; state.trail = link ? [...(state.trail || []), [state.chapter, main.scrollTop]] : []; state.at = at; search.value = state.query = ""; state.detail = null; state.chapter = id; keep({ tab: "learn" }); show(); };
+    const openChapter = (id, { at = null, link = false, concept = null } = {}) => { if (concept !== null) settings.codeView = "code"; state.concept = concept; if (!state.chapter) state.from = main.scrollTop; state.trail = link ? [...(state.trail || []), [state.chapter, main.scrollTop]] : []; state.at = at; search.value = state.query = ""; state.detail = null; state.chapter = id; keep({ tab: "learn" }); show(); };
     const reader = () => ({ drawing, picture: fitted, about: (id) => { state.back = main.scrollTop; state.detail = id; show(); }, grow: () => body.dispatchEvent(new Event("growwindow")) });
 
     // Learning -----------------------------------------------------------------------------------------------
@@ -197,7 +198,7 @@ export function catalogue(ws, start = null) {
     const showChapter = () => {
       const mark = turn, id = state.chapter, own = deep.find((c) => c.id === id);
       if (/^k/.test(id)) { main.append(cbookSection(weekUse(), id)); return; }
-      if (own) { main.append(chapterPage(weekUse(), id, own.lines)); if (state.at !== null && state.at !== undefined) jump(main.querySelectorAll(".box.task")[state.at]); state.at = null; return; }
+      if (own) { main.append(chapterPage(weekUse(), id, own.lines)); if (state.at !== null && state.at !== undefined) jump(main.querySelectorAll(".box.task")[state.at]); if (state.concept > 0) jump(main.querySelectorAll(".lesson-body > h4")[state.concept]); state.at = state.concept = null; return; }
       notesOf(courseNow().id).then((all) => { if (mark === turn) main.replaceChildren(chapterPage(weekUse(), id, all[id])); }, (error) => ws.app.failed("The guide could not be read", error));
     };
     const showLearn = () => {
@@ -206,6 +207,7 @@ export function catalogue(ws, start = null) {
       const topics = course, of = special();
       if (state.chapter && (pack || deep.length)) return showChapter();
       if (of?.[0] === "cbook") { if (cbook.length) main.append(cbookPage(weekUse())); return; }
+      if (of?.[0] === "code") { if (deep.length) main.append(conceptPage(weekUse())); return; }
       if (of) { if (of[0] === "book" ? pack : weeks.length) main.append(of[0] === "book" ? bookPage(weekUse()) : weekPage(weekUse(), Number(of[1]))); return; }
       if (topics.length > 1) return main.append(...deepParts(weekUse(), deep).map(([, element]) => element), ...courseOverview(topics, (t) => go({ place: t.id }), (id) => { state.explore = id; show(); }));
       const [entry] = topics;
@@ -240,7 +242,7 @@ export function catalogue(ws, start = null) {
       turn++;
       const now = courseNow();
       if (!now && !GENERAL.test(state.place)) keep({ place: allCourses()[0].id }); // a course that was removed
-      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length && !(special() && weeks.length)) state.tab = "material"; else if (/book$/.test(special()?.[0]) && state.tab !== "learn") keep({ place: courseNow().id }); // the workbook has no figures of its own
+      if (GENERAL.test(state.place)) state.tab = "figures"; else if (!courseNow().topics.length && !(special() && weeks.length)) state.tab = "material"; else if (/book$|^code$/.test(special()?.[0]) && state.tab !== "learn") keep({ place: courseNow().id }); // the workbook has no figures of its own
       fresh();
       main.classList.toggle("bw", ["ELEC2300", "ELEC2400"].includes(courseNow()?.id) || special()?.[0] === "cbook" || /^k/.test(state.chapter || "")); // letters in black and white only
       main.replaceChildren();
@@ -249,8 +251,8 @@ export function catalogue(ws, start = null) {
       const own = !courseNow()?.topics.length;
       tabs.hidden = own;
       if (!own) tabs.replaceChildren(segments([["learn", "Learn"], ["figures", "Figures"], ["formulas", "Formulas"], ["practice", p.due ? `Practise (${p.due})` : "Practise"], ["material", "Material"]], state.tab, (tab) => { state.detail = state.explore = state.chapter = null; search.value = state.query = ""; keep({ tab }); show(); }));
+      readCourse(); // first: it forgets what belongs to the course before
       showSide();
-      readCourse();
       if (state.detail) showDetail(state.detail);
       else if (state.tab === "material") showMaterial();
       else if (state.query.trim()) found();

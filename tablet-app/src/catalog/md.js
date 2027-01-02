@@ -8,6 +8,7 @@
 //   :::task Title | marks | 13 ... --- ... :::  a question and, after the line, its full solution; 13: see chapter 13;
 //                                               t7,6: it is about topic 7, and also about 6
 //                                               a second line "--- why" begins the explained version of the solution
+//   :::lines name.c ... :::                     a program in which each line has its text behind it: code //@ text => x = 5
 //   :::walk name.c ... :::                      a program piece by piece: each ``` block goes with the text after it
 //   :::steps Title ... :::                      working, line by line: "formula | reason"; "!! formula | reason" is a result
 //   !slide CSSE2010/L15-18 What it shows        a picture from the course material, if that is part of the app;
@@ -35,6 +36,23 @@ function walkOf({ title, lines: inside }) {
   }
   if (!title || !steps.length) throw new Error(`a walk without a name or code: ${title}`);
   return { walk: title, lang, ...(intro.length ? { intro } : {}), steps };
+}
+
+/** A program with what each line does behind it: "code //@ text => x = 5" (";@" in assembly). `=>` is what is then in a variable or register. */
+function linesOf(name, rows) {
+  const steps = [], lang = name.endsWith(".asm") ? "asm" : name.endsWith(".h") || name.endsWith(".c") ? "c" : "sh", mark = /^(.*?)\s*(?:\/\/|;|#)@ (.*)$/, outside = /\s*(?:\/\/|;)< .*$/;
+  let first = [], from = 1, free = true;
+  rows.forEach((row, i) => {
+    const [, code, note] = row.match(mark) || [null, row, null], text = code.replace(outside, "");
+    if (note === null) { if (!text.trim()) free = true; (free || !steps.length ? first : steps[steps.length - 1].code).push(text); return; }
+    const [says, after] = note.split(/\s*=> /);
+    if (first.length) steps.push({ code: first, from: i + 1 - first.length, lines: [] }); // lines that need no word
+    steps.push({ code: [text], from: i + 1, lines: [...(says ? [quoted(says)] : []), ...(after ? [{ text: after.split(", ").map((a) => `\`${a}\``).join("  "), after: true }] : [])] });
+    first = []; free = false;
+  });
+  if (!steps.length) throw new Error(`no line is explained in ${name}`);
+  steps[steps.length - 1].code.push(...first);
+  return { walk: name, lang, tight: true, steps: steps.map((s, i) => ({ ...s, code: i < steps.length - 1 ? s.code.join("\n") : s.code.join("\n").trimEnd() })) };
 }
 
 /** One line of working: { tex or text, why, framed }. */
@@ -65,6 +83,13 @@ export function lines(text) {
       const inner = tex.trimEnd().slice(0, -2).trim(), framed = inner.match(/^\\boxed\{(?:\\ )?(.*?)(?:\\ )?\}$/s); // the most important ones get a frame
       top().push(framed && whole(framed[1]) ? { tex: framed[1].trim(), framed: true } : { tex: inner });
     } else if (s === ":::") { flush(); if (stack.length < 2) throw new Error("a box ends that never began"); stack.pop(); const box = top().at(-1); if (box.box === "walk") top()[top().length - 1] = walkOf(box); }
+    else if (/^:::lines\b/.test(s)) {
+      flush();
+      const made = [], at = i;
+      while (++i < rows.length && rows[i].trim() !== ":::") made.push(rows[i]);
+      if (i >= rows.length) throw new Error(`a program without an end: ${rows[at]}`);
+      top().push(linesOf(s.slice(8).trim(), made));
+    }
     else if (/^:::steps\b/.test(s)) {
       flush();
       const made = [], title = s.slice(8).trim();

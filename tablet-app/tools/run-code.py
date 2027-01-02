@@ -6,7 +6,7 @@
 A block ```c name.c is a file. A block ```term has commands after "$ " and below each what it prints;
 "```term keep" is not run (addresses, sessions with a debugger). A block ```c without a name is a piece
 of a program: it has to compile, alone or inside of a function, with the declarations after "|" in its
-first line. "```c bad" is wrong on purpose. The pieces of a ":::walk name.c" are one file together.
+first line. "```c bad" is wrong on purpose. The pieces of a ":::walk name.c" are one file together, and ":::lines name.c" is a file with a text behind each line.
 Needs gcc, make, gdb and valgrind.
 
 Texts in a folder 2010 are about the ATmega324A: their C is compiled with avr-gcc, and "```asm name.asm"
@@ -29,6 +29,7 @@ FENCE = re.compile(r"^```(\w+)[ \t]*([^\s|]*)[^\n|]*(?:\|([^\n]*))?\n(.*?)^```$"
 
 AVR = "avr-gcc -mmcu=atmega324a -Os -std=gnu99 -Wall -Wextra -Wno-unused -Wno-main -x c -c -o /dev/null -".split()
 AVR_INCLUDES = "#define F_CPU 8000000UL\n" + "".join(f"#include <{h}.h>\n" for h in "avr/io avr/interrupt avr/pgmspace util/delay stdint stdio".split())
+LINES = re.compile(r"^:::lines (\S+)\n(.*?)^:::$", re.M | re.S)
 WALK = re.compile(r"^:::walk (\S+)\n(.*?)^:::$", re.M | re.S)
 
 
@@ -38,6 +39,9 @@ def joined(text):
         # Boxes inside of a walk end with ::: as well; the pieces are what counts
         pieces = [(lang, body) for lang, label, _, body in FENCE.findall(m.group(2)) if lang not in ("term", "text") and label != "bad"]
         yield m.group(1), pieces[0][0], "".join(b for _, b in pieces), text[: m.start()].count("\n") + 1
+    for m in LINES.finditer(text):
+        body = re.sub(r"(?m)[ \t]*(?:(?://|;|#)@ |(?://|;)< ).*$", "", m.group(2))
+        yield m.group(1), m.group(1).split(".")[-1].replace("h", "c") if m.group(1)[-2:] in (".h", ".c") or m.group(1).endswith(".asm") else "sh", body, text[: m.start()].count("\n") + 1
 
 
 def assembles(text, folder):
@@ -111,7 +115,7 @@ def compiles(text, declared, avr=False, folder=None):
 
 def chapter(path, fill):
     path, wrong = Path(path), []
-    text, avr = path.read_text(), path.parent.name == "2010"
+    text, avr = path.read_text(), "2010" in path.parts
     walks = [(m.start(), m.end()) for m in WALK.finditer(text)]
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
@@ -130,6 +134,12 @@ def chapter(path, fill):
             line = text[: m.start()].count("\n") + 1
             inside = any(a <= m.start() < b for a, b in walks) and lang not in ("term", "text")
             if lang == "term" and label != "keep":
+                # In the texts about single concepts "$ ./name" stands alone: name.c is built first, without a warning
+                for name in {n for c in commands(body) for n in re.findall(r"(?:^|[ |(;])\./(\w+)", c)} if path.parent.name == "code" else ():
+                    if (folder / f"{name}.c").exists() and not (folder / name).exists() and not re.search(rf"-o {name}\b|\bmake\b", body):
+                        told = subprocess.run(["gcc", "-std=gnu99", "-Wall", "-Wextra", "-pedantic", "-g", "-pthread", "-o", name, f"{name}.c", "-lm"], cwd=folder, capture_output=True, text=True).stderr
+                        if told:
+                            wrong.append(f"{path.name}: {name}.c\n{told[:900]}")
                 new = session(body, folder)
                 if new != body:
                     if fill:

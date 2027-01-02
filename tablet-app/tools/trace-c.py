@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOOK = """
@@ -37,13 +38,22 @@ def cells(v, label=""):
         lo, hi = t.range(); return [c for i in range(lo, hi + 1) for c in cells(v[i], f"{label}[{i}]")]
     if t.code == gdb.TYPE_CODE_STRUCT:
         return [c for f in t.fields() for c in cells(v[f.name], f"{label}.{f.name}" if label else f.name)]
+    if t.code == gdb.TYPE_CODE_PTR and t.target().strip_typedefs().code == gdb.TYPE_CODE_FUNC:
+        name = gdb.block_for_pc(int(v)) if int(v) else None
+        return [{"a": a, "l": label, "v": f"{name.function}()" if name and name.function else "NULL"}]
+    if t.code == gdb.TYPE_CODE_FLT:
+        return [{"a": a, "l": label, "v": format(float(v), ".4g")}]
+    if t.code == gdb.TYPE_CODE_ENUM:
+        return [{"a": a, "l": label, "v": str(v)}]
+    if t.code == gdb.TYPE_CODE_UNION:
+        return [c for f in t.fields()[-1:] for c in cells(v[f.name], f.name)]
     if t.code == gdb.TYPE_CODE_PTR:
         return [{"a": a, "l": label, "p": int(v), "of": str(t.target().unqualified())}]
     text = str(int(v))
-    if t.sizeof == 1:
+    if t.sizeof == 1 and "unsigned" not in str(t):
         n = int(v) & 255; text = {0: "\\0", 10: "\\n"}.get(n, chr(n) if 32 <= n < 127 else "?")
     return [{"a": a, "l": label, "v": text}]
-steps, born, last = [], set(), {}
+steps, born, last, early, filled = [], set(), {}, {}, set()
 def ours(f):
     s = f.find_sal().symtab
     return s is not None and s.filename.endswith("p.c")
@@ -78,12 +88,25 @@ while True:
                 if (s.is_argument or s.is_variable) and s.addr_class != gdb.SYMBOL_LOC_STATIC:
                     k = (base, name, s.name, s.line)
                     if last.get((base, name)) == s.line and line != s.line or s.is_argument: born.add(k)
-                    v = s.value(f); variables.append({"n": s.name, "t": str(s.type), "line": s.line, "arg": s.is_argument, "born": k in born, "cells": cells(v)})
+                    try: v = s.value(f); own = cells(v)
+                    except (gdb.error, gdb.MemoryError): continue  # an array whose length is not known yet
+                    for c in own:  # a variable without a start value shows each place as soon as something is written there
+                        key, now_ = (*k, c["a"]), c.get("p", c.get("v"))
+                        if early.setdefault(key, now_) != now_: filled.add(key)
+                        c["set"] = key in filled
+                    variables.append({"n": s.name, "t": str(s.type), "line": s.line, "arg": s.is_argument, "born": k in born, "cells": own})
             if block.function is not None: break
             block = block.superblock
         variables.sort(key=lambda v: (not v["arg"], v["line"]))
         out.append({"f": name, "line": line, "vars": variables, "base": base})
+    shared = []
+    for name in open("globals.txt").read().split():
+        found = gdb.lookup_static_symbol(name) or gdb.lookup_global_symbol(name)
+        v = found.value() if found else gdb.parse_and_eval(name)
+        shared.append({"n": name.split("::")[-1], "t": str(v.type), "line": 0, "arg": False, "born": True, "cells": cells(v)})
+    if shared: out.append({"f": "static data", "line": 0, "vars": shared, "base": 0})
     alive = {(o["base"], o["f"]) for o in out}
+    early = {k: v for k, v in early.items() if (k[0], k[1]) in alive}; filled = {k for k in filled if (k[0], k[1]) in alive}
     born = {k for k in born if (k[0], k[1]) in alive}; last = {(o["base"], o["f"]): o["line"] for o in out}
     n = int(gdb.parse_and_eval("*(unsigned long*)&hook_count")); mem = gdb.selected_inferior(); heap = []
     table = int(gdb.parse_and_eval("(unsigned long)&hook_blocks"))
@@ -100,7 +123,7 @@ while True:
     for _ in range(3):
         for b in heap:
             if b["a"] in types and "cells" not in b:
-                t = types[b["a"]]; size = gdb.lookup_type(t).sizeof; k = b["size"] // size; b["t"] = t
+                t = types[b["a"]]; size = 8 if t.endswith("*") else gdb.lookup_type(t).sizeof; k = b["size"] // size; b["t"] = t
                 b["cells"] = [c for i in range(k) for c in cells(gdb.parse_and_eval(f"*({t}*){b['a'] + i * size}"), f"[{i}]" if k > 1 else "")]
                 if b["live"]: note(b["cells"])
     steps.append({"line": out[0]["line"], "out": open("out.txt").read(), "frames": out, "heap": heap})
@@ -113,10 +136,13 @@ json.dump(steps, open("steps.json", "w"))
 
 
 def trace(path):
-    lines, notes, title = [], {}, ""
+    lines, notes, title, shared = [], {}, "", []
     for row in path.read_text().rstrip("\n").split("\n"):
         if row.startswith("//# "):
             title = row[4:]
+            continue
+        if row.startswith("//% "):  # variables that live as long as the program: "count" or "next::count"
+            shared = row[4:].split()
             continue
         code, _, note = row.partition(" //@ ")
         lines.append(code)
@@ -128,6 +154,7 @@ def trace(path):
         (folder / "hook.c").write_text(HOOK)
         (folder / "hook.h").write_text(HEADER)
         (folder / "t.py").write_text(GDB)
+        (folder / "globals.txt").write_text(" ".join(shared))
         run = lambda *c: subprocess.run(c, cwd=folder, capture_output=True, text=True, timeout=60)
         for c in (("gcc", "-c", "hook.c"), ("gcc", "-std=gnu99", "-g", "-O0", "-fno-stack-protector", "-include", "hook.h", "-c", "p.c"), ("gcc", "-o", "p", "p.o", "hook.o")):
             told = run(*c)
@@ -162,15 +189,16 @@ def small(s):
     cell = lambda c, born: {"a": c["a"], **({"l": c["l"]} if c["l"] else {}), **({} if not born else {"p": c["p"]} if "p" in c else {"v": c["v"]})}
     return {
         "line": s["line"], **({"out": s["out"]} if s["out"] else {}),
-        "frames": [{"f": f["f"], "vars": [{"n": v["n"], "t": v["t"], "c": [cell(c, v["born"]) for c in v["cells"]]} for v in f["vars"]]} for f in s["frames"]],
+        "frames": [{"f": f["f"], "vars": [{"n": v["n"], "t": v["t"], "c": [cell(c, v["born"] or c.get("set")) for c in v["cells"]]} for v in f["vars"]]} for f in s["frames"]],
         "heap": [{"a": b["a"], "size": b["size"], "live": b["live"], "t": b.get("t", ""), "c": [cell(c, not c["new"]) for c in b.get("cells", [])]} for b in s["heap"]],
     }
 
 
 def main():
     here = Path(__file__).parent.parent / "src" / "catalog"
-    order = "recursion swap walk copy structs heap list tree".split()
-    found = [trace(here / "traces" / f"{n}.c") for n in order]
+    order = (here / "traces" / "order.txt").read_text().split()
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(lambda n: trace(here / "traces" / f"{n}.c"), order))
     # Addresses are only compared with each other: short numbers are enough
     text = json.dumps(found)
     known = sorted({int(n) for n in re.findall(r'"[ap]": (\d+)', text) if n != "0"})
@@ -184,4 +212,5 @@ def main():
         print(t["id"], len(t["steps"]), "steps,", t["steps"][-1].get("out", "").split())
 
 
-main()
+if __name__ == "__main__":
+    main()

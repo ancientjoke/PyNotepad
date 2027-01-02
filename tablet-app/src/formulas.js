@@ -108,18 +108,18 @@ export function lineOf(line, size = 17, draw = null) {
   if (line.rows) return stepsOf(line, size);
   if (line.walk) return walkOf(line, size, draw);
   if (line.slide) return slideOf(line, size);
-  return h("p", { class: line.soft ? "why" : "" }, rich(line.text, line.soft ? size - 2 : size));
+  return h("p", { class: line.soft ? "why" : line.after ? "after" : "" }, rich(line.text, line.soft ? size - 2 : size));
 }
 /** Working, line by line: on the left what one writes, on the right why. */
 function stepsOf({ steps: title, rows }, size) {
   return h("div", { class: "proof" }, title && h("b", { class: "proof-title" }, rich(title, size - 1)), rows.map((r) => h("div", { class: `proof-row${r.framed ? " framed" : ""}${r.why ? "" : " alone"}` }, h("div", { class: "proof-left" }, r.tex ? formula(r.tex, { size }) : rich(r.text, size)), r.why && h("div", { class: "proof-why" }, rich(r.why, size - 2.5)))));
 }
 /** A program piece by piece, each with what it does beside it. All pieces together are the whole program. */
-function walkOf({ walk: name, lang, intro = [], steps }, size, draw) {
-  const whole = codeOf({ code: steps.map((s) => s.code).join("\n"), lang }), list = h("div", { class: "walk-steps" }, steps.map((s) => h("div", { class: "walk-step" }, h("div", { class: "walk-code" }, h("div", { class: "walk-numbers", "aria-hidden": "true" }, s.code.split("\n").map((_, i) => s.from + i).join("\n")), codeOf({ code: s.code, lang })), h("div", { class: "walk-text" }, s.lines.map((l) => lineOf(l, size - 1, draw))))));
-  const more = h("button", { type: "button", class: "chip", onclick: () => { whole.hidden = !whole.hidden; list.hidden = !whole.hidden; more.textContent = whole.hidden ? "Whole Program" : "Piece by Piece"; } }, "Whole Program");
+function walkOf({ walk: name, lang, intro = [], steps, tight }, size, draw) {
+  const whole = codeOf({ code: steps.map((s) => s.code).join("\n"), lang }), list = h("div", { class: "walk-steps" }, steps.map((s) => h("div", { class: s.lines.length ? "walk-step" : "walk-step bare" }, h("div", { class: "walk-code" }, h("div", { class: "walk-numbers", "aria-hidden": "true" }, s.code.split("\n").map((_, i) => s.from + i).join("\n")), codeOf({ code: s.code, lang })), h("div", { class: "walk-text" }, s.lines.map((l) => lineOf(l, size - 1, draw))))));
+  const more = h("button", { type: "button", class: "chip", onclick: () => { whole.hidden = !whole.hidden; list.hidden = !whole.hidden; more.textContent = whole.hidden ? "Whole Program" : tight ? "Line by Line" : "Piece by Piece"; } }, "Whole Program");
   whole.hidden = true;
-  return h("div", { class: "walk" }, h("div", { class: "cat-heading" }, h("b", { class: "walk-name" }, name), more), intro.map((l) => lineOf(l, size, draw)), list, whole);
+  return h("div", { class: tight ? "walk tight" : "walk" }, h("div", { class: "cat-heading" }, h("b", { class: "walk-name" }, name), more), intro.map((l) => lineOf(l, size, draw)), list, whole);
 }
 /** A picture from the course material. If that is not part of the app, nothing is shown. */
 function slideOf({ slide, text, photo }, size) {
