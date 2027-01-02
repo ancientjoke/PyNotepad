@@ -521,7 +521,7 @@ for (const { id } of [...ILLUSTRATIONS].reverse()) { const chapter = id.match(/^
 CSSE2310.topics[1].figs.push(...ILLUSTRATIONS.map((f) => f.id).filter((id) => /^k(bits|stack|ungetch|qsort|arrays|decl|tree|hash|free)$/.test(id)));
 CSSE2310.topics[3].figs.push("kfile");
 /** The topic of each chapter in catalog/2300 and catalog/2400; the last one of each is the exam. */
-const FIELD_CHAPTERS = [0, 0, 0, 1, 2, 3, 4, 5, 5, 6, 7, 7, 8, 9, 10, 11, 11], DEVICE_CHAPTERS = [0, 1, 1, 2, 2, 2, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9];
+const FIELD_CHAPTERS = [0, 0, 0, 1, 2, 3, 4, 5, 5, 6, 7, 7, 8, 9, 10, 11, 11, 0, 1, 1, 2, 3, 3, 4, 4, 5, 6, 6, 7, 7, 8, 9, 10, 10, 11, 11, 6], DEVICE_CHAPTERS = [0, 1, 1, 2, 2, 2, 2, 3, 4, 5, 6, 7, 7, 8, 8, 9];
 for (const { id } of [...ILLUSTRATIONS].reverse()) { const [, kind, chapter] = id.match(/^([uv])(\d\d)[a-z]/) || []; if (kind) LIST.find((c) => c.id === (kind === "u" ? "ELEC2300" : "ELEC2400")).topics[(kind === "u" ? FIELD_CHAPTERS : DEVICE_CHAPTERS)[chapter - 1]].figs.unshift(id); }
 /** Pictures of the solved papers: "pq4..." is question 4 of ELEC2300, "eq2..." question 2 of ELEC2400. */
 const PAPERS = { pq: ["ELEC2300", [7, 6, 10, 8, 10]], eq: ["ELEC2400", [2, 6, 3, 7, 8]] };

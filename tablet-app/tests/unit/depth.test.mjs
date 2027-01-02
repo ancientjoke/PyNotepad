@@ -212,9 +212,9 @@ test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 1
 });
 
 test("ELEC2300 and ELEC2400 explained in depth: concept, derivation, working, pictures", () => {
-  for (const [course, count, sign, parts] of [["ELEC2300", 17, /^u\d/, [1, 10, 15, 18]], ["ELEC2400", 16, /^v\d/, [1, 10, 14, 17]]]) {
+  for (const [course, count, more, sign, parts] of [["ELEC2300", 17, 20, /^u\d/, [1, 10, 15, 18, 38]], ["ELEC2400", 16, 0, /^v\d/, [1, 10, 14, 17]]]) {
     const shown = new Set(), { chapters, teaches, topics } = chaptersOf(course, shown), taught = chapters.slice(0, count);
-    assert.equal(chapters.length, count + 1);
+    assert.equal(chapters.length, count + more + 1);
     assert.deepEqual([...new Set(taught.map((c) => c.topic))], topics.map((_, i) => i), "each topic has a chapter, in order");
     assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), parts);
     for (const c of taught) {
@@ -224,6 +224,16 @@ test("ELEC2300 and ELEC2400 explained in depth: concept, derivation, working, pi
       assert.ok(flat.filter((l) => l.fig).length >= 2, `${where} has pictures`);
       assert.ok(c.lines.filter((l) => l.box === "task").every((t) => t.work.some((l) => l.rows?.some((r) => r.framed))), `${where}: each solution has a result`);
     }
+    // Each topic in full: every case of it, one question as in an exam with its working, and the plans of the paper's questions
+    const full = chapters.slice(count, count + more), all = (lines) => lines.flatMap((l) => [l, ...all(l.lines || []), ...all(l.work || [])]);
+    if (more) assert.deepEqual([...new Set(full.slice(0, -1).map((c) => c.topic))], topics.map((_, i) => i), "each topic in full, in order");
+    full.forEach((c, i) => {
+      const flat = all(c.lines), solved = c.lines.filter((l) => l.box === "task"), where = `${course} ${c.number} ${c.title}`, last = i === more - 1;
+      assert.ok(c.lines.filter((l) => l.head).length >= 5 && c.lines.filter((l) => l.head).at(-1).head === "What to take along", where);
+      assert.ok(flat.filter((l) => l.rows).length >= 3 && flat.some((l) => l.box === "recipe") && flat.some((l) => l.box === "trap") && flat.some((l) => l.fig) && flat.some((l) => l.table), `${where}: methods, working, mistakes, a picture, a table`);
+      assert.ok(last ? !solved.length && c.topic === undefined : solved.length >= 1 && solved.every((t) => t.marks >= 6 && t.see === c.number && t.work.filter((l) => l.rows).every((l) => l.rows.some((r) => r.framed))), `${where}: a question as in an exam, each part with its result`);
+      assert.ok(wordsIn(c.lines) > 900, `${where}: ${wordsIn(c.lines)} words`);
+    });
     assert.deepEqual(unused(sign, shown), []);
   }
 });

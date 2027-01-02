@@ -1,6 +1,6 @@
 // Preferences, kept in localStorage.
 
-const VERSION = 4;
+const VERSION = 5;
 const DEFAULTS = {
   theme: "dark", // dark, light or system
   calm: "off", // how much a line is smoothed: off, light, normal, strong
@@ -83,6 +83,8 @@ try {
   if ((stored.version || 1) < 4) { delete stored.calm; delete stored.holdShapes; delete stored.snapMarker; }
   // Version 3 brought the floating toolbars
   if ((stored.version || 1) < 3) { delete stored.dock; delete stored.options; delete stored.hiddenTools; }
+  // Since version 5 the exams of these courses stand behind further chapters: the marks "read" go with them
+  if ((stored.version || 1) < 5) for (const [course, old] of [["ELEC2300", "d18"], ["ELEC2400", "d17"]]) if (stored.read?.[`${course} ${old}`]) { stored.read[`${course} d99`] = 1; delete stored.read[`${course} ${old}`]; }
   values = { ...values, ...stored, version: VERSION };
 } catch { /* damaged settings: start with the defaults */ }
 
