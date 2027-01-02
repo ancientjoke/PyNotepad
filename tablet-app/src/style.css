@@ -424,7 +424,7 @@ h2 code, h4 code, .chapter-row code, .box-title code { background: none; padding
 .mem-block.freed { border: 1px dashed #d62828; opacity: .6; }
 .mem-block.freed .mem-owner { color: #ff5a5a; }
 .mem-row { display: flex; align-items: flex-end; gap: 8px; margin-top: 5px; }
-.mem-name { font: 600 13px/28px "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", monospace; min-width: 14px; }
+.mem-name { font: 600 13px/28px "Roboto Mono", "Droid Sans Mono", "DejaVu Sans Mono", monospace; min-width: 14px; flex: none; }
 .mem-block .mem-name { display: none; }
 .mem-cells { display: flex; flex-wrap: wrap; }
 .mem-part { display: flex; flex-direction: column; align-items: center; }
