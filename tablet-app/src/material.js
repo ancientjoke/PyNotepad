@@ -108,8 +108,9 @@ export async function textOf(app, doc) {
   if (doc.texts) return doc.texts;
   const have = known.get(doc.id);
   if (have && (doc.kind === "pdf" || have.modified === doc.modified)) return have.pages;
-  let pages = [doc.text || ""];
-  if (doc.kind === "pdf") {
+  let pages;
+  if (doc.kind !== "pdf") pages = [(await store.words([doc])).get(doc.id) || ""];
+  else {
     const loaded = app.open_.get(doc.id)?.doc, content = loaded || (await store.content(doc.id));
     if (!loaded) store.forget(doc.id);
     let { texts = {} } = content;

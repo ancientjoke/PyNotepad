@@ -39,14 +39,22 @@ test("parts of a document stay as they are when something else changes", () => {
   let items = Array.from({ length: 2300 }, (_, i) => ({ id: `n${i}` })), parts = partsOf(items);
   assert.ok(parts.length >= 5 && parts.every((p) => p.length <= 800));
   for (let step = 0; step < 300; step++) {
-    const before = parts, at = pick(items.length), what = pick(3);
+    const before = parts, old = items, at = pick(items.length), what = pick(3);
     if (what === 0) items = [...items, { id: `m${step}` }];
     else if (what === 1) items = items.filter((_, i) => i !== at);
     else items = items.map((item, i) => (i === at ? { ...item } : item));
-    parts = partsOf(items, before);
+    parts = partsOf(items, { items: old, parts: before });
     assert.deepEqual(parts.flat().map((i) => i.id), items.map((i) => i.id));
     assert.ok(parts.filter((part, i) => !before[i] || part.length !== before[i].length || part.some((item, k) => item !== before[i][k])).length <= 1, `only one part is written, step ${step}`);
   }
-  assert.deepEqual(partsOf([...items].reverse(), parts).flat(), [...items].reverse());
-  assert.deepEqual(partsOf([], parts).flat(), []);
+  assert.deepEqual(partsOf([...items].reverse(), { items, parts }).flat(), [...items].reverse());
+  assert.deepEqual(partsOf([], { items, parts }).flat(), []);
+  assert.equal(partsOf(items, { items, parts }), parts, "nothing changed");
+  // Many things come in or go away in the middle
+  const more = Array.from({ length: 1500 }, (_, i) => ({ id: `x${i}` })), long = [...items.slice(0, 900), ...more, ...items.slice(950)], next = partsOf(long, { items, parts });
+  assert.deepEqual(next.flat(), long);
+  assert.ok(next.every((p) => p.length <= 800));
+  const few = long.filter((_, i) => i % 9 === 0), less = partsOf(few, { items: long, parts: next });
+  assert.deepEqual(less.flat(), few);
+  assert.deepEqual(partsOf([...few, ...more], { items: few, parts: less }).flat(), [...few, ...more]);
 });

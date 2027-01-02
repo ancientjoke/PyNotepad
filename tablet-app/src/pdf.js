@@ -15,7 +15,7 @@ const MAX_PIXELS = 48e6, MAX_WAITING = 40;
 const documents = new Map();
 const borrowed = new Map(); // PDFs that are only looked at and not stored: id -> blob
 const pictures = new Map(); // key -> canvas, oldest first
-const queue = new Map();
+const queue = new Map(), later = new Map(); // what one is looking at, and coarse pictures of the pages around
 const listeners = new Set();
 let busy = false;
 
@@ -30,7 +30,7 @@ export function borrowPdf(id, blob) {
     documents.get(id)?.then((pdf) => pdf.destroy(), () => {});
     documents.delete(id);
     for (const key of [...pictures.keys()]) if (key.startsWith(`${id}:`)) pictures.delete(key);
-    for (const key of [...queue.keys()]) if (key.startsWith(`${id}:`)) queue.delete(key);
+    for (const list of [queue, later]) for (const key of [...list.keys()]) if (key.startsWith(`${id}:`)) list.delete(key);
   };
 }
 
@@ -145,21 +145,24 @@ export function flyBy(on) {
   return missed;
 }
 
-/** The best picture there is right now; a sharper one is ordered if necessary. */
-export function pdfPicture(ref, width, night = false) {
+/** The best picture there is right now; a sharper one is ordered if necessary. With `spare`, when nothing else is to be done. */
+export function pdfPicture(ref, width, night = false, spare = false) {
   const wanted = step(width), key = keyOf(ref, wanted, night), exact = pictures.get(key);
   if (exact) {
     remember(key, exact);
     return exact;
   }
   if (passing) skipped = true;
-  else { queue.set(key, { ref, width: wanted, night }); work(); }
+  else if (spare) { if (!sharper(ref, wanted, night)) { later.set(key, { ref, width: wanted, night }); work(); } }
+  else { queue.set(key, { ref, width: wanted, night }); later.delete(key); work(); }
   for (const w of [...WIDTHS].reverse()) {
     const other = pictures.get(keyOf(ref, w, night));
     if (other) return other;
   }
   return null;
 }
+
+const sharper = (ref, width, night) => WIDTHS.some((w) => w > width && pictures.has(keyOf(ref, w, night)));
 
 /** Whether pdfPicture() would give the sharp one right now. */
 export const hasPdfPicture = (ref, width, night) => pictures.has(keyOf(ref, step(width), night));
@@ -203,10 +206,10 @@ export async function preparePdfPicture(ref, width, night = false) {
 async function work() {
   if (busy) return;
   busy = true;
-  while (queue.size) {
+  while (queue.size || later.size) {
     // The latest order comes first: that is what the user is looking at
-    const [key, { ref, width, night }] = [...queue].pop();
-    queue.delete(key);
+    const list = queue.size ? queue : later, [key, { ref, width, night }] = queue.size ? [...queue].pop() : later.entries().next().value;
+    list.delete(key);
     if (pictures.has(key)) continue;
     try {
       remember(key, await renderPdfPage(ref, width, night));
@@ -214,7 +217,7 @@ async function work() {
     } catch (error) {
       console.warn("PDF page could not be shown", error);
     }
-    if (queue.size > MAX_WAITING) for (const old of [...queue.keys()].slice(0, queue.size - MAX_WAITING)) queue.delete(old);
+    for (const list of [queue, later]) if (list.size > MAX_WAITING) for (const old of [...list.keys()].slice(0, list.size - MAX_WAITING)) list.delete(old);
   }
   busy = false;
 }

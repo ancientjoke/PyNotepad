@@ -198,7 +198,9 @@ export async function library_folders_search_and_trash() {
   await t.page.locator(".side button", { hasText: "All" }).click();
   assert.equal(await card(t).count(), 2);
   await t.page.fill(".search input", "eigenvalues");
+  await t.wait(150);
   assert.equal(await card(t).count(), 1, "text inside of PDFs is found");
+  assert.deepEqual(await t.page.evaluate(() => npp.library.docs.filter((d) => "text" in d)), [], "the words are not part of the list of documents");
   await t.page.fill(".search input", "");
   await t.click("Select");
   await t.click("Select All");
@@ -262,5 +264,36 @@ export async function locked_pdf_is_refused_politely() {
   await t.page.keyboard.press("Enter");
   await t.page.waitForSelector(".toast:has-text('without a password')");
   t.errors.length = 0;
+  await done(t);
+}
+
+/** Notes of older versions keep their words; these move to a record of their own, and the search finds them before and after. */
+export async function words_of_older_notes_move() {
+  const t = await launch();
+  await t.wait(200);
+  await t.page.evaluate(async () => {
+    const db = await new Promise((r) => { indexedDB.open("notepadppp").onsuccess = (e) => r(e.target.result); });
+    await new Promise((r) => { const w = db.transaction(["docs", "contents"], "readwrite"); w.objectStore("docs").put({ id: "old", kind: "pdf", title: "Lecture 3", folder: "", fav: false, created: 1, modified: 1, deleted: 0, pages: 1, text: "Kirchhoff and friends" }); w.objectStore("contents").put({ id: "old", parts: 1, content: { layout: "pages", pages: [{ id: "p1", w: 595, h: 842, paper: "blank" }], texts: { p1: "Kirchhoff and friends" } } }); w.objectStore("contents").put({ id: "old/0", items: [] }); w.oncomplete = r; });
+    db.close();
+    await npp.library.refresh();
+  });
+  const found = async () => { await t.page.fill(".search input", "kirchhoff"); await t.wait(200); const n = await card(t).count(); await t.page.fill(".search input", ""); await t.wait(60); return n; };
+  const stored = () => t.page.evaluate(async () => { const db = await new Promise((r) => { indexedDB.open("notepadppp").onsuccess = (e) => r(e.target.result); }), all = (s) => new Promise((r) => { db.transaction(s).objectStore(s).getAll().onsuccess = (e) => r(e.target.result); }), out = [(await all("docs")).find((d) => d.id === "old").text, (await all("contents")).filter((c) => c.id.startsWith("old/")).map((c) => c.id).sort()]; db.close(); return out; });
+  assert.equal(await found(), 1, "before");
+  await t.page.reload();
+  await card(t).first().waitFor();
+  await t.wait(4600);
+  assert.deepEqual(await stored(), [undefined, ["old/0", "old/words"]]);
+  assert.equal(await found(), 1, "afterwards");
+  // Opened, changed and saved: the text of its pages goes its own way, too
+  await card(t).first().click();
+  await t.wait(500);
+  await t.page.evaluate(async () => { const { doc } = npp.workspace; doc.add([{ id: "x", t: "text", text: "Thevenin", size: 16, c: "#1e1e1e", x: 50, y: 50, w: 200, h: 24, p: doc.pages[0].id }]); await npp.saveAll(); });
+  assert.deepEqual(await stored(), [undefined, ["old/0", "old/texts", "old/words"]]);
+  await t.click("Back");
+  await card(t).first().waitFor();
+  assert.equal(await found(), 1);
+  await t.page.fill(".search input", "thevenin"); await t.wait(200);
+  assert.equal(await card(t).count(), 1, "new words are found as well");
   await done(t);
 }

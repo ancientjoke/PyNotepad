@@ -31,6 +31,34 @@ export function insidePolygon(polygon, x, y) {
   return inside;
 }
 
+/** A closed loop of [x, y] points that can be asked very often whether something lies in it: row by row. */
+export class Loop {
+  constructor(points, rows = 400) {
+    let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of points) { l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x); b = Math.max(b, y); }
+    this.box = { x: l, y: t, w: r - l, h: b - t };
+    this.step = Math.max(1e-6, (b - t) / rows);
+    this.rows = Array.from({ length: rows }, () => []); // where the line crosses the middle of each row
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [ax, ay] = points[j], [bx, by] = points[i];
+      if (ay === by) continue;
+      const [low, high] = [Math.min(ay, by), Math.max(ay, by)];
+      for (let k = Math.max(0, Math.ceil((low - t) / this.step - 0.5)); k < rows; k++) {
+        const y = t + (k + 0.5) * this.step;
+        if (y >= high) break;
+        this.rows[k].push(ax + ((y - ay) * (bx - ax)) / (by - ay));
+      }
+    }
+  }
+
+  has(x, y) {
+    const row = this.rows[Math.floor((y - this.box.y) / this.step)];
+    let inside = false;
+    if (row) for (let i = 0; i < row.length; i++) if (row[i] > x) inside = !inside;
+    return inside;
+  }
+}
+
 /** Ramer-Douglas-Peucker: the corners that matter in a line of [x, y] points. */
 export function simplify(points, tolerance) {
   if (points.length < 3) return points.slice();

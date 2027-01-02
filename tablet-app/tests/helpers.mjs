@@ -6,7 +6,7 @@ import { extname } from "node:path";
 import { inflateSync } from "node:zlib";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const WWW = new URL("../www", import.meta.url).pathname;
+const WWW = process.env.WWW || new URL("../www", import.meta.url).pathname; // WWW: another build, for example to measure
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".png": "image/png" };
 
 /** The single pixel of a 1x1 PNG. */

@@ -555,10 +555,10 @@ export async function zooming_a_full_board_gets_sharp_in_steps() {
     editor.sheet.cost = 100; // as on a slow tablet
     for (let i = 0; i < 10; i++) { editor.zoomAt(editor.view.scale * 1.07, 500, 400); await next(); }
     editor.rest();
-    const waiting = editor.sheet.rough.length;
+    const waiting = editor.sheet.open;
     // Moving on before everything is sharp
     for (let i = 0; i < 4; i++) { editor.view = { ...editor.view, x: editor.view.x - 23, y: editor.view.y + 31 }; editor.quick(); await next(); }
-    for (let i = 0; i < 200 && editor.sheet.rough.length; i++) await next();
+    for (let i = 0; i < 400 && editor.sheet.open; i++) await next();
     const read = () => editor.base.ctx.getImageData(0, 0, editor.base.width, editor.base.height).data, steps = read();
     editor.redraw();
     await next(); await next();
@@ -567,7 +567,78 @@ export async function zooming_a_full_board_gets_sharp_in_steps() {
     for (let i = 0; i < all.length; i += 4) if (Math.abs(all[i] - steps[i]) > 80) wrong++;
     return [waiting, wrong, all.length / 4];
   });
-  assert.ok(result[0] > 5, "in blocks");
+  assert.ok(result[0] > 1, "tile by tile");
   assert.ok(result[1] < result[2] * 0.0005, `${result[1]} of ${result[2]} pixels differ`);
   await done(t);
+}
+
+/** Writing drawn by the threads looks exactly like writing drawn by the page itself, also between other things and in the dark. */
+export async function threads_draw_the_same_as_the_page() {
+  for (const [kind, dark] of [["New Notebook", false], ["New Whiteboard", true]]) {
+    const t = await start({ scale: 1.5, dark }, kind);
+    const result = await t.page.evaluate(async (board) => {
+      const { editor } = npp.workspace, { doc } = editor, next = () => new Promise((r) => requestAnimationFrame(r)), pages = board ? [null] : [doc.pages[0].id];
+      let seed = 11;
+      const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647), kinds = ["fountain", "ball", "brush", "pencil", "liner", "quill", "dash"], on = pages[0] ? { p: pages[0] } : {};
+      const line = (i) => { const x = random() * 480 + 30, y = random() * 560 + 60, pts = []; for (let k = 0; k < 24; k++) pts.push(x + k * 3 + random() * 5, y + Math.sin(k / 2) * 12, random()); return { id: `s${i}`, t: "pen", k: kinds[i % 7], c: ["#1e1e1e", "#d62828", "#1971c2"][i % 3], w: 1 + (i % 4), pts: new Float32Array(pts), ...on }; };
+      const items = Array.from({ length: 420 }, (_, i) => line(i));
+      items.splice(200, 0, { id: "m", t: "marker", c: "#ffe600", w: 16, pts: new Float32Array([60, 200, 0.5, 400, 210, 0.5]), ...on }, { id: "n", t: "note", c: "#1e1e1e", f: "#fff2a8", size: 16, text: "Between", x: 200, y: 260, w: 150, h: 70, ...on });
+      items.push({ id: "c", t: "tape", c: "#4a90ff", w: 22, pts: new Float32Array([100, 400, 0.5, 300, 400, 0.5]), ...on });
+      doc.add(items);
+      const ready = async () => { await next(); await next(); for (let i = 0; i < 400 && (editor.sheet.open || editor.sheet.orders); i++) await next(); await next(); };
+      const pixels = () => { const c = editor.base; return c.ctx.getImageData(0, 0, c.width, c.height).data; };
+      const wrong = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 48) n++; return n; };
+      let orders = 0;
+      const { sheet } = editor, { inkOf } = sheet.work;
+      sheet.work.inkOf = (plan) => { const order = inkOf(plan); if (order) orders++; return order; };
+      const found = [];
+      for (const scale of [1.3, 0.5]) {
+        editor.view = { scale, x: 20, y: 40 };
+        editor.redraw();
+        await ready();
+        const threads = pixels();
+        sheet.work.inkOf = () => null;
+        editor.redraw();
+        await ready();
+        found.push(wrong(threads, pixels()));
+        sheet.work.inkOf = (plan) => { const order = inkOf(plan); if (order) orders++; return order; };
+      }
+      // A line that is written while the threads are still at work is not lost
+      editor.view = { scale: 1.1, x: 10, y: 30 };
+      editor.redraw();
+      const extra = { ...line(9001), id: "late", w: 9, pts: new Float32Array([40, 300, 0.9, 500, 320, 0.9]) };
+      await next();
+      doc.add([extra]);
+      await ready();
+      const quick = pixels();
+      editor.redraw();
+      await ready();
+      return { orders, found, late: wrong(quick, pixels()), size: quick.length };
+    }, kind === "New Whiteboard");
+    assert.ok(result.orders > 2, `${result.orders} orders for the threads`);
+    for (const n of [...result.found, result.late]) assert.ok(n < result.size * 0.0004, `${JSON.stringify(result)} ${kind}`);
+    await done(t);
+  }
+}
+
+/** Where there are no threads, or where they fail, everything is painted all the same. */
+export async function painting_works_without_threads() {
+  for (const broken of ["missing", "silent"]) {
+    const t = await start({ scale: 1.5 }, "New Whiteboard");
+    await t.page.evaluate((how) => { const { Worker } = window; if (how === "missing") window.Worker = undefined; else window.Worker = class extends Worker { constructor(url, o) { super(String(url).includes("inkpaint") ? "nothing-there.js" : url, o); } }; }, broken);
+    const seen = await t.page.evaluate(async () => {
+      const { editor } = npp.workspace, next = () => new Promise((r) => requestAnimationFrame(r));
+      editor.doc.add(Array.from({ length: 300 }, (_, i) => ({ id: `s${i}`, t: "pen", k: "ball", c: "#1e1e1e", w: 3, pts: new Float32Array([40 + (i % 30) * 20, 60 + Math.floor(i / 30) * 30, 0.5, 52 + (i % 30) * 20, 70 + Math.floor(i / 30) * 30, 0.5]) })));
+      editor.view = { scale: 1, x: 0, y: 60 };
+      editor.redraw();
+      await next(); await next();
+      for (let i = 0; i < 500 && (editor.sheet.open || editor.sheet.orders); i++) await next();
+      const c = editor.base, d = c.ctx.getImageData(0, 0, c.width, c.height).data;
+      let ink = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] < 90) ink++;
+      return [ink, editor.sheet.open];
+    });
+    assert.ok(seen[0] > 9000 && !seen[1], `${broken}: ${seen}`);
+    await t.close();
+  }
 }

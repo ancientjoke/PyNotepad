@@ -58,14 +58,13 @@ class App {
     window.nppBack = () => this.back();
     window.nppIncoming = () => this.takeIncoming();
     this.chooseLanguage();
-    await this.cards.load();
-    await this.todo.load();
-    await this.workspace.pins.load();
+    await Promise.all([this.cards.load(), this.todo.load(), this.workspace.pins.load()]);
     await this.library.refresh();
     const { session } = settings; // before anything is opened
     await this.takeIncoming();
     if (this.workspace.root.hidden) await this.goOn(session);
     this.remindOfBackup();
+    setTimeout(() => store.tidy().catch((error) => console.warn("Words stay where they are:", error)), 4000);
   }
 
   /** The note that is open, and the place in it: Android may close the app while another one is used. */
@@ -178,9 +177,9 @@ class App {
     if (!entry.dirty) return;
     entry.dirty = false;
     const { doc } = entry, start = performance.now();
-    doc.meta.text = doc.searchText();
+    delete doc.meta.text; // from older versions
     try {
-      await store.save({ ...doc.meta }, doc.content);
+      await store.save({ ...doc.meta, text: doc.searchText() }, doc.content);
       entry.cost = performance.now() - start;
       if (doc.meta.kind === "exam") await this.followCards(doc);
     } catch (error) {
@@ -244,7 +243,11 @@ class App {
     const missing = doc.pages.filter((p) => p.pdf && doc.texts[p.id] === undefined);
     if (!missing.length || doc.readingTexts) return;
     doc.readingTexts = this.inBackground(doc, async () => {
-      for (const page of missing) doc.texts[page.id] = (await pdfText(page.pdf).catch(() => "")).slice(0, 20000);
+      const found = {};
+      for (const [i, page] of missing.entries()) {
+        found[page.id] = (await pdfText(page.pdf).catch(() => "")).slice(0, 20000);
+        if (i % 20 === 19 || i === missing.length - 1) doc.texts = { ...doc.texts, ...found }; // a new object, so that it is saved
+      }
       doc.readingTexts = null;
       return true;
     });

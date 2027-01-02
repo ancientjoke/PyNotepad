@@ -75,7 +75,20 @@ export class Doc {
   }
 
   pageAt(x, y) {
-    return this.pages.find((p) => contains(this.rects.get(p.id), x, y)) || null;
+    return this.pagesIn({ x, y, w: 0, h: 0 }, 1).find((p) => contains(this.rects.get(p.id), x, y)) || null;
+  }
+
+  /** Pages that touch an area. They lie in rows, so those far away need not be looked at. */
+  pagesIn({ x, y, w, h }, more = 4) {
+    const { pages, rects, columns } = this, found = [], rows = Math.ceil(pages.length / columns);
+    let low = 0, high = rows;
+    while (low < high) { const middle = (low + high) >> 1, r = rects.get(pages[middle * columns].id), tall = columns === 1 ? r.h : Math.max(...pages.slice(middle * columns, (middle + 1) * columns).map((p) => p.h)); if (r.y + tall + more < y) low = middle + 1; else high = middle; }
+    for (let i = low * columns; i < pages.length; i++) {
+      const r = rects.get(pages[i].id);
+      if (r.y - more > y + h) break;
+      if (r.y + r.h + more > y && r.x - more < x + w && r.x + r.w + more > x) found.push(pages[i]);
+    }
+    return found;
   }
 
   /** The page at a point, even if it is next to it or in a gap. */
@@ -91,7 +104,7 @@ export class Doc {
   }
 
   itemsOn(pageId) {
-    return this.items.filter((item) => (item.p || null) === (pageId || null));
+    return this.atlas.on(pageId).slice();
   }
 
   worldBounds(item) {
@@ -125,7 +138,9 @@ export class Doc {
     this.pages = change.pages ?? this.pages;
     if (this.items === before.items && this.pages === before.pages) return;
     this.undoStack.push({ before, after: { items: this.items, pages: this.pages } });
-    if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
+    // Each step remembers the whole list, so a very full note remembers fewer of them
+    const most = Math.max(60, Math.min(UNDO_LIMIT, Math.round(3e6 / Math.max(1, this.items.length))));
+    while (this.undoStack.length > most) this.undoStack.shift();
     this.redoStack = [];
     if (change.pages) this.arrange();
     this.changed(info);
@@ -240,7 +255,7 @@ export class Doc {
 
   /** Text that search should find. */
   searchText() {
-    const every = this.items.flatMap((i) => (i.v ? i.v.flat().filter(Boolean) : [i]));
+    const every = [...this.atlas.worded].flatMap((i) => (i.v ? i.v.flat().filter(Boolean) : [i]));
     const typed = every.filter((i) => i.text || i.words).map((i) => i.text || i.words);
     const written = Object.values(this.writing).flat().map((line) => line.text);
     return [...typed, ...written, ...Object.values(this.texts)].join("\n").slice(0, 400000);

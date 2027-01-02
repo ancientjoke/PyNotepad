@@ -502,7 +502,7 @@ export async function readBackup(blob) {
     if (!meta?.id || !Array.isArray(content?.pages) || !Array.isArray(content?.items)) continue;
     const doc = new Doc(meta, content); // throws if the content makes no sense
     if ((present.get(meta.id)?.modified ?? -1) >= meta.modified && !present.get(meta.id).deleted) continue;
-    await store.save(meta, doc.content);
+    await store.save({ ...meta, text: doc.searchText() }, doc.content);
     count++;
   }
   return { count, folders: json("backup.json").folders || [], learn };

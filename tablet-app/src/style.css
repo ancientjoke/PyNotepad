@@ -601,7 +601,8 @@ mark { background: #ffd23d; color: #111; border-radius: 2px; padding: 0 1px; }
 .host { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .layer { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 .live { pointer-events: none; }
-.base { inset: auto; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform; } .base canvas { position: absolute; left: 0; top: 0; }
+.base { pointer-events: none; overflow: hidden; } .tiles { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; } .tiles canvas { position: absolute; left: 0; top: 0; max-width: none; }
+.carried { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform; pointer-events: none; }
 .scrub { position: absolute; right: 0; top: 60px; bottom: 60px; width: 22px; touch-action: none; }
 .split .scrub { top: 10px; }
 .scrub span { position: absolute; right: 3px; top: 0; width: 7px; height: 48px; border-radius: 2px; background: #7a828c80; display: flex; align-items: center; justify-content: center; transition: width .12s; }

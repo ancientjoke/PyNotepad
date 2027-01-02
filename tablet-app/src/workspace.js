@@ -4,6 +4,7 @@ import { askFormula, formulaItem, split } from "./formulas.js";
 import { Tryout } from "./tryout.js";
 import { isElectric } from "./solver.js";
 import { isLogic } from "./logic.js";
+import { changedItems } from "./atlas.js";
 import { beside, groupOf, leave, tabStrip } from "./tabs.js";
 import { arranged, cutOut, grouped } from "./clips.js";
 import { Doc, newPage, PAPERS } from "./doc.js";
@@ -118,7 +119,7 @@ export class Workspace {
     addEventListener("layers", () => this.panes.forEach((p) => p.editor.tellPen()));
     addEventListener("resize", () => { if (!this.root.hidden && this.doc) this.showTools(); });
     this.bars = { title: this.left, actions: this.right, tools: this.top, options: this.apart, position: this.position, gadgets: this.gadgets, dock: this.dock, rail: this.rail, parts: this.parts, map: this.map, ...this.own };
-    const sizes = new ResizeObserver(() => this.arrangeSoon());
+    const sizes = new ResizeObserver(() => { this.measured = {}; this.arrangeSoon(); });
     for (const bar of [...Object.values(this.bars), this.stage, this.examBar, this.flow.bar, this.panel, this.questions.element]) sizes.observe(bar);
     // Touching the options must not close the keyboard while typing
     this.options.addEventListener("pointerdown", (e) => { if (this.editor?.typing && e.target.tagName !== "INPUT") e.preventDefault(); });
@@ -130,6 +131,20 @@ export class Workspace {
       if (key === "darkPages" || key === "darkPdf" || key === "ground") this.panes.forEach((p) => p.editor.redraw());
     });
     document.addEventListener("keydown", (e) => this.key(e));
+  }
+
+  measured = {};
+  /**
+   * The size of something on the screen. Measuring makes the browser lay out the whole page, so
+   * while notes move the answer is kept. Whoever changes bars forgets it: `measured = {}`.
+   */
+  measure(what, look) {
+    return (this.measured[what] ??= look());
+  }
+
+  /** How far the bars at the top reach down. */
+  get reach() {
+    return this.measure("top", () => this.top.offsetTop + this.top.offsetHeight);
   }
 
   get editor() {
@@ -182,7 +197,7 @@ export class Workspace {
         return true;
       },
       margins: () => {
-        const [left, right, low = 0] = this.insets ? [this.insets[0], this.insets[1], this.insets[3]] : [this.partsShown && !settings.partsRight && pane === this.active ? this.partsLeft + 150 : !this.panel.hidden ? this.panel.offsetWidth + 16 : this.dockShown && settings.side !== "right" ? 58 : 0, this.railShown && pane.editor?.doc?.marks.length ? 92 : this.partsShown && settings.partsRight && pane === this.active ? 156 : this.dockShown && settings.side === "right" ? 58 : 0];
+        const [left, right, low = 0] = this.insets ? [this.insets[0], this.insets[1], this.insets[3]] : [this.partsShown && !settings.partsRight && pane === this.active ? this.partsLeft + 150 : !this.panel.hidden ? this.measure("panel", () => this.panel.offsetWidth) + 16 : this.dockShown && settings.side !== "right" ? 58 : 0, this.railShown && pane.editor?.doc?.marks.length ? 92 : this.partsShown && settings.partsRight && pane === this.active ? 156 : this.dockShown && settings.side === "right" ? 58 : 0];
         return [left, right, low + (this.zoom?.main === pane.editor ? this.zoom.height : 0)];
       },
       turnCard: (item, step) => this.turnCard(pane.editor, item, step),
@@ -190,7 +205,7 @@ export class Workspace {
       snip: (page, box) => this.snipped(pane.editor, page, box),
       arranged: (items, layout) => arranged(grouped(items), layout),
       sides: () => this.taken,
-      room: () => (this.panes.length > 1 || this.root.classList.contains("calm") ? 0 : this.insets ? this.insets[2] : this.tools.childElementCount ? this.top.offsetTop + this.top.offsetHeight : innerWidth > 1180 ? 98 : 152),
+      room: () => (this.panes.length > 1 || this.root.classList.contains("calm") ? 0 : this.insets ? this.insets[2] : this.tools.childElementCount ? this.reach : innerWidth > 1180 ? 98 : 152),
       typing: () => this.showTools(),
       ink: (item) => this.inkOf(pane.editor, item),
       versions: (frame) => this.versionBar(pane.editor, frame),
@@ -392,13 +407,14 @@ export class Workspace {
       clearTimeout(this.pagesTimer);
       // The list must never offer pages in an order that is no longer true
       if (this.listed !== this.doc.pages) this.showPages();
-      else this.pagesTimer = setTimeout(() => !this.panel.hidden && this.doc && this.showPages(), 500);
+      else this.pagesTimer = setTimeout(() => !this.panel.hidden && this.doc && this.freshPages(), 500);
     }
   }
 
   showPosition() {
     const { doc, currentPage, view } = this.editor;
     if (!doc) return;
+    this.markPage();
     const zoom = `${Math.round(view.scale * 100) || 1}%`;
     let page = "";
     if (!doc.isBoard) {
@@ -412,14 +428,18 @@ export class Workspace {
         this.position.zoom = button("", (e) => this.zoomMenu(e.currentTarget), { class: "label", title: "Zoom" });
         this.position.page = page ? button("", async () => { const n = Number(await askText(`Page (1 to ${this.doc.pages.length})`, "", { inputMode: "numeric" })); if (n >= 1) this.editor.goToPage(n - 1); }, { class: "page-number", title: "Go to page" }) : null;
         this.position.pdf = iconButton("sidepdf", "PDF on the Left", () => this.toggleSide());
+        this.position.side = undefined;
         this.position.replaceChildren(...[this.position.pdf, h("i", { class: "bar-line" }), this.position.page, page && h("i", { class: "bar-line" }), iconButton("minus", "Smaller", step(1 / 1.25)), this.position.zoom, iconButton("plus", "Larger", step(1.25))].filter(Boolean));
       }
       this.position.zoom.textContent = zoom;
       if (page) this.position.page.textContent = page;
     }
     const side = this.panes.some((p) => p.side);
-    this.position.pdf.classList.toggle("on", side);
-    this.position.pdf.setAttribute("aria-pressed", String(side));
+    if (this.position.side !== side) {
+      this.position.side = side;
+      this.position.pdf.classList.toggle("on", side);
+      this.position.pdf.setAttribute("aria-pressed", String(side));
+    }
   }
 
   // Overview of a whiteboard ------------------------------------------------------------------------
@@ -427,8 +447,9 @@ export class Workspace {
   /** Everything on the board as small boxes, with a frame around what is in view. */
   showMap() {
     const { doc } = this;
-    this.map.hidden = this.editing ? !doc?.isBoard : !settings.map || !doc?.isBoard || doc.meta.kind === "exam" || !doc.items.length || this.panes.length > 1;
-    if (this.map.hidden || !doc.items.length) return;
+    const away = this.editing ? !doc?.isBoard : !settings.map || !doc?.isBoard || doc.meta.kind === "exam" || !doc.items.length || this.panes.length > 1;
+    if (this.map.hidden !== away) this.map.hidden = away;
+    if (away || !doc.items.length) return;
     const { items } = doc;
     if (this.mapped !== items && !this.mapTimer) this.mapTimer = setTimeout(() => { this.mapTimer = null; if (this.doc?.isBoard) { this.mapBoard(); this.showMap(); } }, this.mapped && this.mappedDoc === doc ? 700 : 0);
     this.mapFrame ??= requestAnimationFrame(() => {
@@ -579,12 +600,13 @@ export class Workspace {
 
   placeScrub({ editor, scrub }) {
     if (!editor?.doc) return;
-    const { doc, view, height, top } = editor;
-    scrub.hidden = doc.isBoard || doc.pages.length < 3;
-    if (scrub.hidden) return;
-    const length = Math.max(1, doc.extent().h * view.scale - height + top + 40), part = Math.max(0, Math.min(1, (top - view.y) / length));
-    scrub.firstChild.style.transform = `translateY(${part * (scrub.clientHeight - 48)}px)`;
-    scrub.firstChild.textContent = scrub.classList.contains("on") ? String(editor.currentPage + 1) : "";
+    const { doc, view, height, top } = editor, away = doc.isBoard || doc.pages.length < 3, handle = scrub.firstChild;
+    if (scrub.hidden !== away) { scrub.hidden = away; this.measured = {}; }
+    if (away) return;
+    const length = Math.max(1, doc.extent().h * view.scale - height + top + 40), part = Math.max(0, Math.min(1, (top - view.y) / length)), tall = this.measure(`scrub ${this.panes.findIndex((p) => p.scrub === scrub)}`, () => scrub.clientHeight);
+    handle.style.transform = `translateY(${part * (tall - 48)}px)`;
+    const text = scrub.classList.contains("on") ? String(editor.currentPage + 1) : "";
+    if (handle.textContent !== text) handle.textContent = text;
   }
 
   zoomMenu(anchor) {
@@ -964,7 +986,8 @@ export class Workspace {
       for (const bar of Object.values(bars)) { bar.classList.remove("vertical", "at-right", "put-away", "roofed"); bar.removeAttribute("style"); }
       this.area.removeAttribute("style");
       this.showParts();
-      root.style.setProperty("--below", `${this.top.offsetTop + this.top.offsetHeight + 8}px`);
+      this.measured = {};
+      root.style.setProperty("--below", `${this.reach + 8}px`);
       this.editor?.resize();
       return;
     }
@@ -1208,9 +1231,11 @@ export class Workspace {
     this.showDock();
     this.showRail();
     this.showMap();
-    this.root.style.setProperty("--below", `${this.top.offsetTop + this.top.offsetHeight + 8}px`);
+    this.measured = {};
+    this.root.style.setProperty("--below", `${this.reach + 8}px`);
     this.arrange();
     this.makeRoom();
+    this.measured = {};
     this.editor.tellPen();
   }
 
@@ -1425,6 +1450,7 @@ export class Workspace {
     this.options.dataset.tool = tool;
     this.options.hidden = !settings.options && !this.editor.typing;
     this.options.replaceChildren(...build().filter(Boolean));
+    this.measured = {};
   }
 
   /** For practicing: lift all covers, put them back, or go from one to the next. */
@@ -1903,6 +1929,7 @@ export class Workspace {
   showSelection(moving = false) {
     const items = this.editor?.selected() || [];
     this.selectionBar.hidden = !items.length || moving === true;
+    this.measured.selection = this.measured.note = undefined;
     if (this.selectionBar.hidden) return;
     const { editor } = this, strokes = items.filter((i) => i.t === "pen"), only = items.length === 1 ? items[0] : null;
     if (items.every((i) => i.lock)) {
@@ -1973,7 +2000,7 @@ export class Workspace {
     if (this.selectionBar.hidden) return;
     const box = this.editor.selectionBox();
     if (!box) return;
-    const area = this.active.host.getBoundingClientRect(), bar = this.selectionBar.getBoundingClientRect();
+    const area = this.measure("note", () => this.active.host.getBoundingClientRect()), bar = this.measure("selection", () => this.selectionBar.getBoundingClientRect());
     const [x, y] = this.editor.toScreen(box.x, box.y), bottom = this.editor.toScreen(0, box.y + box.h)[1];
     let top = area.top + y - bar.height - (this.nextPorts?.item ? 48 : 12);
     if (top < area.top + 6) top = Math.min(area.top + bottom + (this.nextPorts?.item ? 52 : 18), area.bottom - bar.height - 8);
@@ -1986,6 +2013,7 @@ export class Workspace {
   togglePages() {
     this.panel.hidden = !this.panel.hidden;
     if (!this.panel.hidden) this.showPages();
+    this.measured = {};
     this.editor.resize();
     if (!this.doc.isBoard) this.editor.glide(this.editor.zoomedOut(), 180);
     this.showTools();
@@ -1998,6 +2026,7 @@ export class Workspace {
       return;
     }
     const scroll = this.panel.scrollTop;
+    this.listedItems = doc.items;
     if (this.contentsOf !== doc) { this.contentsOf = doc; this.contents = []; this.readContents(doc); }
     this.listed = doc.pages;
     this.seen?.disconnect();
@@ -2017,6 +2046,27 @@ export class Workspace {
       return element;
     }), button("Add Page", () => { doc.addPage(null); editor.goToPage(doc.pages.length - 1); }, { class: "chip" }));
     this.panel.scrollTop = scroll;
+    this.rows = [...this.panel.querySelectorAll(".small")];
+    this.marked = editor.currentPage;
+  }
+
+  /** The page in view is marked in the list, and the list follows. */
+  markPage() {
+    const at = this.editor.currentPage, { rows } = this;
+    if (this.panel.hidden || !rows || this.marked === at || this.listed !== this.doc.pages) return;
+    rows[this.marked]?.classList.remove("on");
+    this.marked = at;
+    rows[at]?.classList.add("on");
+    rows[at]?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** After writing, only the small pictures of the pages that changed are painted again, and only if they can be seen. */
+  freshPages() {
+    const { doc } = this, before = this.listedItems;
+    if (this.listed !== doc.pages || !before) return this.showPages();
+    const changed = new Set(changedItems(before, doc.items).map((i) => i.p));
+    this.listedItems = doc.items;
+    for (const canvas of this.panel.querySelectorAll("canvas")) if (changed.has(canvas.page?.id)) { this.seen.unobserve(canvas); this.seen.observe(canvas); }
   }
 
   async readContents(doc) {

@@ -78,7 +78,7 @@ export async function pictures_follow_the_sliders() {
   const [item, ...more] = (await t.state()).items;
   assert.ok(item.own.parts.length > 4 && !more.length, "one thing with all its colors");
   await t.click("Close Catalogue"); await t.wait(400);
-  const o = await t.at(item.x, item.y), z = (await t.state()).view.scale, shot = await t.page.evaluate(([x, y, w, high]) => { const c = document.querySelector("canvas.page, .host canvas"), k = c.width / c.clientWidth, d = c.getContext("2d").getImageData(x * k, y * k, w * k, high * k).data, seen = new Set(); for (let i = 0; i < d.length; i += 4) { const [r, g, b] = [d[i], d[i + 1], d[i + 2]]; if (b > r + 60) seen.add("blue"); if (r > b + 60 && g > b + 20) seen.add("orange"); if (g > r + 40 && g > b + 30) seen.add("green"); } return [...seen].sort(); }, [o[0], o[1], item.w * z, item.h * z]).catch((e) => String(e));
+  const o = await t.at(item.x, item.y), z = (await t.state()).view.scale, shot = await t.page.evaluate(([x, y, w, high]) => { const c = npp.workspace.editor.base, k = npp.workspace.editor.ratio, d = c.getContext("2d").getImageData(x * k, y * k, w * k, high * k).data, seen = new Set(); for (let i = 0; i < d.length; i += 4) { const [r, g, b] = [d[i], d[i + 1], d[i + 2]]; if (b > r + 60) seen.add("blue"); if (r > b + 60 && g > b + 20) seen.add("orange"); if (g > r + 40 && g > b + 30) seen.add("green"); } return [...seen].sort(); }, [o[0], o[1], item.w * z, item.h * z]).catch((e) => String(e));
   assert.deepEqual(shot, ["blue", "green", "orange"]);
   await done(t);
 }

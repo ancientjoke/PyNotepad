@@ -1,7 +1,8 @@
 // Paints documents. The same code draws the screen, thumbnails and exports.
 
 import { grow, intersects } from "./geometry.js";
-import { boundsOf, opacityOf, pathOf } from "./ink.js";
+import { boundsOf, hasPath, opacityOf, pathOf } from "./ink.js";
+import { ThinLines } from "./penpath.js";
 import { hasPdfPicture, pdfPicture, preparePdfPicture, SHARPEST } from "./pdf.js";
 import { goodRange, parseFormula, tick } from "./formula.js";
 import { placeIn, shapeOf, traceFigure } from "./figures.js";
@@ -476,66 +477,106 @@ function drawFrame(ctx, { x, y, w, h }, env) {
 const lying = new WeakMap(); // item -> the pictures it was compared with, and whether it lies on one
 const onPaper = (item, papers) => { let known = lying.get(item); if (known?.papers !== papers) lying.set(item, (known = { papers, on: middleIn(item, papers) })); return known.on; };
 const middleIn = (item, papers) => { const b = boundsOf(item), x = b.x + b.w / 2, y = b.y + b.h / 2; return papers.some((p) => x > p.x && y > p.y && x < p.x + p.w && y < p.y + p.h); };
-const THIN = 1.2; // pixels; the shape of a line that is not wider cannot be seen
-/** Writing seen from far away: many lines are drawn at once as plain thin strokes, with fewer points. */
-class ThinLines {
-  constructor(ctx, pixels) {
-    Object.assign(this, { ctx, pixels, count: 0, key: "" });
-  }
-
-  add(item, color) {
-    const { ctx, pixels } = this, { pts } = item, width = Math.max(0.55, item.w * pixels * (item.k === "brush" ? 0.9 : 1)), alpha = opacityOf(item), key = `${color} ${width.toFixed(2)} ${alpha}`;
-    if (key !== this.key || this.count > 400) {
-      this.flush();
-      this.key = key;
-      ctx.beginPath();
-      Object.assign(this, { color, width, alpha });
-    }
-    this.count++;
-    const step = 0.8 / pixels, last = pts.length - 3;
-    let [x, y] = [pts[0], pts[1]];
-    ctx.moveTo(x, y);
-    for (let i = 3; i < last; i += 3) {
-      if (Math.abs(pts[i] - x) < step && Math.abs(pts[i + 1] - y) < step) continue;
-      [x, y] = [pts[i], pts[i + 1]];
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(pts[last] + (last ? 0 : 0.01), pts[last + 1]);
-  }
-
-  flush() {
-    if (!this.count) return;
-    const { ctx } = this;
-    ctx.save();
-    ctx.strokeStyle = this.color;
-    ctx.globalAlpha = this.alpha;
-    ctx.lineWidth = this.width / this.pixels;
-    ctx.lineCap = ctx.lineJoin = "round";
-    ctx.stroke();
-    ctx.restore();
-    this.count = 0;
-    this.key = "";
-  }
-}
-
+const THIN = 1.2, ROUGH = 5; // pixels; the shape of a line that is not wider cannot be seen, or does not matter
 export const isPaper = (item) => item.t === "clip" || item.t === "image";
 
-/** Covers come last, whatever was drawn after them. */
-function drawItems(ctx, items, env) {
-  const covers = [], titles = [], bright = { ...env, dark: false }, papers = env.dark && !env.darkPdf && env.papers?.length ? env.papers : null, thin = new ThinLines(ctx, env.pixels || 1);
-  for (const item of items) {
+const STEP = 24; // so much is drawn before one can stop; the shape of a line that is known counts 1
+/** How an item looks where it lies: dark ink on a white piece of a PDF stays dark, also on a dark whiteboard. */
+const lookOf = (env, papers) => { const bright = { ...env, dark: false }; return papers ? (item) => (!isPaper(item) && onPaper(item, papers) ? bright : env) : () => env; };
+const papersOf = (env) => (env.dark && !env.darkPdf && env.papers?.length ? env.papers : null);
+
+/**
+ * Covers come last, whatever was drawn after them. It stops after every few things, so that one can go
+ * on later. Writing that a thread has drawn already comes as `pictures`, see inkOf().
+ */
+function* itemSteps(ctx, items, env, { runs, pictures, area } = {}) {
+  const covers = [], titles = [], look = lookOf(env, papersOf(env)), thin = new ThinLines(ctx, env.pixels || 1), least = env.rough ? ROUGH : THIN;
+  let pen = "", done = 0; // the look of the last line; most lines look the same
+  for (let i = 0; i < items.length; i++) {
+    const run = pictures && runs?.get(i);
+    if (run) {
+      thin.flush();
+      for (let k = i; k < run.to; k++) { const { t } = items[k]; if (t === "title") titles.push(items[k]); else if (t === "tape" && !env.hidden?.has(items[k].id)) covers.push(items[k]); }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(pictures[run.at], area.x, area.y);
+      ctx.restore();
+      i = run.to - 1;
+      yield;
+      continue;
+    }
+    const item = items[i];
     if (item.t === "title") { titles.push(item); continue; }
     if (env.hidden?.has(item.id)) continue;
     if (item.t === "tape") { covers.push(item); continue; }
-    // Dark ink on a white piece of a PDF stays dark, also on a dark whiteboard
-    const look = papers && !isPaper(item) && onPaper(item, papers) ? bright : env;
-    if (item.t === "pen" && item.w * thin.pixels < THIN) { thin.add(item, shown(item.c, look)); continue; }
-    thin.flush();
-    drawItem(ctx, item, look);
+    if (item.t === "pen") {
+      const color = shown(item.c, look(item)), alpha = opacityOf(item);
+      if (item.w * thin.pixels < least) { thin.add(item.pts, item.w, item.k, color, alpha); done += 0.3; } else {
+        thin.flush();
+        const next = `${color}${alpha}`;
+        if (next !== pen) { ctx.fillStyle = color; ctx.globalAlpha = alpha; pen = next; }
+        done += hasPath(item) ? 1 : 4;
+        ctx.fill(pathOf(item));
+      }
+      if (item.link && env.frames) { thin.flush(); drawLink(ctx, item, env); pen = ""; }
+    } else {
+      thin.flush();
+      if (pen) { ctx.globalAlpha = 1; pen = ""; }
+      drawItem(ctx, item, look(item));
+      done += 6;
+    }
+    if (done > STEP) { done = 0; yield; }
   }
   thin.flush();
+  ctx.globalAlpha = 1;
   for (const title of titles) if (!env.hidden?.has(title.id)) drawItem(ctx, title, env);
-  for (const cover of covers) drawItem(ctx, cover, env);
+  for (const cover of covers) { drawItem(ctx, cover, env); if (++done > STEP / 4) { done = 0; yield; } }
+}
+
+const ALONE = 40, RUN = 16; // so few lines are drawn at once, without asking a thread
+/** The writing in a plan (see planOf) as an order for the threads that draw, or null if there is only little. */
+export function inkOf({ view, area, parts }) {
+  const order = { w: area.w, h: area.h, runs: [] };
+  let total = 0;
+  for (const part of parts) {
+    const { items, env } = part, { hidden } = env;
+    part.runs = new Map();
+    let from = -1, count = 0, size = 0;
+    const close = (to) => {
+      if (count >= RUN) {
+        const looks = [], known = new Map(), data = new Float32Array(size), look = lookOf(env, papersOf(env));
+        let at = 0, last = null, same = null, number = 0;
+        for (let i = from; i < to; i++) {
+          const item = items[i];
+          if (item.t !== "pen" || hidden?.has(item.id)) continue;
+          // Most lines look like the one before
+          const own = look(item);
+          if (!last || own !== same || item.c !== last.c || item.w !== last.w || item.k !== last.k || item.o !== last.o) {
+            const color = shown(item.c, own), alpha = opacityOf(item), key = `${color} ${alpha} ${item.w} ${item.k}`;
+            if (!known.has(key)) known.set(key, looks.push([color, alpha, item.w, item.k]) - 1);
+            number = known.get(key);
+            [last, same] = [item, own];
+          }
+          data[at] = number;
+          data[at + 1] = item.pts.length / 3;
+          data.set(item.pts, at + 2);
+          at += 2 + item.pts.length;
+        }
+        part.runs.set(from, { to, at: order.runs.length });
+        order.runs.push({ scale: view.scale, x: view.x + part.x * view.scale - area.x, y: view.y + part.y * view.scale - area.y, least: env.rough ? ROUGH : THIN, looks, data });
+        total += count;
+      }
+      [from, count, size] = [-1, 0, 0];
+    };
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.t === "title" || item.t === "tape" || hidden?.has(item.id)) continue;
+      if (item.t === "pen" && !item.link && item.pts.length) { if (from < 0) from = i; count++; size += 2 + item.pts.length; } else close(i);
+    }
+    close(items.length);
+  }
+  return total < ALONE ? null : order;
 }
 
 /** A page of a PDF, or a piece of one, that lies on a board or page. */
@@ -546,7 +587,7 @@ function drawClip(ctx, item, env) {
   const dark = env.dark && (env.darkPdf || item.night);
   ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(x, y, w, h);
-  const picture = pdfPicture(item, w * (env.pixels || 1), dark);
+  const picture = pdfPicture(item, w * (env.pixels || 1), dark, env.rough);
   if (picture) ctx.drawImage(picture, x, y, w, h);
   ctx.strokeStyle = env.dark ? "#4a4d52" : "#d5d8dd";
   ctx.lineWidth = Math.min(1, 1.2 / (env.pixels || 1));
@@ -700,7 +741,7 @@ export function drawPaper(ctx, page, env = {}) {
   ctx.fillStyle = dark ? BOARD.dark : "#fff";
   ctx.fillRect(0, 0, page.w, page.h);
   if (page.pdf) {
-    const picture = pdfPicture(page.pdf, page.w * pixels, dark);
+    const picture = pdfPicture(page.pdf, page.w * pixels, dark, env.rough);
     if (picture) ctx.drawImage(picture, 0, 0, page.w, page.h);
     // Very close up, the visible part is rendered on its own to stay sharp
     if (region && page.w * pixels > SHARPEST * 1.15) {
@@ -729,15 +770,20 @@ export function drawPaper(ctx, page, env = {}) {
 
 /** One page with everything on it, at the origin of the context. PDFs keep their colors, unless asked otherwise. */
 export function drawPage(ctx, doc, page, env = {}) {
-  if (page.pdf && env.dark && !env.darkPdf && !page.pdf.night) env = { ...env, dark: false };
+  for (const _ of pageSteps(ctx, doc, page, env)); // all at once
+}
+
+function* pageSteps(ctx, doc, page, env) {
+  env = onSheet(page, env);
   drawPaper(ctx, page, env);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, page.w, page.h);
   ctx.clip();
-  drawItems(ctx, env.region ? doc.atlas.near(page.id, env.region) : doc.itemsOn(page.id), { ...env, revealed: doc.revealed, papers: doc.atlas.papers.filter((i) => i.p === page.id) });
+  yield* itemSteps(ctx, doc.itemsOn(page.id), { ...env, revealed: doc.revealed, papers: doc.atlas.papers.filter((i) => i.p === page.id) });
   ctx.restore();
 }
+const onSheet = (page, env) => (page.pdf && env.dark && !env.darkPdf && !page.pdf.night ? { ...env, dark: false } : env);
 
 /** What can lie behind a whiteboard. */
 export const GROUNDS = { none: "Plain", dots: "Dots", grid: "Grid", lines: "Lines" };
@@ -769,38 +815,59 @@ export const background = (doc, env) => (doc?.isBoard ? TABLE : CANVAS)[env.dark
  * pixel = world * scale + offset. With `env.area` (in pixels), only that part is painted.
  */
 export function drawScene(ctx, doc, view, width, height, env = {}) {
-  const area = env.area || { x: 0, y: 0, w: width, h: height };
+  for (const _ of planSteps(ctx, planOf(doc, view, env.area || { x: 0, y: 0, w: width, h: height }, env))); // all at once
+}
+
+/** What there is to paint in an area: one part for a board, and one for each page that can be seen. */
+export function planOf(doc, view, area, env) {
+  const region = { x: (area.x - view.x) / view.scale, y: (area.y - view.y) / view.scale, w: area.w / view.scale, h: area.h / view.scale }, details = { ...env, pixels: view.scale, revealed: doc.revealed }, { atlas } = doc;
+  const parts = doc.isBoard ? [{ x: 0, y: 0, items: atlas.near(null, grow(region, 8)), env: { ...details, papers: atlas.papers } }] : doc.pagesIn(region).map((page) => {
+    const { x, y } = doc.rects.get(page.id), part = grow({ ...region, x: region.x - x, y: region.y - y }, 4);
+    return { page, x, y, items: atlas.near(page.id, part), env: { ...onSheet(page, details), region: part, papers: atlas.papers.length ? atlas.papers.filter((i) => i.p === page.id) : [] } };
+  });
+  return { doc, view, area, region, env, parts };
+}
+
+/** Paint a plan in small steps: after each, one can stop and go on later. */
+export function* planSteps(ctx, { doc, view, area, region, env, parts }, pictures = null) {
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.beginPath();
   ctx.rect(area.x, area.y, area.w, area.h);
   ctx.clip();
-  paintScene(ctx, doc, view, area, env);
-  ctx.restore();
-}
-
-function paintScene(ctx, doc, view, area, env) {
   ctx.fillStyle = background(doc, env);
   ctx.fillRect(area.x, area.y, area.w, area.h);
   ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-  const region = { x: (area.x - view.x) / view.scale, y: (area.y - view.y) / view.scale, w: area.w / view.scale, h: area.h / view.scale };
-  const details = { ...env, pixels: view.scale };
-  if (doc.isBoard) {
-    if (env.grid) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark, env.grid);
-    drawItems(ctx, doc.atlas.near(null, grow(region, 8)), { ...details, revealed: doc.revealed, papers: doc.atlas.papers });
-    return;
-  }
-  for (const page of doc.pages) {
-    const rect = doc.rects.get(page.id);
-    if (!intersects(grow(rect, 4), region)) continue;
+  if (doc.isBoard && env.grid) drawGrid(ctx, region, view.scale / (env.ratio || 1), env.dark, env.grid);
+  for (const { page, x, y, items, env: own, runs } of parts) {
+    if (!page) { yield* itemSteps(ctx, items, own, { runs, pictures, area }); continue; }
     // On black, the edge of the paper is a thin line instead of a shadow
     ctx.fillStyle = env.dark ? "#303338" : "rgba(0,0,0,.09)";
-    ctx.fillRect(rect.x - 1, rect.y - (env.dark ? 1 : 0), rect.w + 2, rect.h + (env.dark ? 2 : 3));
+    ctx.fillRect(x - 1, y - (env.dark ? 1 : 0), page.w + 2, page.h + (env.dark ? 2 : 3));
     ctx.save();
-    ctx.translate(rect.x, rect.y);
-    drawPage(ctx, doc, page, { ...details, region: grow({ x: region.x - rect.x, y: region.y - rect.y, w: region.w, h: region.h }, 4) });
+    ctx.translate(x, y);
+    drawPaper(ctx, page, own);
+    ctx.beginPath();
+    ctx.rect(0, 0, page.w, page.h);
+    ctx.clip();
+    yield* itemSteps(ctx, items, own, { runs, pictures, area });
     ctx.restore();
   }
+  ctx.restore();
+}
+
+/** The names of sections, which do not get smaller from far away. `view` and `area` as above. */
+export function drawTitles(ctx, doc, view, area, env) {
+  const titles = [...doc.atlas.of("title")].filter((t) => !env.hidden?.has(t.id));
+  if (!titles.length) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  ctx.rect(area.x, area.y, area.w, area.h);
+  ctx.clip();
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+  for (const title of titles) drawItem(ctx, title, { ...env, pixels: view.scale });
+  ctx.restore();
 }
 
 /** Small picture of the first page or the whole board. */

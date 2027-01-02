@@ -6,14 +6,14 @@
 
 import { commands, GRID, placeIn, shapeOf, traceFigure } from "./figures.js";
 import { clamp, distance, insidePolygon, segmentDistance, simplify, uid } from "./geometry.js";
+import { dense, opacityOf, penPath, radiusAt } from "./penpath.js";
+
+export { dense, opacityOf, penPath, radiusAt };
 
 const STEP = 3;
 const cache = new WeakMap(); // item -> { path, bounds }
 
 export const PENS = { ball: "Ballpoint", fountain: "Fountain pen", brush: "Brush", pencil: "Pencil", liner: "Fineliner", quill: "Calligraphy", dash: "Dashed" };
-/** How much of what is below a pen line can be seen through it. */
-export const opacityOf = (item) => (item.k === "pencil" ? 0.72 : 1) * (item.o ?? 1);
-
 export const round = (value) => Math.round(value * 100) / 100;
 export const pointCount = (item) => item.pts.length / STEP;
 export const isStroke = (item) => item.t === "pen" || item.t === "marker" || item.t === "tape";
@@ -22,19 +22,6 @@ export function pointsOf(item) {
   const points = [];
   for (let i = 0; i < item.pts.length; i += STEP) points.push([item.pts[i], item.pts[i + 1]]);
   return points;
-}
-
-/**
- * Half the width of the line at a point. How much pressure matters depends on the pen; the
- * flat nib of the calligraphy pen also makes it depend on the direction (dx, dy).
- */
-export function radiusAt(width, pressure, kind = "fountain", dx = 1, dy = 0) {
-  const factor = kind === "liner" ? 1
-    : kind === "quill" ? (0.24 + 1.06 * Math.abs(dx + dy) * Math.SQRT1_2) * (0.8 + 0.4 * pressure) : kind === "ball" ? 0.82 + 0.36 * pressure
-    : kind === "pencil" ? 0.7 + 0.5 * pressure
-      : kind === "brush" ? 0.12 + 2.3 * Math.pow(pressure, 1.4)
-        : 0.35 + 1.15 * Math.pow(pressure, 0.8);
-  return Math.max(0.15, (width / 2) * factor);
 }
 
 /** Points in the compact form in which they are kept and saved. */
@@ -99,112 +86,6 @@ export class StrokeBuilder {
     // A new object: path and bounds are remembered per item, and this one still grew
     return { ...this.item, pts: packed(pts) };
   }
-}
-
-const OFF = 0.1; // how far a drawn line may be from the curve through its points
-
-/**
- * More points where a line turns between two samples: a curve through all of them. Without
- * it, quick loops would be cut short and corners would lose their tips.
- */
-export function dense(pts) {
-  const n = pts.length / STEP;
-  if (n < 3) return pts;
-  const out = [pts[0], pts[1], pts[2]], x = (i) => pts[i * STEP], y = (i) => pts[i * STEP + 1], bend = (i) => (i > 0 && i < n - 1 ? Math.hypot(x(i - 1) - 2 * x(i) + x(i + 1), y(i - 1) - 2 * y(i) + y(i + 1)) / 8 : 0);
-  for (let i = 0; i < n - 1; i++) {
-    const count = Math.min(10, Math.ceil(Math.sqrt(Math.max(bend(i), bend(i + 1)) / OFF)));
-    if (count > 1) {
-      // Centripetal Catmull-Rom spline: it passes the points and never makes loops of its own
-      const [ax, ay, dx, dy] = [x(i), y(i), x(i + 1), y(i + 1)], d2 = Math.hypot(dx - ax, dy - ay), d1 = i ? Math.hypot(ax - x(i - 1), ay - y(i - 1)) : 0, d3 = i < n - 2 ? Math.hypot(x(i + 2) - dx, y(i + 2) - dy) : 0;
-      let [bx, by, cx, cy] = [ax, ay, dx, dy];
-      if (d1 > 0) { const m = 2 * d1 + 3 * Math.sqrt(d1 * d2) + d2, k = 3 * Math.sqrt(d1) * (Math.sqrt(d1) + Math.sqrt(d2)); bx = (d1 * dx - d2 * x(i - 1) + m * ax) / k; by = (d1 * dy - d2 * y(i - 1) + m * ay) / k; }
-      if (d3 > 0) { const m = 2 * d3 + 3 * Math.sqrt(d3 * d2) + d2, k = 3 * Math.sqrt(d3) * (Math.sqrt(d3) + Math.sqrt(d2)); cx = (d3 * ax - d2 * x(i + 2) + m * dx) / k; cy = (d3 * ay - d2 * y(i + 2) + m * dy) / k; }
-      const p = pts[i * STEP + 2], q = pts[i * STEP + 5];
-      for (let k = 1; k < count; k++) {
-        const t = k / count, u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-        out.push(a * ax + b * bx + c * cx + d * dx, a * ay + b * by + c * cy + d * dy, p + (q - p) * t);
-      }
-    }
-    out.push(x(i + 1), y(i + 1), pts[i * STEP + 5]);
-  }
-  return out;
-}
-
-/** The pieces of a dashed line, each as points of its own. */
-export function dashes(samples, width) {
-  const pts = dense(samples), on = 4 * width, off = 3 * width, pieces = [];
-  let piece = pts.length ? [pts[0], pts[1], pts[2]] : null, left = on, drawing = true;
-  for (let i = STEP; i < pts.length; i += STEP) {
-    let [ax, ay, ap] = [pts[i - 3], pts[i - 2], pts[i - 1]], length = Math.hypot(pts[i] - ax, pts[i + 1] - ay);
-    while (length > left) {
-      const t = left / length;
-      ax += (pts[i] - ax) * t;
-      ay += (pts[i + 1] - ay) * t;
-      ap += (pts[i + 2] - ap) * t;
-      length -= left;
-      if (drawing) { piece.push(ax, ay, ap); pieces.push(piece); piece = null; } else piece = [ax, ay, ap];
-      drawing = !drawing;
-      left = drawing ? on : off;
-    }
-    left -= length;
-    if (drawing) piece.push(pts[i], pts[i + 1], pts[i + 2]);
-  }
-  if (drawing && piece) pieces.push(piece);
-  return pieces;
-}
-
-/**
- * Outline of a pen stroke as a closed path that can be filled. `path` is anything
- * with the drawing methods of a canvas, so the PDF export uses the same shape.
- */
-export function penPath(samples, width, path = new Path2D(), kind = undefined) {
-  if (kind === "dash") {
-    for (const piece of dashes(samples, width)) penPath(piece, width, path, "liner");
-    return path;
-  }
-  const pts = dense(samples), n = pts.length / STEP;
-  if (n === 0) return path;
-  const x = (i) => pts[i * STEP], y = (i) => pts[i * STEP + 1];
-  if (n === 1) {
-    path.arc(x(0), y(0), radiusAt(width, pts[2], kind), 0, Math.PI * 2);
-    return path;
-  }
-  const left = [], right = [], radii = [], r = (i) => radii[i];
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
-    let dx = x(b) - x(a), dy = y(b) - y(a);
-    const length = Math.hypot(dx, dy) || 1;
-    dx /= length;
-    dy /= length;
-    const radius = radiusAt(width, pts[i * STEP + 2], kind, dx, dy);
-    radii.push(radius);
-    left.push([x(i) + dy * radius, y(i) - dx * radius]);
-    right.push([x(i) - dy * radius, y(i) + dx * radius]);
-    if (i > 0 && i < n - 1) {
-      // At sharp turns the two sides cross; a round joint covers the gap
-      const ux = x(i) - x(i - 1), uy = y(i) - y(i - 1), vx = x(i + 1) - x(i), vy = y(i + 1) - y(i);
-      if (ux * vx + uy * vy < 0.5 * Math.hypot(ux, uy) * Math.hypot(vx, vy)) {
-        path.moveTo(x(i) + radius, y(i));
-        path.arc(x(i), y(i), radius, 0, Math.PI * 2);
-      }
-    }
-  }
-  const curve = (side) => {
-    for (let i = 1; i < side.length - 1; i++) {
-      path.quadraticCurveTo(side[i][0], side[i][1], (side[i][0] + side[i + 1][0]) / 2, (side[i][1] + side[i + 1][1]) / 2);
-    }
-    const end = side[side.length - 1];
-    path.lineTo(end[0], end[1]);
-  };
-  path.moveTo(left[0][0], left[0][1]);
-  curve(left);
-  const endAngle = Math.atan2(left[n - 1][1] - y(n - 1), left[n - 1][0] - x(n - 1));
-  path.arc(x(n - 1), y(n - 1), r(n - 1), endAngle, endAngle + Math.PI);
-  curve(right.reverse());
-  const startAngle = Math.atan2(right[n - 1][1] - y(0), right[n - 1][0] - x(0));
-  path.arc(x(0), y(0), r(0), startAngle, startAngle + Math.PI);
-  path.closePath();
-  return path;
 }
 
 /** Center line, for markers, which have the same width everywhere. */
@@ -289,11 +170,20 @@ export function trace(item, path) {
   return item.t === "pen" ? penPath(item.pts, item.w, path, item.k) : isStroke(item) ? centerPath(item.t === "marker" ? steadyEnds(item.pts, item.w) : item.pts, path) : item.t === "fig" ? traceFigure(item, shapeOf(item)?.d || "", path) : shapePath(item, path);
 }
 
+// The shapes of lines take a lot of memory in a full note. Those that were made long ago are made again when needed.
+const recent = new Array(9000);
+let newest = 0;
 export function pathOf(item) {
   let entry = cache.get(item);
   if (!entry) cache.set(item, (entry = {}));
-  return (entry.path ??= trace(item));
+  if (!entry.path) {
+    entry.path = trace(item);
+    if (item.t === "pen") { if (recent[newest]) recent[newest].path = null; recent[newest] = entry; newest = (newest + 1) % recent.length; }
+  }
+  return entry.path;
 }
+/** Whether the shape of an item is known, so that it can be painted at once. */
+export const hasPath = (item) => Boolean(cache.get(item)?.path);
 
 /** Everything an item covers, including the width of its line. */
 export function boundsOf(item) {
@@ -303,9 +193,13 @@ export function boundsOf(item) {
   let bounds;
   if (isStroke(item) || item.poly) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    const points = item.poly || pointsOf(item);
-    for (const [x, y] of points) {
-      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    const { poly, pts } = item;
+    for (let i = 0, n = poly ? poly.length : pts.length; i < n; i += poly ? 1 : STEP) {
+      const x = poly ? poly[i][0] : pts[i], y = poly ? poly[i][1] : pts[i + 1];
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
     }
     const pad = (item.poly ? item.w0 * (item.s === "arrow" || item.a ? 3 : 1) : item.w * (item.k === "brush" ? 1.3 : 0.8)) + 1;
     bounds = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
@@ -431,8 +325,22 @@ export function eraseFrom(item, x, y, radius) {
   return pieces.filter((p) => p.length >= 2 * STEP).map((p) => ({ ...item, id: uid(), pts: packed(p) }));
 }
 
+let shift = null; // the last movement: things are moved together
 export function moved(item, dx, dy) {
-  if (isStroke(item)) return { ...item, pts: item.pts.map((v, i) => (i % STEP === 0 ? v + dx : i % STEP === 1 ? v + dy : v)) };
+  if (isStroke(item)) {
+    const pts = item.pts.slice(), known = cache.get(item);
+    for (let i = 0; i < pts.length; i += STEP) { pts[i] += dx; pts[i + 1] += dy; }
+    const next = { ...item, pts };
+    // What is known about the line stays true, only somewhere else
+    if (known?.bounds) cache.set(next, { bounds: { ...known.bounds, x: known.bounds.x + dx, y: known.bounds.y + dy } });
+    if (known?.path && known.bounds && typeof DOMMatrix === "function") {
+      if (shift?.dx !== dx || shift.dy !== dy) shift = { dx, dy, matrix: new DOMMatrix([1, 0, 0, 1, dx, dy]) };
+      const path = new Path2D();
+      path.addPath(known.path, shift.matrix);
+      cache.get(next).path = path;
+    }
+    return next;
+  }
   const next = { ...item, x: round(item.x + dx), y: round(item.y + dy) };
   if (item.poly) next.poly = item.poly.map(([x, y]) => [round(x + dx), round(y + dy)]);
   if (item.v) next.v = item.v.map((version) => version && version.map((i) => moved(i, dx, dy)));

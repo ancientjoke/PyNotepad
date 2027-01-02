@@ -18,7 +18,7 @@ export class Library {
     this.sort = settings.sort || "modified";
     this.chosen = null; // Set of ids while selecting
     this.urls = [];
-    this.search = h("input", { type: "search", placeholder: "Search names, text and handwriting", oninput: () => { this.query = this.search.value; this.show(); } });
+    this.search = h("input", { type: "search", placeholder: "Search names, text and handwriting", onfocus: () => this.readWords(true), oninput: () => { this.query = this.search.value; this.show(); this.readWords(); } });
     this.bar = h("div", { class: "bar" });
     this.side = h("nav", { class: "side", "aria-label": "Library" });
     this.grid = h("div", { class: "grid" });
@@ -43,22 +43,34 @@ export class Library {
       await store.purge(old);
       this.docs = this.docs.filter((d) => !old.includes(d.id));
     }
+    this.words = null;
+    this.show();
+    await this.readWords();
+  }
+
+  /** What is written in all notes is only read when one searches. */
+  async readWords(soon = false) {
+    if ((!this.query && !soon) || this.words) return;
+    const { docs } = this, words = await store.words(docs);
+    if (docs !== this.docs) return;
+    this.words = new Map([...words].map(([id, text]) => [id, text.toLowerCase()]));
     this.show();
   }
 
   visible() {
     const words = this.query.toLowerCase().split(/\s+/).filter(Boolean);
+    const has = (doc, name, word) => name.includes(word) || Boolean(this.words?.get(doc.id)?.includes(word));
     const inFolder = (doc) => doc.folder === this.folder || doc.folder.startsWith(`${this.folder}/`);
     const docs = this.docs.filter((doc) => {
       if (Boolean(doc.deleted) !== (this.place === "trash")) return false;
       // Whiteboards of questions belong to their exam; the search finds them everywhere
-      if (this.examShown) return doc.id !== this.examShown && doc.exam === this.examShown && (!words.length || words.every((w) => `${doc.title}\n${doc.text}`.toLowerCase().includes(w)));
+      if (this.examShown) return doc.id !== this.examShown && doc.exam === this.examShown && (!words.length || words.every((w) => has(doc, doc.title.toLowerCase(), w)));
       if (this.place === "trash" ? doc.exam && this.parent(doc)?.deleted === doc.deleted : doc.exam && this.parent(doc) && !words.length && !(this.place === "favorites" && doc.fav)) return false;
       if (this.place === "exams" && doc.kind !== "exam" && !doc.exam) return false;
       if (this.place === "favorites" && !doc.fav) return false;
       if (this.folder && !inFolder(doc)) return false;
-      const text = `${doc.title}\n${doc.folder}\n${doc.text}`.toLowerCase();
-      return words.every((word) => text.includes(word));
+      const name = `${doc.title}\n${doc.folder}`.toLowerCase();
+      return words.every((word) => has(doc, name, word));
     });
     return docs.sort(this.sort === "title" ? (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }) : (a, b) => b[this.sort] - a[this.sort]);
   }
@@ -308,7 +320,7 @@ export class Library {
 
   async duplicate(ids) {
     const again = async (id, name, extra = {}, change = (c) => c) => {
-      const { title, kind, folder, text, pages, cards, state, ground, layout } = this.docs.find((d) => d.id === id);
+      const old = this.docs.find((d) => d.id === id), { title, kind, folder, pages, cards, state, ground, layout } = old, text = (await store.words([old])).get(id);
       const copy = await store.create(kind, name(title), change(await store.content(id)), { folder, text, pages, ...(cards ? { cards } : {}), ...(state ? { state } : {}), ...(ground ? { ground } : {}), ...(layout ? { layout } : {}), ...extra });
       const thumb = await store.thumb(id);
       if (thumb) await store.setThumb(copy.id, thumb);

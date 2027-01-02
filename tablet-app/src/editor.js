@@ -1,6 +1,6 @@
 // The drawing surface: view, pointer input and tools.
 
-import { clamp, contains, distance, encloses, grow, insidePolygon, intersects, segmentDistance, uid, union } from "./geometry.js";
+import { clamp, contains, distance, encloses, grow, intersects, Loop, segmentDistance, uid, union } from "./geometry.js";
 import {
   boundsOf, CALM, paintedBounds, centerPath, connections, eraseFrom, hits, isStroke, moved, opacityOf, penPath, pointsOf, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
 } from "./ink.js";
@@ -9,9 +9,9 @@ import { connect, dots, follow, inline, isPart, isWire, jointNear, guides, isBlo
 import { flyBy, knownLines, onPdfPicture } from "./pdf.js";
 import { figure, GRID, newFigure } from "./figures.js";
 import { nativePen } from "./shell.js";
-import { changedItems } from "./atlas.js";
+import { changedItems, difference } from "./atlas.js";
 import { adopt, cloned, framesOf, membersOf } from "./versions.js";
-import { background, BLACK, drawItem, drawScene, HEADER, onImage, OPEN, onRules, shown, spacing, textHeight, TICKED, toggleBox } from "./render.js";
+import { background, BLACK, drawItem, drawTitles, HEADER, inkOf, onImage, OPEN, onRules, planOf, planSteps, shown, spacing, textHeight, TICKED, toggleBox } from "./render.js";
 import { settings } from "./settings.js";
 import { Sheet } from "./sheet.js";
 
@@ -30,6 +30,21 @@ const ERASERS = [5, 11, 24]; // radius on the screen
 const OVER = ".text-editor, .versions, .scrub, .guide"; // parts on the page with a life of their own
 const OVER_PEN = ".text-editor, .versions"; // the pen writes through the rest
 const DIFFERENT = 400; // with more changed items than this, painting everything is quicker
+const LIGHT = 50; // ms between two looks at what a loop would select
+const CARRIED = 12; // so many things are moved as one picture
+
+const samples = new WeakMap(); // item -> some of its points [x, y, x, y, ...], to find out what lies in a loop
+function samplesOf(item) {
+  let list = samples.get(item);
+  if (list) return list;
+  if (isStroke(item)) {
+    const { pts } = item, n = pts.length / 3, count = Math.min(n, 24);
+    list = new Float32Array(2 * count);
+    for (let k = 0; k < count; k++) { const i = count > 1 ? Math.round((k * (n - 1)) / (count - 1)) : 0; list[2 * k] = pts[3 * i]; list[2 * k + 1] = pts[3 * i + 1]; }
+  } else { const b = boundsOf(item); list = Float32Array.from([0.1, 0.5, 0.9].flatMap((u) => [0.1, 0.5, 0.9].flatMap((v) => [b.x + b.w * u, b.y + b.h * v]))); }
+  samples.set(item, list);
+  return list;
+}
 
 export class Editor {
   /** `host` is the element to draw in, `links` gives access to other documents. */
@@ -43,7 +58,7 @@ export class Editor {
     this.selection = new Set();
     this.pointers = new Map();
     this.hidden = new Set();
-    this.sheet = new Sheet(host, (ctx, view, area) => drawScene(ctx, this.doc, view, ctx.canvas.width, ctx.canvas.height, { ...this.env, area }), () => this.action?.type === "draw");
+    this.sheet = new Sheet(host, this.painting());
     this.live = this.canvas("live");
     this.tip = this.canvas("live"); // for the pointer
     this.end = this.canvas("live"); // small, and follows the pen: the end of the line, and where the pen will be in a moment
@@ -65,6 +80,39 @@ export class Editor {
     this.host.append(canvas);
     canvas.ctx = canvas.getContext("2d", options);
     return canvas;
+  }
+
+  /** What the sheet has to know about the document, see sheet.js. */
+  painting() {
+    const editor = this, plain = () => editor.doc.isBoard && ["none", undefined].includes(editor.doc.meta.ground ?? settings.ground);
+    return {
+      busy: () => this.action?.type === "draw",
+      plan: (view, area, rough) => planOf(this.doc, view, area, { ...this.env, rough }),
+      inkOf, steps: planSteps,
+      count: (view, area) => { const r = { x: (area.x - view.x) / view.scale, y: (area.y - view.y) / view.scale, w: area.w / view.scale, h: area.h / view.scale }, { atlas } = this.doc; return this.doc.isBoard ? atlas.about(null, r) : this.doc.pagesIn(r).reduce((n, p) => { const o = this.doc.origin(p.id); return n + atlas.about(p.id, { ...r, x: r.x - o.x, y: r.y - o.y }); }, 0); },
+      inUse: (box) => (this.doc.isBoard ? !plain() || this.doc.atlas.of("title").size > 0 || this.doc.atlas.any(null, grow(box, 8)) : this.doc.pagesIn(box).length > 0),
+      overview: (seen, tile, most) => this.overview(seen, tile, most),
+      get special() { return plain() ? (ctx, view, area) => drawTitles(ctx, editor.doc, view, area, editor.env) : null; },
+    };
+  }
+
+  /**
+   * What the coarse picture below everything shows: a whole board, or the pages around. Small
+   * notes and small windows need none, they are painted just as fast.
+   */
+  overview(seen, tile, most) {
+    const { doc } = this, all = doc.extent();
+    if (!all || this.height < 420 || (doc.items.length < 300 && doc.pages.length < 4 && !doc.atlas.papers.length)) return null;
+    if (doc.isBoard) {
+      const box = grow(all, 30), parts = (s) => (Math.ceil((box.w * s) / tile) + 1) * (Math.ceil((box.h * s) / tile) + 1), steps = [0.9, 0.7, 0.5, 0.36, 0.25, 0.18, 0.12, 0.08, 0.055, 0.036, 0.024, 0.015];
+      // A board that grows a little keeps its picture
+      const kept = steps.includes(this.coarse) && parts(this.coarse) <= most * 1.4 ? this.coarse : 0;
+      this.coarse = Math.max(kept, steps.find((s) => parts(s) <= most) || 0.01);
+      return { scale: this.coarse, gx: 0, box };
+    }
+    // Pages fit into one or two columns of tiles
+    const columns = all.w > 900 ? 2 : 1, scale = Math.min(0.84, (columns * tile - 12) / all.w), rows = doc.pages.some((p) => p.pdf) ? most / 3 : most / 2, reach = (rows / columns) * (tile / scale), middle = seen.y + seen.h / 2, y = Math.max(all.y - 4, middle - reach);
+    return { scale, gx: Math.floor(all.x * scale) - 6, box: { x: all.x - 4, y, w: all.w + 8, h: Math.max(1, Math.min(all.y + all.h + 6, middle + reach) - y) } };
   }
 
   destroy() {
@@ -124,7 +172,10 @@ export class Editor {
   }
 
   resize() {
-    this.ratio = Math.min(window.devicePixelRatio || 1, 2.5);
+    const ratio = Math.min(window.devicePixelRatio || 1, 2.5);
+    if (ratio !== this.ratio) this.snapView = null;
+    this.ratio = ratio;
+    this.hostRect = null;
     const before = this.width;
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
@@ -145,10 +196,10 @@ export class Editor {
     }
     this.end.width = this.end.height = 1; // gets its size with the next line
     this.sheet.size(this.live.width, this.live.height, this.ratio);
-    this.snapView = null;
     this.placeEditor();
     this.keepTypingVisible();
-    this.redraw();
+    this.drawOverlay();
+    this.soon(); // what was painted stays, only more or less of it can be seen
   }
 
   fit() {
@@ -319,7 +370,7 @@ export class Editor {
   paint() {
     if (!this.doc || !this.width) return;
     const view = this.pixelView(), all = !this.snapView, { dirty, sheet } = this, color = background(this.doc, this.env);
-    if (sheet.color !== color || all) this.host.style.background = sheet.color = color;
+    if (sheet.color !== color) { sheet.clear(); this.host.style.background = sheet.color = color; } // light and dark are never mixed
     this.dirty = [];
     this.snapView = view;
     sheet.show(view, { all, dirty });
@@ -344,8 +395,8 @@ export class Editor {
 
   /** The view has stopped: what was scaled gets sharp, without holding up the next touch. */
   rest() {
-    if (!this.snapView || this.dirty.length) return this.redraw();
-    this.sheet.rest((this.snapView = this.pixelView()));
+    if (!this.snapView || this.dirty.length) return this.soon();
+    this.sheet.show((this.snapView = this.pixelView()));
     this.around();
     this.tellPen();
   }
@@ -377,8 +428,8 @@ export class Editor {
       }
       drawItem(ctx, item, env);
       ctx.restore();
-    }, item.t === "pen" ? ((r) => ({ ...r, x: r.x + origin.x, y: r.y + origin.y }))(paintedBounds(item)) : null);
-    if (!done) this.redraw();
+    }, ((r) => ({ ...r, x: r.x + origin.x, y: r.y + origin.y }))(paintedBounds(item)));
+    if (!done) this.repaintItems([item]);
   }
 
   liveContext(pageId) {
@@ -402,9 +453,10 @@ export class Editor {
   }
 
   docChanged(info) {
-    if (this.selection.size) {
-      const ids = new Set(this.doc.items.map((i) => i.id));
-      for (const id of this.selection) if (!ids.has(id)) this.selection.delete(id);
+    if (this.selection.size && this.known.items !== this.doc.items) {
+      const { removed, added } = difference(this.known.items, this.doc.items), stay = new Set(added.map((i) => i.id));
+      for (const { id } of removed) if (!stay.has(id)) this.selection.delete(id);
+      this.prepare();
     }
     if (info.painted === this) this.drawOverlay();
     else if (info.covers) this.repaint(this.doc.items.filter((i) => info.covers.includes(i.id)).map((i) => this.doc.worldBounds(i)));
@@ -476,19 +528,33 @@ export class Editor {
   // Selection --------------------------------------------------------------------------
 
   selected() {
-    return this.doc && this.selection.size ? this.doc.items.filter((item) => this.selection.has(item.id)) : [];
+    const { doc, selection } = this, { chosen } = this;
+    if (!doc || !selection.size) return [];
+    if (chosen?.items === doc.items && chosen.selection === selection && chosen.size === selection.size) return chosen.list;
+    this.chosen = { items: doc.items, selection, size: selection.size, list: doc.items.filter((item) => selection.has(item.id)) };
+    return this.chosen.list;
   }
 
   select(ids) {
     this.selection = new Set(ids);
     this.drawOverlay();
     this.events.selection?.();
+    this.prepare();
+  }
+
+  /** Many things are carried as one picture. It is drawn while one only looks at the selection, so that the move begins at once. */
+  prepare() {
+    clearTimeout(this.preparing);
+    this.ready = null;
+    if (this.selection.size >= CARRIED) this.preparing = setTimeout(() => { if (this.doc && !this.action) this.ready = this.pictureOf(this.selected(), this.selectionBox()); }, 180);
   }
 
   selectionBox() {
-    let box = null;
-    for (const item of this.selected()) box = union(box, this.doc.worldBounds(item));
-    return box && grow(box, 5 / this.view.scale);
+    const list = this.selected();
+    if (!list.length) return null;
+    // Asked for with every picture while the page moves
+    if (list.box === undefined || list.rects !== this.doc.rects) { list.rects = this.doc.rects; list.box = list.reduce((box, item) => union(box, this.doc.worldBounds(item)), null); }
+    return grow(list.box, 5 / this.view.scale);
   }
 
   drawOverlay() {
@@ -615,8 +681,18 @@ export class Editor {
   }
 
   position(event) {
-    const box = this.host.getBoundingClientRect();
+    const box = this.hostBox;
     return [event.clientX - box.left, event.clientY - box.top];
+  }
+
+  /**
+   * Where the note lies on the screen. Measuring makes the browser lay out the whole page, and the
+   * pen reports hundreds of places each second, so the answer is kept while something touches the glass.
+   */
+  get hostBox() {
+    const now = performance.now();
+    if (!this.hostRect || (!this.pointers.size && now - this.hostTime > 250)) { this.hostRect = this.host.getBoundingClientRect(); this.hostTime = now; }
+    return this.hostRect;
   }
 
   fingerDraws() {
@@ -749,6 +825,7 @@ export class Editor {
     clearTimeout(this.holding);
     if (!action) return;
     if (action.native) nativePen.stop();
+    action.picture?.canvas.remove();
     this.hidden.clear();
     if (action.type === "erase") this.doc.items = action.before;
     this.clearLive();
@@ -880,7 +957,9 @@ export class Editor {
     if (tool === "eraser") {
       this.action = { type: "erase", id, before: this.doc.items, x, y };
       this.showCursor(x, y, "eraser");
-      this.eraseAt(x, y);
+      const left = new Map();
+      this.eraseAt(x, y, left);
+      this.erased(left);
       return;
     }
     if (tool === "snip") {
@@ -981,12 +1060,12 @@ export class Editor {
       const see = opacityOf(line) < 1 ? opacityOf(line) : ""; // of the whole line, so that pieces may overlap
       if (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) { this.shows(live); live.style.opacity = see; place(live.ctx); }
       while (line.k !== "dash" && pts.length / 3 - action.fixed > SETTLE * 2) {
-        live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k));
+        live.ctx.fill(penPath(pts.slice(Math.max(0, action.fixed - 3) * 3, (action.fixed + SETTLE + 1) * 3), line.w, new Path2D(), line.k, true));
         action.fixed += SETTLE;
       }
       const last = { ...line, pts: line.pts.slice(Math.max(0, action.fixed - 3) * 3) }, canvas = small(last);
       canvas.style.opacity = see;
-      canvas.ctx.fill(penPath(last.pts, line.w, new Path2D(), line.k));
+      canvas.ctx.fill(penPath(last.pts, line.w, new Path2D(), line.k, true));
     } else {
       const last = (settings.marker.straight && straightened(line)) || line;
       drawItem(small(last).ctx, last, env);
@@ -1660,36 +1739,45 @@ export class Editor {
   eraseTo(x, y) {
     const action = this.action;
     this.showCursor(x, y, "eraser");
-    const steps = Math.max(1, Math.ceil(distance(action.x, action.y, x, y) / 8));
-    for (let i = 1; i <= steps; i++) this.eraseAt(action.x + ((x - action.x) * i) / steps, action.y + ((y - action.y) * i) / steps);
+    const steps = Math.max(1, Math.ceil(distance(action.x, action.y, x, y) / 8)), left = new Map();
+    for (let i = 1; i <= steps; i++) this.eraseAt(action.x + ((x - action.x) * i) / steps, action.y + ((y - action.y) * i) / steps, left);
     [action.x, action.y] = [x, y];
+    this.erased(left);
   }
 
-  eraseAt(x, y) {
+  /** `left`: what remains of each thing that was touched, item -> pieces. */
+  eraseAt(x, y, left) {
     const place = this.place(x, y);
     if (!place) return;
     const { mode, size, markers } = settings.eraser, radius = ERASERS[size - 1] / this.view.scale;
-    const changed = [], { action } = this, near = this.doc.atlas.near(place.page, { x: place.x - radius, y: place.y - radius, w: 2 * radius, h: 2 * radius }), left = new Map();
+    const { action } = this, near = this.doc.atlas.near(place.page, { x: place.x - radius, y: place.y - radius, w: 2 * radius, h: 2 * radius });
     // Whoever rubs out a cover does not want to lose what is below it
     const onCover = (item) => item.t === "tape" && !markers && !this.doc.revealed.has(item.id) && (item.p || null) === place.page && hits(item, place.x, place.y, 0);
     action.covers ||= near.some(onCover);
     for (const item of near) {
       const erasable = (markers ? item.t === "marker" : action.covers ? item.t === "tape" : isStroke(item) || item.t === "shape" || (item.t === "fig" && (item.own || !figure(item.fig)?.flat))) && !item.lock && (item.p || null) === place.page;
-      const rest = erasable && (mode === "part" && item.t !== "tape" ? eraseFrom(item, place.x, place.y, radius) : hits(item, place.x, place.y, radius) ? [] : null);
-      if (rest) { left.set(item, rest); changed.push(this.doc.worldBounds(item)); }
+      if (!erasable) continue;
+      if (mode !== "part" || item.t === "tape") { if (hits(item, place.x, place.y, radius)) left.set(item, []); continue; }
+      let cut = false;
+      const pieces = (left.get(item) || [item]).flatMap((piece) => { const rest = eraseFrom(piece, place.x, place.y, radius); cut ||= Boolean(rest); return rest || piece; });
+      if (cut) left.set(item, pieces);
     }
-    if (changed.length) {
-      const items = this.doc.items.flatMap((item) => left.get(item) ?? item);
-      this.doc.items = items;
-      this.known = { items, pages: this.doc.pages };
-      this.repaint(changed);
-    }
+  }
+
+  /** Take out what was erased since the last picture, in one go. */
+  erased(left) {
+    if (!left.size) return;
+    const items = this.doc.items.slice(), changed = [...left.keys()].map((i) => this.doc.worldBounds(i));
+    for (const [item, pieces] of left) { const at = items.indexOf(item); if (at >= 0) items.splice(at, 1, ...pieces); }
+    this.doc.items = items;
+    this.known = { items, pages: this.doc.pages };
+    this.repaint(changed);
   }
 
   finishErasing({ before }) {
     let after = this.doc.items;
     this.doc.items = before;
-    if (after !== before) { const left = new Set(after.map((i) => i.id)), gone = before.filter((i) => !left.has(i.id)); if (gone.some((i) => isWire(i) || isPart(i))) { const kept = new Set(this.without(new Set(gone.map((i) => i.id))).map((i) => i.id)), old = new Set(before.map((i) => i.id)); after = after.filter((i) => kept.has(i.id) || !old.has(i.id)); } }
+    if (after !== before) { const gone = difference(before, after).removed.filter((i) => isWire(i) || isPart(i)), left = gone.length ? new Set(after.map((i) => i.id)) : null; if (gone.some((i) => !left.has(i.id))) { const kept = new Set(this.without(new Set(before.filter((i) => !left.has(i.id)).map((i) => i.id))).map((i) => i.id)), old = new Set(before.map((i) => i.id)); after = after.filter((i) => kept.has(i.id) || !old.has(i.id)); } }
     if (after !== before) this.doc.apply({ items: after });
     if (settings.eraser.back && after !== before && this.tool === "eraser") this.setTool(this.drawnWith || "pen");
   }
@@ -1738,45 +1826,83 @@ export class Editor {
 
   /** The loop as it is drawn, and what it would select if the pen were lifted now. */
   drawLasso(action) {
-    const { path } = action, { live: { ctx }, ratio: r } = this, view = this.pixelView(), found = this.within(path);
-    this.clearLive();
-    this.shows(this.live);
-    // Only the part of the layer that is drawn on is cleared the next time
-    let box = path.reduce((b, [px, py]) => union(b, { x: px * r, y: py * r, w: 0, h: 0 }), null);
+    const { path } = action, { live, ratio: r } = this, { ctx } = live, now = performance.now();
+    if (!action.looked || now - action.looked > LIGHT) { action.looked = now; this.lightUp(action, this.within(path)); }
+    this.shows(live);
     ctx.save();
-    const lines = new Map(); // one path for each page: many lines are painted as fast as one
-    for (const item of found) {
-      const b = this.doc.worldBounds(item), o = this.doc.origin(item.p);
-      box = union(box, { x: b.x * view.scale + view.x, y: b.y * view.scale + view.y, w: b.w * view.scale, h: b.h * view.scale });
-      if (isStroke(item)) {
-        const key = `${item.p || ""} ${Math.ceil(item.w / 3)}`;
-        if (!lines.has(key)) lines.set(key, { o, w: item.w, path: new Path2D() });
-        centerPath(item.pts, lines.get(key).path);
-      } else {
-        ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-        ctx.fillStyle = "#4a90ff33";
-        ctx.fillRect(b.x, b.y, b.w, b.h);
-      }
-    }
-    for (const { o, w, path: line } of lines.values()) {
-      ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale);
-      ctx.strokeStyle = "#4a90ff99";
-      ctx.lineWidth = w + 5 / this.view.scale;
-      ctx.lineCap = ctx.lineJoin = "round";
-      ctx.stroke(line);
-    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (settings.lasso === "box" && action.box) ctx.clearRect(...action.box);
     ctx.setTransform(r, 0, 0, r, 0, 0);
-    ctx.beginPath();
-    path.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-    ctx.closePath();
-    ctx.fillStyle = "#4a90ff1c";
-    ctx.fill();
     ctx.strokeStyle = "#4a90ff";
     ctx.lineWidth = 1.8;
     ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    if (settings.lasso === "box") {
+      path.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      ctx.closePath();
+      ctx.fillStyle = "#4a90ff1c";
+      ctx.fill();
+      // Only the part of the layer that is drawn on is cleared the next time
+      action.box = this.livePart(path.reduce((b, [px, py]) => union(b, { x: px * r, y: py * r, w: 0, h: 0 }), null), 12 * r);
+    } else {
+      // Only what is new is drawn, so that a long loop is as quick as a short one
+      const from = action.drawn || 0;
+      ctx.lineDashOffset = action.length || 0;
+      ctx.moveTo(...path[from]);
+      for (let i = from + 1; i < path.length; i++) { ctx.lineTo(...path[i]); action.length = (action.length || 0) + distance(...path[i - 1], ...path[i]); }
+      action.drawn = path.length - 1;
+    }
     ctx.stroke();
     ctx.restore();
-    this.liveBox = this.livePart(box, 12 * r);
+  }
+
+  /** What is in the loop, in blue, on a layer of its own. Only what came in or left is drawn. */
+  lightUp(action, found) {
+    const { tip, doc } = this, { ctx } = tip, view = this.pixelView(), now = new Set(found), lit = action.lit || new Set(), gone = [...lit].filter((i) => !now.has(i)), fresh = found.filter((i) => !lit.has(i));
+    action.lit = now;
+    if (!gone.length && !fresh.length) return;
+    this.shows(tip);
+    tip.style.opacity = "0.6";
+    if (gone.length) {
+      const box = gone.reduce((b, i) => union(b, doc.worldBounds(i)), null), part = this.livePart({ x: box.x * view.scale + view.x, y: box.y * view.scale + view.y, w: box.w * view.scale, h: box.h * view.scale }, 12 * this.ratio), room = grow(box, 30 / this.view.scale);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath();
+      ctx.rect(...part);
+      ctx.clip();
+      ctx.clearRect(...part);
+      this.drawLight(ctx, view, [...now].filter((i) => lit.has(i) && intersects(doc.worldBounds(i), room)));
+      ctx.restore();
+    }
+    this.drawLight(ctx, view, fresh);
+  }
+
+  /** A wide line along everything that is written. */
+  drawLight(ctx, view, items) {
+    const lines = new Map();
+    for (const item of items) {
+      const o = this.doc.origin(item.p);
+      if (!isStroke(item)) {
+        const b = this.doc.worldBounds(item);
+        ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+        ctx.fillStyle = "#4a90ff55";
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        continue;
+      }
+      const key = `${item.p || ""} ${Math.ceil(item.w / 3)}`, points = samplesOf(item);
+      if (!lines.has(key)) lines.set(key, { o, w: item.w, path: new Path2D() });
+      const { path } = lines.get(key);
+      path.moveTo(points[0], points[1]);
+      for (let i = 2; i < points.length; i += 2) path.lineTo(points[i], points[i + 1]);
+      if (points.length === 2) path.lineTo(points[0] + 0.01, points[1]);
+    }
+    ctx.strokeStyle = "#4a90ff";
+    ctx.lineCap = ctx.lineJoin = "round";
+    for (const { o, w, path } of lines.values()) { // one path for each page: many lines are painted as fast as one
+      ctx.setTransform(view.scale, 0, 0, view.scale, view.x + o.x * view.scale, view.y + o.y * view.scale);
+      ctx.lineWidth = w + 5 / this.view.scale;
+      ctx.stroke(path);
+    }
   }
 
   /** A box in pixels of the upper layers, a little larger and not beyond their edges. */
@@ -1787,7 +1913,10 @@ export class Editor {
 
   /** What is moved, as one picture. Large ones are a little coarser until they are put down. */
   pictureOf(items, box) {
-    if (items.length < 12) return null; // few things are painted just as fast
+    if (items.length < CARRIED) return null; // few things are painted just as fast
+    const { ready } = this;
+    this.ready = null;
+    if (ready?.items === items && ready.size === this.view.scale) return ready;
     const view = this.pixelView(), room = grow(box, 12), scale = Math.min(view.scale, 2400 / room.w, 2400 / room.h), canvas = document.createElement("canvas");
     [canvas.width, canvas.height] = [Math.ceil(room.w * scale), Math.ceil(room.h * scale)];
     const ctx = canvas.getContext("2d");
@@ -1796,21 +1925,26 @@ export class Editor {
       ctx.setTransform(scale, 0, 0, scale, (o.x - room.x) * scale, (o.y - room.y) * scale);
       drawItem(ctx, item, { ...this.env, hidden: null, onPaper: false, pixels: scale });
     }
-    return { canvas, room };
+    canvas.className = "carried";
+    Object.assign(canvas.style, { width: `${room.w * this.view.scale}px`, height: `${room.h * this.view.scale}px` });
+    return { canvas, room, items, size: this.view.scale };
+  }
+
+  /** The picture of what was carried stays until the real things are painted in its place. */
+  putDown(picture) {
+    const wait = (n) => requestAnimationFrame(() => (n && this.doc && this.sheet.open ? wait(n - 1) : picture.canvas.remove()));
+    if (picture) wait(40);
   }
 
   /** Everything that lies in a loop on the screen. Half of an item is enough, nobody draws exact loops. */
   within(path) {
-    const polygon = path.map(([px, py]) => this.toWorld(px, py)), xs = polygon.map((p) => p[0]), ys = polygon.map((p) => p[1]), found = [];
-    const area = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
-    const places = this.doc.isBoard ? [[null, { x: 0, y: 0 }]] : this.doc.pages.map((p) => [p.id, this.doc.rects.get(p.id)]).filter(([, rect]) => intersects(rect, area));
-    for (const [id, o] of places) {
-      for (const item of this.doc.atlas.near(id, { ...area, x: area.x - o.x, y: area.y - o.y })) {
-        if (item.lock || item.t === "alt") continue;
-        const b = boundsOf(item), points = isStroke(item) ? pointsOf(item) : [0.1, 0.5, 0.9].flatMap((u) => [0.1, 0.5, 0.9].map((v) => [b.x + b.w * u, b.y + b.h * v]));
-        const step = Math.max(1, Math.floor(points.length / 40)), sample = points.filter((_, i) => i % step === 0);
-        if (sample.filter(([px, py]) => insidePolygon(polygon, px + o.x, py + o.y)).length >= sample.length * 0.5) found.push(item);
-      }
+    const loop = new Loop(path.map(([px, py]) => this.toWorld(px, py))), found = [];
+    for (const item of this.near(loop.box)) {
+      if (item.lock || item.t === "alt") continue;
+      const points = samplesOf(item), { x, y } = this.doc.origin(item.p), half = points.length / 4;
+      let inside = 0;
+      for (let i = 0; i < points.length; i += 2) if (loop.has(points[i] + x, points[i + 1] + y)) inside++;
+      if (inside >= half) found.push(item);
     }
     return found;
   }
@@ -1831,6 +1965,7 @@ export class Editor {
       this.events.selection?.(true);
       this.repaintItems(items);
       action.picture = this.pictureOf(items, box);
+      if (action.picture) this.host.append(action.picture.canvas);
     }
     const s = this.view.scale;
     if (action.type === "move") {
@@ -1847,10 +1982,10 @@ export class Editor {
     }
     this.clearLive();
     if (action.picture) {
-      const { canvas, room } = action.picture, ctx = this.liveContext(null), f = action.type === "move" ? 1 : action.factor, view = this.pixelView();
-      const [px, py] = action.type === "move" ? [room.x + action.dx, room.y + action.dy] : [box.x + (room.x - box.x) * f, box.y + (room.y - box.y) * f];
-      ctx.drawImage(canvas, px, py, room.w * f, room.h * f);
-      this.liveBox = this.livePart({ x: px * view.scale + view.x, y: py * view.scale + view.y, w: room.w * f * view.scale, h: room.h * f * view.scale }, 4);
+      // An element of its own: the graphics chip moves it, and nothing has to be painted
+      const { canvas, room } = action.picture, f = action.type === "move" ? 1 : action.factor;
+      const [px, py] = action.type === "move" ? [room.x + action.dx, room.y + action.dy] : [box.x + (room.x - box.x) * f, box.y + (room.y - box.y) * f], [left, top] = this.toScreen(px, py);
+      canvas.style.transform = `translate(${left}px, ${top}px) scale(${f})`;
       return;
     }
     for (const item of items) {
@@ -1865,7 +2000,8 @@ export class Editor {
     }
   }
 
-  finishTransform({ type, box, items, moved: wasMoved, dx, dy, factor, x, y }) {
+  finishTransform({ type, box, items, moved: wasMoved, dx, dy, factor, x, y, picture }) {
+    this.putDown(picture);
     this.hidden.clear();
     this.clearLive();
     if (!wasMoved) return this.tap(x, y);
@@ -1891,9 +2027,15 @@ export class Editor {
     return item.text !== undefined ? { ...item, h: Math.max(item.t === "note" ? item.h : 0, textHeight(item)) } : item;
   }
 
+  /** What lies in an area of the world, in the order in which it is drawn. */
+  near(area) {
+    const { doc } = this;
+    return doc.isBoard ? doc.atlas.near(null, area) : doc.pagesIn(area, 40).flatMap((page) => { const o = doc.origin(page.id); return doc.atlas.near(page.id, { ...area, x: area.x - o.x, y: area.y - o.y }); });
+  }
+
   itemAt(x, y) {
     const [wx, wy] = this.toWorld(x, y), reach = 9 / this.view.scale;
-    return [...this.doc.items].reverse().find((item) => {
+    return this.near({ x: wx - reach, y: wy - reach, w: 2 * reach, h: 2 * reach }).reverse().find((item) => {
       const o = this.doc.origin(item.p);
       return hits(item, wx - o.x, wy - o.y, reach);
     });
@@ -1904,7 +2046,7 @@ export class Editor {
     const found = this.itemAt(x, y);
     if (found && (isPart(found) || found.s !== "wire")) return found;
     const [wx, wy] = this.toWorld(x, y);
-    return [...this.doc.items].reverse().find((i) => { if (!isPart(i) || !isBlock(i)) return false; const o = this.doc.origin(i.p); return wx - o.x > i.x && wy - o.y > i.y && wx - o.x < i.x + i.w && wy - o.y < i.y + i.h; }) || found;
+    return this.near({ x: wx - 1, y: wy - 1, w: 2, h: 2 }).reverse().find((i) => { if (!isPart(i) || !isBlock(i)) return false; const o = this.doc.origin(i.p); return wx - o.x > i.x && wy - o.y > i.y && wx - o.x < i.x + i.w && wy - o.y < i.y + i.h; }) || found;
   }
 
   /** The card of a question at a place, if there is one. */
