@@ -303,7 +303,7 @@ export class Editor {
       done?.();
       return;
     }
-    this.goal = { ...target };
+    const goal = (this.goal = { ...target });
     // To a page far away: straight into its neighbourhood, and only the rest of the way is shown
     const way = target.y - this.view.y, far = !this.doc.isBoard && target.scale === this.view.scale && Math.abs(way) > this.height * 3;
     if (far) this.view = { ...target, y: target.y - Math.sign(way) * this.height * 0.9 };
@@ -313,6 +313,7 @@ export class Editor {
     const [ax, ay] = at(from), [bx, by] = at(target);
     const wide = 1 / from.scale, narrow = 1 / target.scale;
     const frame = (now) => {
+      if (this.goal !== goal) return; // somebody has gone somewhere else in the meantime
       const t = clamp((now - start) / ms, 0, 1);
       const eased = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
       const width = wide * (narrow / wide) ** eased;

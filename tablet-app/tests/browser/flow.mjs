@@ -60,10 +60,12 @@ export async function writing_large_lands_small_on_the_page() {
   await word(t, z.x + z.width * 0.86, z.y + z.height * 0.5, 2, 26); await t.wait(900); const next = await shown(); assert.ok(next.x > was.x + was.w * 0.5, `${next.x} ${was.x}`); await word(t, z.x + 200, z.y + z.height * 0.5, 2, 26); assert.equal((await t.state()).items.length, 8);
   // New line: below, at the left again; undo and the tools of the note work
   await t.click("New Line"); await t.wait(350); const line2 = await shown(); assert.ok(line2.y > next.y + 20 && Math.abs(line2.x - was.x) < 3, JSON.stringify([line2, was])); await t.click("Eraser"); assert.equal(await t.page.evaluate(() => npp.workspace.zoom.editor.tool), "eraser"); await t.click("Pen"); await t.click("Undo"); assert.equal((await t.state()).items.length, 7);
+  // Undone was a letter of the line before: the strip goes back there, and whoever goes on at once is not pulled back
+  await t.wait(350); assert.ok(Math.abs((await shown()).y - was.y) < 1, "the strip is at the line that changed"); await t.click("New Line"); await t.wait(300); assert.ok(Math.abs((await shown()).y - line2.y) < 1); await t.click("Undo"); await t.click("New Line"); await t.wait(500); assert.ok(Math.abs((await shown()).y - line2.y) < 1, "it stays where one went");
   // The page keeps the frame in view, a tap moves it, and at the end of the page it goes to the next
   for (let i = 0; i < 34; i++) await t.page.evaluate(() => npp.workspace.zoom.newLine(false)); await t.wait(500); const [page, frame] = await t.page.evaluate(() => { const { zoom, doc, stage } = npp.workspace, f = zoom.frame.getBoundingClientRect(); return [doc.pages.indexOf(zoom.page), [f.top, f.bottom, zoom.root.getBoundingClientRect().top]]; }); assert.equal(page, 1); assert.ok(frame[0] > 40 && frame[1] < frame[2] + 4, String(frame));
   await t.wait(600); const before = await shown(); await t.finger([[700, 300]]); await t.wait(500); assert.notEqual(JSON.stringify(await shown()), JSON.stringify(before)); const h0 = (await t.page.locator(".zoom-strip").boundingBox()).height; const g = await t.page.locator(".zoom-pull").boundingBox(); await t.pen([[640, g.y + 11], [640, g.y - 30], [640, g.y - 60]]); assert.ok((await t.page.locator(".zoom-strip").boundingBox()).height > h0 + 50);
-  await t.click("Close Zoom Writing"); assert.equal(await t.page.locator(".zoom-strip, .zoom-frame").count(), 0); await word(t, 500, 400, 1); assert.equal((await t.state()).items.length, 8); await done(t);
+  await t.click("Close Zoom Writing"); assert.equal(await t.page.locator(".zoom-strip, .zoom-frame").count(), 0); await word(t, 500, 400, 1); assert.equal((await t.state()).items.length, 7); await done(t);
 }
 
 export async function boxes_are_in_saved_pdfs() {

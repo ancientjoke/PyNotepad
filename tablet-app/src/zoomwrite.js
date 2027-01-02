@@ -2,6 +2,7 @@
 // neat on the page. At the shaded end the strip moves on by itself, at the border of the page it
 // goes to the next line. The strip is an editor of its own that looks at the same note from close up.
 
+import { changedItems } from "./atlas.js";
 import { lineOf, RULE, lastWritten } from "./boxes.js";
 import { Editor } from "./editor.js";
 import { clamp, union } from "./geometry.js";
@@ -34,6 +35,7 @@ export class ZoomStrip {
       gesture: (kind) => ws.gestured(this.main, kind),
     });
     this.editor.free = true; // nothing holds its view
+    this.editor.showChange = (before) => this.toChange(before);
     Editor.preferred = this.editor; // Android draws its line here
     this.editor.open(this.main.doc);
     this.stop = this.main.doc.onChange(() => this.wrote());
@@ -174,6 +176,16 @@ export class ZoomStrip {
     const page = this.page, edge = page ? this.doc.origin(page.id).x + page.w - 26 : Infinity, { far } = this;
     this.far = 0;
     if (far > edge - (this.host.clientWidth * 0.12) / this.scale) this.newLine(); else this.look(far + 6, this.line);
+  }
+
+  /** What is undone or comes back: the strip goes to its line, so that one can write there again. */
+  toChange(before) {
+    const { doc, shown } = this, items = changedItems(before.items, doc.items).filter((i) => doc.isBoard || doc.rects.has(i.p));
+    if (!items.length || !shown) return;
+    const b = items.map((i) => doc.worldBounds(i)).reduce((m, n) => union(m, n)), seen = b.x + b.w > shown.x && b.x < shown.x + shown.w;
+    if ((seen && b.y + b.h / 2 > shown.y && b.y + b.h / 2 < shown.y + shown.h) || b.h > shown.h || b.w > shown.w) return; // in view, or more than the strip can show
+    clearTimeout(this.moving);
+    this.look(seen ? shown.x + (this.host.clientWidth * START) / this.scale : Math.max(this.left, b.x - shown.w * 0.3), b.y + b.h);
   }
 
   /** The frame on the page shows what the strip shows; the page moves along if it has to. */

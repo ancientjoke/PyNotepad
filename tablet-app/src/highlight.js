@@ -11,6 +11,9 @@ const SHELL = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')|(\$\{?[\w?!@#*]+\}?)|(\b(?:
 function tokens(code, lang) {
   const out = [], put = (s, kind) => { const last = out[out.length - 1]; if (last && last[1] === kind) last[0] += s; else if (s) out.push([s, kind]); };
   let at = 0;
+  // A piece of a program may begin inside of a comment
+  const inside = lang === "c" && /^(?:(?!\/\*)[^"'])*?\*\//.exec(code)?.[0];
+  if (inside) return [[inside, "note"], ...tokens(code.slice(inside.length), lang)];
   if (lang === "c") for (const m of code.matchAll(C)) {
     put(code.slice(at, m.index));
     const [all, note, text, pre, number, name] = m, call = name && /^\s*\(/.test(code.slice(m.index + all.length));
