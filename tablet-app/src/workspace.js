@@ -32,6 +32,7 @@ import { icon } from "./icons.js";
 import { closeWindow, isOpen, toggleWindow } from "./windows.js";
 import { closeWheel, openWheel, paste, quickMenu } from "./quick.js";
 import { Flow } from "./flow.js";
+import { PageList } from "./pagelist.js";
 import { Pins } from "./pins.js";
 import { Highlights, Marks } from "./lists.js";
 import { MARKS } from "./pieces.js";
@@ -103,6 +104,7 @@ export class Workspace {
     this.options = h("div", { class: "options", role: "toolbar", "aria-label": "Options" });
     this.area = h("div", { class: "panes" });
     this.panel = h("aside", { class: "pages", hidden: true, "aria-label": "Pages" });
+    this.list = new PageList(this, this.panel);
     this.selectionBar = h("div", { class: "selection", hidden: true, role: "toolbar", "aria-label": "Selection" });
     this.examBar = h("div", { class: "exam", hidden: true, role: "toolbar", "aria-label": "Practice" });
     setInterval(() => this.tick(), 1000);
@@ -187,6 +189,7 @@ export class Workspace {
       label: (item) => this.labelOf(pane.editor, item),
       tool: () => { const { tool } = pane.editor; this.panes.forEach((p) => { p.editor.tool = tool; }); if (tool !== "stamp") this.used = [tool, ...(this.used || []).filter((t) => t !== tool)].slice(0, 3); this.zoom?.sync(); },
       gesture: (kind, worked) => this.gestured(pane.editor, kind, worked),
+      left: (place) => this.cameFrom(pane.editor, place),
       box: (item, x, y) => { const b = host.getBoundingClientRect(); this.flow.tapped(item, { x: b.left + x, y: b.top + y }); },
       mark: (x, y) => { pane.editor.landAt({ x, y }); this.marks.put(settings.mark); },
       edge: (x, y, width) => (this.ruler?.editor === pane.editor ? this.ruler.edge(x, y, width) : null),
@@ -308,7 +311,7 @@ export class Workspace {
     this.showPosition();
     this.tryout.read();
     this.openExam();
-    if (!this.panel.hidden) this.showPages();
+    if (!this.panel.hidden) this.list.show();
   }
 
   // Practicing an exam ------------------------------------------------------------------------------
@@ -403,18 +406,13 @@ export class Workspace {
     this.redoButton.disabled = !this.doc.redoStack.length;
     this.showSelection();
     this.showPosition();
-    if (!this.panel.hidden) {
-      clearTimeout(this.pagesTimer);
-      // The list must never offer pages in an order that is no longer true
-      if (this.listed !== this.doc.pages) this.showPages();
-      else this.pagesTimer = setTimeout(() => !this.panel.hidden && this.doc && this.freshPages(), 500);
-    }
+    this.list.changed();
   }
 
   showPosition() {
     const { doc, currentPage, view } = this.editor;
     if (!doc) return;
-    this.markPage();
+    this.list.mark();
     const zoom = `${Math.round(view.scale * 100) || 1}%`;
     let page = "";
     if (!doc.isBoard) {
@@ -428,11 +426,19 @@ export class Workspace {
         this.position.zoom = button("", (e) => this.zoomMenu(e.currentTarget), { class: "label", title: "Zoom" });
         this.position.page = page ? button("", async () => { const n = Number(await askText(`Page (1 to ${this.doc.pages.length})`, "", { inputMode: "numeric" })); if (n >= 1) this.editor.goToPage(n - 1); }, { class: "page-number", title: "Go to page" }) : null;
         this.position.pdf = iconButton("sidepdf", "PDF on the Left", () => this.toggleSide());
+        this.position.came = button("", () => this.goBack(), { class: "came", hidden: true });
         this.position.side = undefined;
-        this.position.replaceChildren(...[this.position.pdf, h("i", { class: "bar-line" }), this.position.page, page && h("i", { class: "bar-line" }), iconButton("minus", "Smaller", step(1 / 1.25)), this.position.zoom, iconButton("plus", "Larger", step(1.25))].filter(Boolean));
+        this.position.replaceChildren(...[this.position.pdf, h("i", { class: "bar-line" }), this.position.page, this.position.came, h("i", { class: "bar-line" }), iconButton("minus", "Smaller", step(1 / 1.25)), this.position.zoom, iconButton("plus", "Larger", step(1.25))].filter(Boolean));
       }
       this.position.zoom.textContent = zoom;
       if (page) this.position.page.textContent = page;
+    }
+    const { came } = this, back = came && came.doc === doc ? (doc.isBoard ? "Back" : `\u21a9 ${doc.pages.findIndex((p) => p.id === came.page) + 1}`) : "";
+    if (this.position.came.textContent !== back) {
+      this.position.came.textContent = back;
+      this.position.came.hidden = !back;
+      this.position.came.setAttribute("aria-label", doc.isBoard ? "Back to Where You Were" : `Back to Page ${back.slice(2)}`);
+      this.arrangeSoon();
     }
     const side = this.panes.some((p) => p.side);
     if (this.position.side !== side) {
@@ -440,6 +446,26 @@ export class Workspace {
       this.position.pdf.classList.toggle("on", side);
       this.position.pdf.setAttribute("aria-pressed", String(side));
     }
+  }
+
+  /** One went far away, such as to a hit of the search: one tap leads back, and another one there again. */
+  cameFrom(editor, place) {
+    if (editor !== this.editor || this.panes.find((p) => p.editor === editor)?.side) return;
+    this.came = { doc: editor.doc, ...place };
+    clearTimeout(this.cameAway);
+    this.cameAway = setTimeout(() => { this.came = null; if (this.doc) this.showPosition(); }, 10 * 60e3);
+    this.showPosition();
+  }
+
+  goBack() {
+    const { came, editor } = this;
+    if (!came || came.doc !== this.doc) return;
+    // Pages may have come or gone in the meantime, so the place counts from the page
+    const i = this.doc.pages.findIndex((p) => p.id === came.page), here = editor.spot();
+    if (!this.doc.isBoard && i < 0) { this.came = null; return this.showPosition(); }
+    editor.glide(editor.viewAt(came), 320);
+    this.came = { doc: this.doc, ...here };
+    this.showPosition();
   }
 
   // Overview of a whiteboard ------------------------------------------------------------------------
@@ -534,7 +560,7 @@ export class Workspace {
     if (key === this.railKey && this.railItems === doc.items) return;
     [this.railKey, this.railItems] = [key, doc.items];
     this.rail.replaceChildren(iconButton("plus", "Add Bookmark", () => this.addSpot()), h("div", { class: "spots" }, spots.map((spot) => {
-      const canvas = h("canvas", { width: 124, height: 92 }), element = button(canvas, () => (doc.isBoard ? editor.glide(editor.viewFor(spot, 10, 4), 360) : editor.goToPage(spot.index)), {
+      const canvas = h("canvas", { width: 124, height: 92 }), element = button(canvas, () => (doc.isBoard ? editor.leap(editor.viewFor(spot, 10, 4), 360) : editor.goToPage(spot.index)), {
         "aria-label": spot.name || `Page ${spot.index + 1}`, title: spot.name || `Page ${spot.index + 1}`,
         oncontextmenu: (e) => { e.preventDefault(); menu(element, [
           doc.isBoard && { icon: "pen", label: "Rename...", action: async () => { const name = await askText("Name", spot.name || ""); if (name) this.setSpots(doc.spots.map((o) => (o === spot ? { ...o, name } : o))); } },
@@ -699,7 +725,7 @@ export class Workspace {
   }
 
   morePens(anchor) {
-    popover(anchor, (close) => Object.entries(PENS).map(([k, label]) => button([this.sample({ ...settings.pen, k, w: 3.2 }, 110), h("span", { class: "text" }, label)], () => { close(); settings.pen = { ...settings.pen, k }; }, { class: settings.pen.k === k ? "entry on" : "entry", "aria-label": label })));
+    popover(anchor, (close) => Object.entries(PENS).map(([k, label]) => button([this.sample({ ...settings.pen, k, w: 3.2 }, 110), h("span", { class: "text" }, label)], () => { close(); this.takePen(k); }, { class: settings.pen.k === k ? "entry on" : "entry", "aria-label": label })));
   }
 
   /** How a color of the pen looks on the paper. */
@@ -1394,6 +1420,14 @@ export class Workspace {
     }
   }
 
+  /** Each kind of pen keeps how thick it was; the color is the same for all. */
+  takePen(k) {
+    const { pen } = settings;
+    if (k === pen.k) return;
+    settings.penWidths = { ...settings.penWidths, [pen.k]: pen.w };
+    settings.pen = { ...pen, k, w: settings.penWidths[k] ?? pen.w };
+  }
+
   /** Rename, or jump to what was used lately. */
   async titleMenu(anchor) {
     const own = new Set(this.panes.map((p) => p.editor.doc.meta.id)), recent = (await store.docs()).filter((d) => !d.deleted && !d.exam && !own.has(d.id)).sort((a, b) => b.modified - a.modified).slice(0, 6);
@@ -1426,7 +1460,7 @@ export class Workspace {
     const build = {
       wire: () => this.partsBar(null),
       stamp: () => this.partsBar(this.editor.stamp),
-      pen: () => [iconButton("penset", "Saved Pens", (e) => this.savedPens(e.currentTarget)), segments(Object.entries(PENS).filter(([k], i) => i < 4 || k === settings.pen.k).map(([k, label]) => [k, label.split(" ")[0]]), settings.pen.k, (k) => set("pen", { k })),
+      pen: () => [iconButton("penset", "Saved Pens", (e) => this.savedPens(e.currentTarget)), segments(Object.entries(PENS).filter(([k], i) => i < 4 || k === settings.pen.k).map(([k, label]) => [k, label.split(" ")[0]]), settings.pen.k, (k) => this.takePen(k)),
         iconButton("down", "More Pens", (e) => this.morePens(e.currentTarget)), iconButton("sliders", "Pen Options", (e) => this.penOptions(e.currentTarget)), line(), widths("pen", [1, 2, 3.5, 6]), line(), colors("pen", INK)],
       marker: () => [widths("marker", [8, 16, 26]), line(), colors("marker", MARKERS), line(), toggle("Straight", settings.marker.straight, () => set("marker", { straight: !settings.marker.straight })), toggle("Round Tip", settings.marker.tip === "round", () => set("marker", { tip: settings.marker.tip === "round" ? "flat" : "round" }))],
       eraser: () => [segments([["stroke", "Whole Strokes"], ["part", "Precise"]], settings.eraser.mode, (mode) => set("eraser", { mode })), line(),
@@ -1727,6 +1761,7 @@ export class Workspace {
     menu(anchor, [
       { icon: "import", label: "Save as PDF...", action: () => this.exportPdf("save") },
       { icon: "pdf", label: "Share as PDF...", action: () => this.exportPdf("share") },
+      !this.doc.isBoard && this.doc.pages.length > 1 && { icon: "pages", label: "Some Pages as PDF...", action: () => { if (this.panel.hidden) this.togglePages(); this.list.choose(new Set([this.doc.pages[this.editor.currentPage].id])); } },
       { icon: "image", label: this.doc.isBoard ? "Share as Picture..." : "Share This Page as Picture...", action: () => this.exportPicture() },
       canRecognize() && { icon: "text", label: "Share as Text...", action: () => this.exportText() },
     ]);
@@ -1781,16 +1816,19 @@ export class Workspace {
     }
   }
 
-  async exportPdf(how) {
+  /** As a PDF: everything, or only the `pages` with these ids. */
+  async exportPdf(how, pages = null) {
     const { doc } = this;
     this.editor.finishText();
     toast("Preparing the PDF...");
     try {
       await this.app.loadLinks(doc);
       // What is folded away is there in the PDF
-      const open = allFolds(doc, true), whole = open.items === doc.items ? doc : new Doc(doc.meta, { ...doc.content, items: open.items, pages: open.pages });
+      const open = allFolds(doc, true), some = pages && new Set(pages), part = (list, of) => (some ? list.filter((one) => some.has(of(one))) : list);
+      const whole = open.items === doc.items && !some ? doc : new Doc(doc.meta, { ...doc.content, items: part(open.items, (i) => i.p), pages: part(open.pages, (p) => p.id) });
       const bytes = await toPdf(whole, (id) => this.app.linked(id), (n, all) => all > 20 && n % 10 === 0 && toast(`Page ${n} of ${all}...`));
-      await this.app.deliver(`${doc.meta.title}.pdf`, "application/pdf", bytes, how);
+      const numbers = pages?.map((id) => doc.pages.findIndex((p) => p.id === id) + 1), which = !pages ? "" : numbers.length === 1 ? `, page ${numbers[0]}` : `, pages ${numbers[0]} to ${numbers.at(-1)}`;
+      await this.app.deliver(`${doc.meta.title}${which}.pdf`, "application/pdf", bytes, how);
     } catch (error) {
       this.app.failed("The PDF could not be made", error);
     }
@@ -1840,7 +1878,7 @@ export class Workspace {
     const { doc, editor } = this;
     if (!box) return editor.goToPage(doc.pages.findIndex((p) => p.id === page));
     const o = doc.origin(page), target = grow({ x: box.x + o.x, y: box.y + o.y, w: box.w, h: box.h }, 40);
-    editor.glide(editor.viewFor(target, 30, Math.max(1.5, editor.view.scale)), 320, () => editor.flash(target));
+    editor.leap(editor.viewFor(target, 30, Math.max(1.5, editor.view.scale)), 320, () => editor.flash(target));
   }
 
   // A PDF on the left ------------------------------------------------------------------------------
@@ -2012,92 +2050,11 @@ export class Workspace {
 
   togglePages() {
     this.panel.hidden = !this.panel.hidden;
-    if (!this.panel.hidden) this.showPages();
+    if (!this.panel.hidden) this.list.show();
     this.measured = {};
     this.editor.resize();
     if (!this.doc.isBoard) this.editor.glide(this.editor.zoomedOut(), 180);
     this.showTools();
-  }
-
-  showPages() {
-    const { doc, editor } = this;
-    if (doc.isBoard) {
-      this.panel.hidden = true;
-      return;
-    }
-    const scroll = this.panel.scrollTop;
-    this.listedItems = doc.items;
-    if (this.contentsOf !== doc) { this.contentsOf = doc; this.contents = []; this.readContents(doc); }
-    this.listed = doc.pages;
-    this.seen?.disconnect();
-    this.seen = new IntersectionObserver((entries) => entries.filter((e) => e.isIntersecting).forEach((e) => { this.seen.unobserve(e.target); this.paintSmall(doc, e.target); }), { root: this.panel, rootMargin: "300px" });
-    const jump = (label, index, depth = 0) => button(label, () => editor.goToPage(index), { class: "entry jump", style: { paddingLeft: `${10 + depth * 12}px` } });
-    const marks = doc.pages.flatMap((p, i) => (doc.marks.includes(p.id) ? [jump(`\u2605 Page ${i + 1}`, i)] : []));
-    const contents = this.contents.flatMap(({ title, page, depth }) => { const i = doc.pages.findIndex((p) => p.pdf?.page === page); return i < 0 ? [] : [jump(title, i, depth)]; });
-    const top = [marks.length > 0 && h("details", { open: true }, h("summary", {}, "Bookmarks"), marks), contents.length > 0 && h("details", { open: true }, h("summary", {}, "Contents"), contents)].filter(Boolean);
-    this.panel.classList.toggle("wide", contents.length > 0);
-    this.panel.replaceChildren(...top, ...doc.pages.map((page, i) => {
-      const canvas = h("canvas", { width: 260, height: Math.round((260 * page.h) / page.w) });
-      canvas.page = page;
-      const element = h("div", { class: i === editor.currentPage ? "small on" : "small", oncontextmenu: (e) => { e.preventDefault(); this.pageMenu(element, page, i); } },
-        button(canvas, () => editor.goToPage(i), { "aria-label": `Page ${i + 1}` }), h("span", {}, doc.marks.includes(page.id) && h("b", {}, "\u2605 "), String(i + 1)),
-        iconButton("more", `Page ${i + 1} options`, (e) => this.pageMenu(e.currentTarget, page, i)));
-      this.seen.observe(canvas);
-      return element;
-    }), button("Add Page", () => { doc.addPage(null); editor.goToPage(doc.pages.length - 1); }, { class: "chip" }));
-    this.panel.scrollTop = scroll;
-    this.rows = [...this.panel.querySelectorAll(".small")];
-    this.marked = editor.currentPage;
-  }
-
-  /** The page in view is marked in the list, and the list follows. */
-  markPage() {
-    const at = this.editor.currentPage, { rows } = this;
-    if (this.panel.hidden || !rows || this.marked === at || this.listed !== this.doc.pages) return;
-    rows[this.marked]?.classList.remove("on");
-    this.marked = at;
-    rows[at]?.classList.add("on");
-    rows[at]?.scrollIntoView({ block: "nearest" });
-  }
-
-  /** After writing, only the small pictures of the pages that changed are painted again, and only if they can be seen. */
-  freshPages() {
-    const { doc } = this, before = this.listedItems;
-    if (this.listed !== doc.pages || !before) return this.showPages();
-    const changed = new Set(changedItems(before, doc.items).map((i) => i.p));
-    this.listedItems = doc.items;
-    for (const canvas of this.panel.querySelectorAll("canvas")) if (changed.has(canvas.page?.id)) { this.seen.unobserve(canvas); this.seen.observe(canvas); }
-  }
-
-  async readContents(doc) {
-    const file = doc.pages.find((p) => p.pdf)?.pdf.file;
-    if (!file) return;
-    const contents = await pdfContents(file).catch(() => []);
-    if (this.contentsOf !== doc || !contents.length) return;
-    this.contents = contents;
-    if (!this.panel.hidden && this.doc === doc) this.showPages();
-  }
-
-  async paintSmall(doc, canvas) {
-    const { page } = canvas, scale = canvas.width / page.w, ctx = canvas.getContext("2d");
-    if (page.pdf) await previewPdf(page.pdf, canvas.width, () => canvas.isConnected, settings.darkPages && Boolean(settings.darkPdf || page.pdf.night));
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawPage(ctx, doc, page, { pixels: scale, dark: settings.darkPages });
-  }
-
-  pageMenu(anchor, page, index) {
-    const { doc, editor } = this, marked = doc.marks.includes(page.id);
-    menu(anchor, [
-      { icon: "star", label: marked ? "Remove Bookmark" : "Bookmark", action: () => { this.setMarks(marked ? doc.marks.filter((m) => m !== page.id) : [...doc.marks, page.id]); this.showPages(); } },
-      { icon: "plus", label: "Add Page Below", action: () => doc.addPage(page.id) },
-      { icon: "all", label: "Duplicate Page", action: () => doc.copyPage(page.id) },
-      { icon: "board", label: "Put on a Whiteboard...", action: async () => this.app.sendToBoard(await cutOut(doc, page, null, { source: doc.meta.id })) },
-      { label: "Move Up", disabled: index === 0, action: () => doc.movePage(page.id, -1) },
-      { label: "Move Down", disabled: index === doc.pages.length - 1, action: () => doc.movePage(page.id, 1) },
-      !page.pdf && { icon: "turn", label: page.w > page.h ? "Upright" : "Landscape", action: () => doc.turnPage(page.id) },
-      !page.pdf && { icon: "notebook", label: "Paper...", action: () => menu(anchor, Object.entries(PAPERS).map(([key, label]) => ({ label, checked: page.paper === key, action: () => doc.setPaper(page.id, key) }))) },
-      "-", { icon: "trash", label: "Delete Page", danger: true, disabled: doc.pages.length < 2, action: () => { doc.removePage(page.id); toast("Page deleted.", { label: "Undo", action: () => doc.undo() }); } },
-    ]);
   }
 
   // Keyboard, for tablets with one -----------------------------------------------------------------------

@@ -652,6 +652,13 @@ textarea:not(.text-editor) { width: 100%; padding: 10px 14px; border: 1px solid 
 .small canvas { width: 100%; background: #fff; display: block; }
 .small.on > button:first-child { box-shadow: 0 0 0 3px var(--accent); }
 .small span { padding-left: 6px; color: var(--soft); }
+.pages-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; position: sticky; top: -10px; z-index: 2; margin: -10px -10px 0; padding: 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.pages-head b { flex: 1; font-size: 13px; color: var(--soft); white-space: nowrap; } .pages-head .chip { min-height: 30px; padding: 0 9px; font-size: 13px; }
+.pages-do { display: flex; justify-content: space-between; flex: 1 0 100%; }
+.small.chosen > button:first-child { box-shadow: 0 0 0 3px var(--accent); } .choosing .small:not(.chosen) canvas { opacity: .55; } .choosing .small.on:not(.chosen) > button:first-child { box-shadow: var(--shadow); }
+.small .grip { padding: 7px 10px; margin: -2px 0; cursor: grab; touch-action: none; } .small .grip svg { width: 20px; height: 20px; display: block; } .small.moving { opacity: .45; }
+.drop-line { position: absolute; left: 10px; right: 10px; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 3; }
+.came { color: var(--accent); font-variant-numeric: tabular-nums; }
 
 .versions {
   position: absolute; left: 0; top: 0; display: flex; align-items: center; background: var(--panel); border-radius: var(--r); box-shadow: var(--shadow); padding: 2px; touch-action: manipulation;

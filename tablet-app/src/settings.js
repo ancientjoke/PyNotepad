@@ -60,6 +60,7 @@ const DEFAULTS = {
   preview: true, // show what was recognised above the writing
   covers: true, // notebooks have colored covers in the library
   pen: { k: "fountain", c: "#1e1e1e", w: 2, o: 1, s: 1 }, // o: opacity, s: how much pressure matters
+  penWidths: {}, // how thick each kind of pen was the last time
   marker: { c: "#ffe600", w: 16, straight: false, tip: "flat" },
   shape: { s: "line", c: "#1e1e1e", w: 2, fill: false, d: false },
   text: { c: "#1e1e1e", size: 16, b: false },

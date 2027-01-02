@@ -209,24 +209,45 @@ export class Doc {
   }
 
   copyPage(id) {
-    const index = this.pages.findIndex((p) => p.id === id), copy = { ...this.pages[index], id: uid() };
-    const items = cloned(this.itemsOn(id), { p: copy.id });
-    this.texts = { ...this.texts, [copy.id]: this.texts[id] };
-    this.apply({ pages: [...this.pages.slice(0, index + 1), copy, ...this.pages.slice(index + 1)], items: [...this.items, ...items] });
+    return this.copyPages([id])[0];
+  }
+
+  /** Copies come right after the last of these pages. Returns their ids. */
+  copyPages(ids) {
+    const old = this.pages.filter((p) => ids.includes(p.id)), fresh = old.map((p) => ({ ...p, id: uid() })), at = this.pages.indexOf(old.at(-1)) + 1;
+    if (!old.length) return [];
+    const items = old.flatMap((p, i) => cloned(this.itemsOn(p.id), { p: fresh[i].id }));
+    this.texts = { ...this.texts, ...Object.fromEntries(old.map((p, i) => [fresh[i].id, this.texts[p.id]])) };
+    this.apply({ pages: [...this.pages.slice(0, at), ...fresh, ...this.pages.slice(at)], items: [...this.items, ...items] });
+    return fresh.map((p) => p.id);
   }
 
   removePage(id) {
-    if (this.pages.length < 2) return false;
-    this.apply({ pages: this.pages.filter((p) => p.id !== id), items: this.items.filter((item) => item.p !== id) });
+    return this.removePages([id]);
+  }
+
+  /** One page always stays. */
+  removePages(ids) {
+    const gone = new Set(ids), pages = this.pages.filter((p) => !gone.has(p.id));
+    if (!pages.length || pages.length === this.pages.length) return false;
+    this.apply({ pages, items: this.items.filter((item) => !gone.has(item.p)) });
     return true;
   }
 
   movePage(id, step) {
-    const pages = this.pages.slice();
-    const from = pages.findIndex((p) => p.id === id), to = from + step;
-    if (from < 0 || to < 0 || to >= pages.length) return;
-    pages.splice(to, 0, ...pages.splice(from, 1));
-    this.apply({ pages });
+    const from = this.pages.findIndex((p) => p.id === id), to = from + step;
+    if (from < 0 || to < 0 || to >= this.pages.length) return;
+    this.movePages([id], this.pages[step > 0 ? to + 1 : to]?.id ?? null);
+  }
+
+  /** Pages go together to another place: before the page with this id, or to the end. */
+  movePages(ids, before) {
+    const going = this.pages.filter((p) => ids.includes(p.id)), rest = this.pages.filter((p) => !ids.includes(p.id));
+    // If the place itself belongs to them, the next page that stays counts
+    let next = before === null ? null : this.pages.findIndex((p) => p.id === before);
+    while (next !== null && next < this.pages.length && ids.includes(this.pages[next].id)) next++;
+    const at = next === null || next >= this.pages.length ? rest.length : rest.indexOf(this.pages[next]), pages = [...rest.slice(0, at), ...going, ...rest.slice(at)];
+    if (pages.some((p, i) => p !== this.pages[i])) this.apply({ pages });
   }
 
   /** Upright or lying. PDF pages stay as they are. */

@@ -55,6 +55,14 @@ function wordsOf(strokes, H) {
   });
 }
 
+/** The word that the stroke with this id belongs to, out of the strokes around it. What is no handwriting stays alone. */
+export function wordWith(strokes, id) {
+  const boxes = strokes.map(boxOf), heights = boxes.filter((b) => b.h > 3).map((b) => b.h), alone = strokes.filter((s) => s.id === id);
+  if (strokes.length < 2 || !heights.length) return alone;
+  const H = Math.max(5, at(heights, 0.55)), ink = strokes.filter((s, i) => boxes[i].h < 4 * H && boxes[i].w < 16 * H);
+  return wordsOf(ink, H).find((w) => w.list.some((e) => e.s.id === id))?.list.map((e) => e.s) || alone;
+}
+
 /** What makes a word as large as the others. Numbers and capitals alone are as high as a "d", not as an "a". */
 const towards = ({ size, even }, T) => { const [low, high] = [T / size, (1.42 * T) / size]; return even && Math.abs(Math.log(high)) < Math.abs(Math.log(low)) ? high : low; };
 

@@ -2,7 +2,7 @@
 
 import { clamp, contains, distance, encloses, grow, intersects, Loop, segmentDistance, uid, union } from "./geometry.js";
 import {
-  boundsOf, CALM, paintedBounds, centerPath, connections, eraseFrom, hits, isStroke, moved, opacityOf, penPath, pointsOf, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
+  boundsOf, CALM, connections, eraseFrom, hits, isStroke, linesOfWriting, moved, opacityOf, paintedBounds, penPath, recognizeShape, scaled, scribbledOver, straightened, StrokeBuilder,
 } from "./ink.js";
 import { grown } from "./boxes.js";
 import { connect, dots, follow, inline, isPart, isWire, jointNear, guides, isBlock, lined, nextName, nextTo, route, segmentAt, sidesOf, slid, tidy, twoPins, wireOf, within } from "./circuit.js";
@@ -14,6 +14,7 @@ import { adopt, cloned, framesOf, membersOf } from "./versions.js";
 import { background, BLACK, drawItem, drawTitles, HEADER, inkOf, onImage, OPEN, onRules, planOf, planSteps, shown, spacing, textHeight, TICKED, toggleBox } from "./render.js";
 import { settings } from "./settings.js";
 import { Sheet } from "./sheet.js";
+import { wordWith } from "./tidy.js";
 
 const PALM_PAUSE = 500; // ms after the pen in which touches are ignored
 const HOLD_MS = 600;
@@ -44,6 +45,12 @@ function samplesOf(item) {
   } else { const b = boundsOf(item); list = Float32Array.from([0.1, 0.5, 0.9].flatMap((u) => [0.1, 0.5, 0.9].flatMap((v) => [b.x + b.w * u, b.y + b.h * v]))); }
   samples.set(item, list);
   return list;
+}
+
+/** The box of a pen line without its width. */
+function core(item) {
+  const b = boundsOf(item), r = item.w * (item.k === "brush" ? 1.3 : 0.8) + 1;
+  return { x: b.x + r, y: b.y + r, w: Math.max(0, b.w - 2 * r), h: Math.max(0, b.h - 2 * r) };
 }
 
 export class Editor {
@@ -330,8 +337,27 @@ export class Editor {
   }
 
   goToPage(index) {
-    const page = this.doc.pages[clamp(index, 0, this.doc.pages.length - 1)];
-    if (page) this.glide(this.limited({ ...this.view, y: this.top - this.doc.rects.get(page.id).y * this.view.scale }));
+    const page = this.doc.pages[clamp(index, 0, this.doc.pages.length - 1)], view = page && this.limited({ ...this.view, y: this.top - this.doc.rects.get(page.id).y * this.view.scale });
+    // Turning pages one by one is no journey from which one wants to come back
+    if (page) { if (Math.abs(index - this.currentPage) > 1) this.leap(view); else this.glide(view); }
+  }
+
+  /** The place one is at: the view, and for notebooks the page with the distance from its top. */
+  spot() {
+    const view = { ...(this.goal || this.view) }, page = this.doc.pages[this.currentPage];
+    return { view, page: page?.id ?? null, down: page ? (this.top - view.y) / view.scale - this.doc.rects.get(page.id).y : 0 };
+  }
+
+  viewAt({ view, page, down }) {
+    const rect = page && this.doc.rects.get(page);
+    return rect ? this.limited({ ...view, y: this.top - (rect.y + down) * view.scale }) : view;
+  }
+
+  /** Go to another place. If that is far away, this one is remembered, so that one tap leads back. */
+  leap(view, ms = 280, done) {
+    const from = this.spot(), middle = (v) => [(this.width / 2 - v.x) / v.scale, (this.height / 2 - v.y) / v.scale], [[ax, ay], [bx, by]] = [middle(from.view), middle(view)];
+    if (Math.abs(ax - bx) * view.scale > this.width || Math.abs(ay - by) * view.scale > this.height * 1.1) this.events.left?.(from);
+    this.glide(view, ms, done);
   }
 
   get currentPage() {
@@ -461,8 +487,21 @@ export class Editor {
     if (info.painted === this) this.drawOverlay();
     else if (info.covers) this.repaint(this.doc.items.filter((i) => info.covers.includes(i.id)).map((i) => this.doc.worldBounds(i)));
     else this.repaintChanges();
+    const before = this.known;
     this.known = { items: this.doc.items, pages: this.doc.pages };
     this.events.change?.(info);
+    if (info.history) this.showChange(before);
+  }
+
+  /** What is undone or comes back should be seen: if it happens elsewhere, the page moves there. */
+  showChange(before) {
+    const { doc } = this, items = changedItems(before.items, doc.items).filter((i) => doc.isBoard || doc.rects.has(i.p));
+    if (!items.length || !this.width) return;
+    const box = items.reduce((b, i) => union(b, doc.worldBounds(i)), null), { scale } = this.view, seen = { x: -this.view.x / scale, y: (this.top - 14 - this.view.y) / scale, w: this.width / scale, h: (this.height - this.top + 14) / scale };
+    if (intersects({ ...box, w: Math.max(1, box.w), h: Math.max(1, box.h) }, seen)) return;
+    // Large changes are shown from their beginning
+    const x = this.width / 2 - (box.x + box.w / 2) * scale, y = box.h * scale < this.height * 0.7 ? this.top + (this.height - this.top) / 2 - (box.y + box.h / 2) * scale : this.top + 20 - box.y * scale;
+    this.leap(this.limited({ scale, x: doc.isBoard ? x : this.view.x, y }), 220);
   }
 
   /** What was recognised, right above the line that is being written. */
@@ -1745,6 +1784,20 @@ export class Editor {
     this.erased(left);
   }
 
+  /** The dots of a letter, which go with it: small, at its upper half, and closer to it than to anything else. */
+  dotsOf(item) {
+    const line = core(item), small = (b) => Math.max(b.w, b.h) < 3.4, tall = Math.min(line.h, 24);
+    if (small(line) || line.h > 90) return [];
+    const near = this.writingAround(item, 10, tall), from = (stroke, x, y) => { const pts = samplesOf(stroke); let best = Infinity; for (let i = 0; i < pts.length; i += 2) best = Math.min(best, distance(pts[i], pts[i + 1], x, y)); return best; };
+    return near.filter((dot) => {
+      if (dot === item) return false;
+      const b = core(dot), x = b.x + b.w / 2, y = b.y + b.h / 2;
+      if (!small(b) || x < line.x - 1.5 || x > line.x + line.w + 1.5 || y > line.y + line.h * 0.35) return false;
+      const own = from(item, x, y);
+      return own < Math.max(6, tall) && !near.some((o) => o !== item && o !== dot && !small(core(o)) && from(o, x, y) < own);
+    });
+  }
+
   /** `left`: what remains of each thing that was touched, item -> pieces. */
   eraseAt(x, y, left) {
     const place = this.place(x, y);
@@ -1757,7 +1810,7 @@ export class Editor {
     for (const item of near) {
       const erasable = (markers ? item.t === "marker" : action.covers ? item.t === "tape" : isStroke(item) || item.t === "shape" || (item.t === "fig" && (item.own || !figure(item.fig)?.flat))) && !item.lock && (item.p || null) === place.page;
       if (!erasable) continue;
-      if (mode !== "part" || item.t === "tape") { if (hits(item, place.x, place.y, radius)) left.set(item, []); continue; }
+      if (mode !== "part" || item.t === "tape") { if (hits(item, place.x, place.y, radius)) { left.set(item, []); if (item.t === "pen") for (const dot of this.dotsOf(item)) left.set(dot, []); } continue; }
       let cut = false;
       const pieces = (left.get(item) || [item]).flatMap((piece) => { const rest = eraseFrom(piece, place.x, place.y, radius); cut ||= Boolean(rest); return rest || piece; });
       if (cut) left.set(item, pieces);
@@ -2027,6 +2080,25 @@ export class Editor {
     return item.text !== undefined ? { ...item, h: Math.max(item.t === "note" ? item.h : 0, textHeight(item)) } : item;
   }
 
+  /** Handwriting beside a line on the same page. */
+  writingAround(item, wide, high) {
+    const b = boundsOf(item);
+    return this.doc.atlas.near(item.p, { x: b.x - wide, y: b.y - high, w: b.w + 2 * wide, h: b.h + 2 * high }).filter((i) => i.t === "pen" && !i.lock && !i.link);
+  }
+
+  /** The word a letter belongs to. */
+  wordOf(item) {
+    return item.t === "pen" && !item.link && !item.lock ? wordWith(this.writingAround(item, 320, 60), item.id).map((i) => i.id) : [item.id];
+  }
+
+  /** What a tap of the lasso takes: the whole word, with another tap the whole line, and then only this stroke. */
+  wordOrLine(item) {
+    const word = this.wordOf(item), is = (ids) => ids.length === this.selection.size && ids.every((id) => this.selection.has(id));
+    if (item.t !== "pen" || item.lock || !this.selection.has(item.id)) return word;
+    const line = (linesOfWriting(this.writingAround(item, 1400, 60)).find((l) => l.some((i) => i.id === item.id)) || [item]).map((i) => i.id);
+    return is(word) && line.length > word.length ? line : is(line) || (is(word) && word.length > 1) ? [item.id] : word;
+  }
+
   /** What lies in an area of the world, in the order in which it is drawn. */
   near(area) {
     const { doc } = this;
@@ -2082,12 +2154,13 @@ export class Editor {
       }
       if (again) return this.events.openCard?.(item, this.cardBox(item));
     }
-    if (again && item?.t === "pen" && this.events.convert?.(item)) return;
+    if (again && item?.t === "pen" && this.tool !== "lasso" && this.events.convert?.(item)) return;
     if (item?.text !== undefined && (again || this.tool === "text" || this.tool === "note")) return this.editText(item);
     if (this.tool === "lasso" && this.adding) {
       // Tapping takes one more, or puts it back
-      if (item) this.select(this.selection.has(item.id) ? [...this.selection].filter((i) => i !== item.id) : [...this.selection, item.id]);
-    } else if (this.tool === "lasso" || ["pdf", "image", "clip", "plot"].includes(item?.t)) this.select(item ? [item.id] : []);
+      if (item) { const word = this.wordOf(item); this.select(this.selection.has(item.id) ? [...this.selection].filter((i) => !word.includes(i)) : [...this.selection, ...word]); }
+    } else if (this.tool === "lasso") this.select(item ? this.wordOrLine(item) : []);
+    else if (["pdf", "image", "clip", "plot"].includes(item?.t)) this.select([item.id]);
     else if (this.selection.size) this.select([]);
     if (!item && again) {
       this.tapped = null; // a third touch begins anew
