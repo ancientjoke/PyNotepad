@@ -101,7 +101,7 @@ export function lineOf(line, size = 17, draw = null) {
   if (own) return own;
   if (line.tex) return h("div", { class: line.framed ? "tex-line framed" : "tex-line" }, formula(line.tex, { size: line.framed ? size * 1.08 : size }));
   if (line.code !== undefined) return codeOf(line);
-  if (line.table) return h("div", { class: "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
+  if (line.table) return h("div", { class: line.table[0].length > 6 ? "table-box many" : "table-box" }, h("table", { class: "notes" }, line.table.map((row, i) => h("tr", {}, row.map((cell) => h(i || line.plain ? "td" : "th", {}, rich(cell, size - 1)))))));
   if (line.list) return h(line.numbered ? "ol" : "ul", { style: STYLES[line.numbered] ? { listStyleType: STYLES[line.numbered] } : {} }, line.list.map((l) => h("li", {}, typeof l === "string" ? rich(l, size) : inner([l].flat()))));
   if (line.head) return h("h4", {}, rich(line.head, size));
   if (line.box) return h("div", { class: `box ${line.box}` }, titleOf(line) && h("b", { class: "box-title" }, rich(titleOf(line), size - 2)), inner(line.lines), line.work && [h("b", { class: "box-title" }, line.why ? "Full working" : "Solution"), ...inner(line.work)], line.why && [h("b", { class: "box-title" }, "Explained"), ...inner(line.why)]);

@@ -112,11 +112,12 @@ function thinned(pts, most = 5) {
  */
 export function penPath(samples, width, path = new Path2D(), kind = undefined, pieces = false) {
   if (kind === "dash") {
-    for (const piece of dashes(samples, width)) penPath(piece, width, path, "liner");
+    for (const piece of dashes(samples, width)) penPath(piece, width, path, "liner", pieces);
     return path;
   }
   if (!samples.length) return path;
-  const kept = thinned(samples, pieces ? 1 : 5), bent = kept > 2 && curved(kept), pts = bent ? dense(room.slice(0, kept * 3)) : room, n = bent ? pts.length / STEP : kept;
+  // The flat nib is as wide as its direction says, and that depends on the points next to each other: it keeps all
+  const kept = thinned(samples, pieces || kind === "quill" ? 1 : 5), bent = kept > 2 && curved(kept), pts = bent ? dense(room.slice(0, kept * 3)) : room, n = bent ? pts.length / STEP : kept;
   if (n === 1) {
     path.arc(pts[0], pts[1], radiusAt(width, pts[2], kind), 0, Math.PI * 2);
     return path;

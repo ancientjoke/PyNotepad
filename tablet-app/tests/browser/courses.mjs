@@ -363,7 +363,7 @@ export async function math1052_questions_with_full_solutions() {
 export async function csse2310_c_from_the_beginning() {
   const t = await open();
   await course(t, "CSSE2310"); await t.page.waitForSelector(".deep");
-  assert.equal(await t.page.locator(".deep .chapter-row").count(), 50); assert.deepEqual(await t.page.locator(".deep h4").allTextContents(), ["C from the beginning: weeks 1 to 4", "The system behind the program: weeks 5 to 13", "The exam", "Programs built step by step: the coding process"]);
+  assert.equal(await t.page.locator(".deep .chapter-row").count(), 62); assert.deepEqual(await t.page.locator(".deep h4").allTextContents(), ["C from the beginning: weeks 1 to 4", "The system behind the program: weeks 5 to 13", "The exam", "Programs built step by step: the coding process", "C from the inside: how it works, and how to build with it"]);
   // Each week has its chapters
   await topic(t, "Week 2"); await t.page.waitForSelector(".week .chapter-row"); const names = await t.page.locator(".week .chapter-row").allTextContents(); assert.ok(names.filter((n) => /^\d+[A-Z]/.test(n) && !/Essential|Helpful|In passing|Outdated/.test(n)).length === 7 && /^9Pointers/.test(names[0]), names.join("\n"));
   await t.page.locator(".week .chapter-row").first().click(); await t.wait(500);
@@ -416,7 +416,7 @@ export async function the_c_book_section_by_section() {
 
 export async function elec_exams_solved_at_the_end_of_each_topic() {
   const t = await open({ dark: true, pinned: false }), inks = () => t.page.locator(".cat-main").evaluate((m) => [...new Set([...m.querySelectorAll("p, h2, h3, h4, li, b, span, small, .code, .tex")].filter((e) => e.offsetParent && !e.closest("button.main, .segments, .stepper")).map((e) => getComputedStyle(e).color))]);
-  await course(t, "ELEC2300"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep h3").first().textContent(), "Explained in depth"); assert.equal(await t.page.locator(".deep .chapter-row").count(), 18); assert.equal(await t.page.locator(".cat-side button", { hasText: "Workbook" }).count(), 0);
+  await course(t, "ELEC2300"); await t.page.waitForSelector(".deep"); assert.equal(await t.page.locator(".deep h3").first().textContent(), "Explained in depth"); assert.equal(await t.page.locator(".deep .chapter-row").count(), 38); assert.equal(await t.page.locator(".cat-side button", { hasText: "Workbook" }).count(), 0);
   await topic(t, "Transformers"); await t.wait(400); const parts = await t.page.locator(".lesson-body > section").evaluateAll((l) => l.map((e) => e.className)); assert.match(parts[parts.length - 1], /exams/);
   assert.deepEqual(await t.page.locator(".exams .box.task .cat-heading b").allTextContents(), ["Question 3: design of a toroidal transformer", "Question 5: input voltage and regulation of a transformer"]);
   await t.page.locator(".exams .box.task").nth(1).getByRole("button", { name: "Full Solution" }).click(); await t.wait(500); assert.equal(await t.page.locator(".exams .box.task").nth(1).locator(".lesson-figure").count(), 2); assert.ok(await t.page.locator(".exams .box.task").nth(1).locator(".framed").count() === 2);
@@ -426,6 +426,28 @@ export async function elec_exams_solved_at_the_end_of_each_topic() {
   await t.page.locator(".box.task").nth(2).getByRole("button", { name: "With Solution" }).click(); await t.wait(900); const { items } = await t.state(); assert.ok(items.filter((i) => i.t === "fig" && i.own?.parts).length >= 3); apart(items.filter((i) => !/^M0 0H[\d.]+V[\d.]+H0Z$/.test(i.own?.d || ""))); // without the frames around results
   await course(t, "ELEC2400"); await topic(t, "Field-effect transistors"); await t.wait(400); assert.equal(await t.page.locator(".exams .box.task").count(), 1); await topic(t, "Diodes"); await t.wait(300); assert.equal(await t.page.locator(".exams").count(), 0);
   await course(t, "CSSE2010"); await topic(t, "Numbers and codes"); await t.wait(200); assert.ok(!(await t.page.locator(".cat-main").getAttribute("class")).includes("bw"));
+  await done(t);
+}
+
+export async function elec_topics_in_full() {
+  // Somebody who had read the exam of ELEC2300 before the new chapters came: its mark goes with it
+  const t = await open({ dark: true, pinned: false, shell: () => { localStorage.settings = JSON.stringify({ version: 4, resume: false, read: { "ELEC2300 d18": 1, "ELEC2300 d3": 1 } }); } });
+  const signs = () => t.page.locator(".notes-page").evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll(".tex").forEach((x) => x.remove()); return /\$|\*\*|\\[a-z]|<<|%%/.exec(c.textContent)?.input.slice(0, 200) || null; });
+  const fits = () => t.page.locator(".proof-left, .tex-line, .table-box").evaluateAll((l) => l.filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).length);
+  const chapter = async (name) => { await topic(t, "Whole course"); await t.page.locator(".deep .chapter-row", { hasText: name }).click(); await t.wait(600); };
+  await course(t, "ELEC2300"); await t.page.waitForSelector(".deep");
+  assert.deepEqual(await t.page.locator(".deep .chapter-row").evaluateAll((l) => l.filter((e) => e.querySelector(".tick")).map((e) => e.querySelector(".number").textContent)), ["3", "38"]);
+  assert.ok((await t.page.locator(".deep h4").allTextContents()).includes("Each topic in full: theory, methods, analysis"));
+  await chapter("Any circuit: all methods");
+  assert.equal(await signs(), null); assert.equal(await fits(), 0, "no formula has to be moved sideways");
+  assert.ok(await t.page.locator(".proof-row").count() >= 20 && await t.page.locator(".lesson-figure").count() >= 1 && await t.page.locator(".box.recipe").count() >= 1);
+  // The question as in an exam: marks, each part with its result in a frame, and the whole of it on the page
+  const q = t.page.locator(".box.task"); assert.equal(await q.count(), 1); assert.match(await q.textContent(), /\d+ marks/); await q.getByRole("button", { name: "Full Solution" }).click(); await t.wait(300);
+  assert.ok(await q.locator(".framed").count() >= 3); assert.equal(await fits(), 0);
+  await q.getByRole("button", { name: "With Solution" }).click(); await t.wait(1200); const { items } = await t.state(); assert.ok(items.length > 20); apart(items.filter((i) => !/^M0 0H[\d.]+V[\d.]+H0Z$/.test(i.own?.d || "")));
+  // The topics lead to both passes, and the last chapter of ELEC2400 takes the paper apart
+  await topic(t, "Transformers"); await t.wait(400); const rows = await t.page.locator(".deep .chapter-row").allTextContents(); assert.ok(rows.some((r) => /Designing a transformer/i.test(r)) && rows.length >= 3, rows.join("\n"));
+  await course(t, "ELEC2400"); await chapter("The questions of the paper"); assert.equal(await signs(), null); assert.equal(await fits(), 0); assert.match(await t.page.locator(".lesson h2").textContent(), /^35\./); assert.equal(await t.page.locator(".box.task").count(), 0);
   await done(t);
 }
 
@@ -499,7 +521,7 @@ export async function csse2010_by_week_with_slides() {
   await topic(t, "All Slides"); await t.wait(300); await t.page.locator(".cat-main button", { hasText: "Gates of a kind" }).first().click(); await t.wait(1500); assert.deepEqual(await beside(t), ["Lecture 1: Bits", 1]);
   if (!await t.page.locator(".cat-side").isVisible()) { await t.click("Catalogue"); await t.wait(400); }
   // A chapter shows the picture that the pack has, and leaves out those it does not have
-  await topic(t, "Whole course"); await t.wait(300); assert.equal(await t.page.locator(".deep .chapter-row").count(), 32); await t.page.locator(".deep .chapter-row", { hasText: "C on the chip" }).click(); await t.wait(500); await t.page.locator(".views button", { hasText: "In Detail" }).click(); await t.wait(900);
+  await topic(t, "Whole course"); await t.wait(300); assert.equal(await t.page.locator(".deep .chapter-row").count(), 53); await t.page.locator(".deep .chapter-row", { hasText: "C on the chip" }).click(); await t.wait(500); await t.page.locator(".views button", { hasText: "In Detail" }).click(); await t.wait(900);
   for (const e of await t.page.locator(".slide").all()) { await e.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {}); await t.wait(300); } // pictures are loaded when they come into view
   assert.equal(await t.page.locator(".slide:visible").count(), 1); assert.ok(await t.page.locator(".slide.photo").count() === 1);
   assert.ok(t.errors.every((e) => /404/.test(e)), `only the picture that is not there: ${t.errors}`); await t.close();
@@ -507,7 +529,7 @@ export async function csse2010_by_week_with_slides() {
 
 export async function coding_concepts_line_by_line() {
   const t = await open(), side = (name) => t.page.locator(".cat-side button", { hasText: name }).first().click(), on = () => t.page.locator(".views button.on, .views [aria-pressed=true]").first().textContent();
-  await course(t, "CSSE2310"); await side("C Coding"); await t.page.waitForSelector(".concepts"); assert.ok(await t.page.locator(".concept-list button").count() >= 160); assert.match(await t.page.locator(".concepts .info").first().textContent(), /^\d+ concepts in 31 chapters/);
+  await course(t, "CSSE2310"); await side("C Coding"); await t.page.waitForSelector(".concepts"); assert.ok(await t.page.locator(".concept-list button").count() >= 160); assert.match(await t.page.locator(".concepts .info").first().textContent(), /^\d+ concepts in 42 chapters/);
   // A concept opens its chapter at the right place, and each text stands beside its line
   await t.page.locator(".concept-list button", { hasText: "Exchange two variables" }).click(); await t.wait(700);
   assert.match(await t.page.locator(".lesson h2").textContent(), /^9\. Pointers/); assert.equal(await on(), "Code"); assert.equal(await t.page.locator(".lesson .box.task, .lesson .box.question").count(), 0, "nothing to practise here");

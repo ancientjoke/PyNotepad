@@ -80,7 +80,7 @@ def host(name, body, tool):
         return [f"{name}: {w}" for w in look(tool.trace(file), said, [])]
 
 
-def chip(name, body, avr, asm):
+def chip(name, body, avr, asm, whole=False):
     said, text = claims(body)
     if not said:
         return []
@@ -88,8 +88,10 @@ def chip(name, body, avr, asm):
     # If everything that is said comes before the loop of main, the loop is left empty: inside one may wait for ever
     rows = text.split("\n")
     loop = max((i for i, r in enumerate(rows) if r == "    while (1) {"), default=None)
-    if name.endswith(".c") and loop is not None and max(said) <= loop:
-        text = "\n".join(rows[:loop] + ["    while (1) {", "    }", "}"]) + "\n"
+    empty = name.endswith(".c") and loop is not None and max(said) <= loop and not whole
+    if empty:
+        open_ifs = sum(r.startswith("#if") - r.startswith("#endif") for r in rows[:loop])
+        text = "\n".join(rows[:loop] + ["    while (1) {", "    }", *["#endif"] * open_ifs, "}"]) + "\n"
     if name.endswith(".asm"):
         regs = sorted({"SREG" if n in FLAGS and len(n) == 1 else n for n in names if not n.startswith("0x")} | {"SREG"} | ({"Z"} if any(n == "Z" and x.startswith("0x") for v in said.values() for n, x in v) else set()))
         places = sorted(n for n in names if n.startswith("0x"))
@@ -98,7 +100,10 @@ def chip(name, body, avr, asm):
         regs = sorted(n for n in names if re.fullmatch(r"[A-Z][A-Z0-9]+(\.[A-Z0-9_]+)?", n))
         t = avr.record("//% " + " ".join(regs) + "\n//% steps 70\n" + text, name, True) if regs else avr.record("//% steps 70\n" + text, name, True)
         regs = [r for r in regs]
-    return [f"{name}: {w}" for w in look(t, said, regs)]
+    wrong = look(t, said, regs)
+    if empty and any("never ran" in w for w in wrong):  # a function that is called from the loop
+        return chip(name, body, avr, asm, True)
+    return [f"{name}: {w}" for w in wrong]
 
 
 if __name__ == "__main__":

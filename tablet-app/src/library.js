@@ -18,7 +18,7 @@ export class Library {
     this.sort = settings.sort || "modified";
     this.chosen = null; // Set of ids while selecting
     this.urls = [];
-    this.search = h("input", { type: "search", placeholder: "Search names, text and handwriting", onfocus: () => this.readWords(true), oninput: () => { this.query = this.search.value; this.show(); this.readWords(); } });
+    this.search = h("input", { type: "search", placeholder: "Search names, text and handwriting", onfocus: () => this.readWords(true), oninput: () => { this.query = this.search.value; this.showGrid(); this.readWords(); } });
     this.bar = h("div", { class: "bar" });
     this.side = h("nav", { class: "side", "aria-label": "Library" });
     this.grid = h("div", { class: "grid" });
@@ -54,7 +54,7 @@ export class Library {
     const { docs } = this, words = await store.words(docs);
     if (docs !== this.docs) return;
     this.words = new Map([...words].map(([id, text]) => [id, text.toLowerCase()]));
-    this.show();
+    if (this.query) this.showGrid();
   }
 
   visible() {
@@ -99,6 +99,7 @@ export class Library {
       );
       return;
     }
+    if (this.bar.contains(this.search)) return; // putting the field in again would take the keyboard away while one types
     this.bar.replaceChildren(
       h("label", { class: "search" }, icon("search"), this.search), h("span", { class: "space" }),
       iconButton("import", "Import", () => this.app.importFiles(this.folder)),

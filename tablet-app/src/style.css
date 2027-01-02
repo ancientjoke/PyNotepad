@@ -327,6 +327,8 @@ sub { font-size: .72em; line-height: 0; }
 .notes th, .notes td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .notes th { font-weight: 600; border-bottom: 2px solid var(--line); }
 .notes td:first-child { font-weight: 600; }
+/* Many columns: smaller, and the first one stays when the table is moved sideways */
+.many .notes { font-size: 13px; } .many .notes :is(th, td) { padding: 5px 9px 5px 0; } .many .notes :is(th, td):first-child { position: sticky; left: 0; background: var(--panel); }
 .box { border-left: 3px solid var(--accent); background: var(--back); border-radius: 0 var(--rs) var(--rs) 0; padding: 8px 14px; margin: 10px 0; }
 .box.trap { border-color: #ff9f45; }
 .box-title { display: block; font-size: 13.5px; color: var(--accent); margin-bottom: 2px; }

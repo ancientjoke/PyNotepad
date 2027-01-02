@@ -64,6 +64,7 @@ def clean(text):
     text = text.replace("\r", "")
     text = re.sub(r"\x1b\[[\d;]*m", "", text)
     text = re.sub(r"==\d+==", "==4711==", text)
+    text = re.sub(r" \(BuildId: [0-9a-f]+\)", "", re.sub(r"\(pid=\d+\)", "(pid=4711)", text))
     text = re.sub(r"(?m)^\S+ line \d+: +\d+ (Segmentation fault|Aborted|Floating point exception|Bus error).*$", r"\1 (core dumped)", text)
     text = re.sub(r"(?m)^\S+ line \d+: +\d+ (Killed|Terminated|User defined signal \d|Hangup).*$", r"\1", text)
     text = re.sub(r"(?m)^\.run\.sh: line \d+: ", "bash: ", text)

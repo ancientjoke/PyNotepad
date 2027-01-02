@@ -221,6 +221,23 @@ export async function library_folders_search_and_trash() {
   await done(t);
 }
 
+export async function fields_keep_the_keyboard_while_one_types() {
+  const t = await launch(), field = (selector) => t.page.locator(selector).first();
+  // Letter by letter, as on a real keyboard: what a letter changes must not take the field away
+  const typed = async (input, text) => { await input.click(); await t.page.keyboard.press("Control+A"); await t.page.keyboard.press("Delete"); for (const key of text) { await t.page.keyboard.press(key === " " ? "Space" : key); await t.wait(25); } assert.equal(await input.inputValue(), text); };
+  await t.click("New Whiteboard"); await t.wait(300); await t.click("Back"); await card(t).first().waitFor();
+  await t.click("New"); await t.click("Notebook"); await t.wait(300); await t.click("Back"); await card(t).first().waitFor();
+  await typed(field(".library .search input"), "whiteb"); assert.equal(await card(t).count(), 1, "only the whiteboard is left");
+  await t.page.evaluate(() => npp.library.refresh()); await t.wait(200); await t.page.keyboard.press("o"); assert.equal(await field(".library .search input").inputValue(), "whitebo", "also when the list is read again");
+  await card(t).first().click(); await t.wait(400);
+  await t.click("Find"); await typed(field(".find input"), "kirchhoff"); await t.page.mouse.click(700, 720); await t.wait(200);
+  await t.click("Catalogue"); await t.wait(400); await typed(field(".cat-top input"), "capacitor"); assert.ok(await t.page.locator(".cat-main button").count() > 3);
+  await field(".cat-top input").fill(""); await t.page.locator(".cat-courses button", { hasText: "MATH1052" }).click(); await t.page.locator(".way", { hasText: "Surface, contours" }).click(); await t.wait(300);
+  await typed(field(".explorer-text input"), "x*y"); await t.click("Close Catalogue"); await t.wait(200);
+  await t.click("Insert"); await t.page.locator(".popover button", { hasText: "Formula (LaTeX)" }).click(); await t.wait(400); await typed(field(".tex-input"), "a+b");
+  await done(t);
+}
+
 export async function split_view_and_pages() {
   const t = await launch();
   await importPdf(t);
