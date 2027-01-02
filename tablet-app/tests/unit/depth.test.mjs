@@ -150,8 +150,15 @@ function chaptersOf(course, shown, chapters = DEEP[course]) {
     const where = `${course} ${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), questions = c.lines.filter((l) => l.box === "question"), solved = c.lines.filter((l) => l.box === "task"), last = heads.slice(-2).map((l) => l.head);
     assert.ok(heads.length >= 4 && questions.length >= 2 && solved.length >= 2 && last[0] === "What to take along" && last[1] === "Questions with full solutions", where);
   };
-  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); if (c.brief) { walk(c.brief, `${course} ${c.number} in short`); assert.ok(c.brief.some((l) => l.rows) && !c.brief.some((l) => l.box === "task"), `${course} ${c.number}: the concise version has working, and the questions come from the full one`); } if (c.code) { walk(c.code, `${course} ${c.number} code`); coding(c, course); } if (DEEP[course]) assert.ok(wordsIn(c.lines) > (/^ELEC/.test(course) ? 450 : 700), `${course} ${c.number} is long enough`); }
-  return { chapters, tasks, teaches, marks: (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks), topics: COURSES.find((c) => c.id === course)?.topics };
+  /** A chapter that is for looking up and building with: it explains and shows programs, and there is nothing to practise. */
+  const knows = (c) => {
+    const where = `${course} ${c.number} ${c.title}`, heads = c.lines.filter((l) => l.head), flat = [...c.lines, ...(c.code || [])];
+    assert.ok(heads.length >= 4 && heads.at(-1).head === "What to take along" && !flat.some((l) => l.box === "task"), where);
+    assert.ok(flat.some((l) => l.table || l.rows) && wordsIn(c.lines) > 480 && wordsIn(flat) > 680, `${where}: ${wordsIn(c.lines)} and ${wordsIn(flat)} words`);
+  };
+  for (const c of chapters) c.extra = course === "CSSE2010" ? c.number > 32 : course === "CSSE2310" && c.number > 50;
+  for (const c of chapters) { walk(c.lines, `${course} ${c.number} ${c.title}`); if (c.brief) { walk(c.brief, `${course} ${c.number} in short`); assert.ok(c.brief.some((l) => l.rows) && !c.brief.some((l) => l.box === "task"), `${course} ${c.number}: the concise version has working, and the questions come from the full one`); } if (c.code) { walk(c.code, `${course} ${c.number} code`); coding(c, course); } if (DEEP[course]) assert.ok(wordsIn(c.lines) + (c.extra ? wordsIn(c.code || []) : 0) > (/^ELEC/.test(course) ? 450 : 680), `${course} ${c.number} is long enough`); }
+  return { chapters, tasks, teaches, knows, marks: (n) => chapters[n - 1].lines.filter((l) => l.box === "task").map((l) => l.marks), topics: COURSES.find((c) => c.id === course)?.topics };
 }
 const sum = (list) => list.reduce((a, b) => a + b, 0), unused = (sign, shown) => ILLUSTRATIONS.filter((f) => sign.test(f.id) && f.g !== undefined && !shown.has(f.id)).map((f) => f.id);
 
@@ -171,9 +178,14 @@ test("MATH1052 explained in depth: every chapter is complete and can be shown", 
 });
 
 test("CSSE2010 explained in depth: from the bit to a game in C, weeks 1 to 10", () => {
-  const shown = new Set(), { chapters, tasks, teaches, topics } = chaptersOf("CSSE2010", shown);
-  assert.equal(chapters.length, 32); for (const c of chapters) teaches(c);
-  assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), [1, 13, 24]);
+  const shown = new Set(), { chapters, tasks, teaches, topics, knows } = chaptersOf("CSSE2010", shown);
+  assert.equal(chapters.length, 53); for (const c of chapters) if (c.number < 33) teaches(c); else knows(c);
+  assert.deepEqual(chapters.filter((c) => c.part).map((c) => c.number), [1, 13, 24, 33]);
+  // Every instruction of the chip stands in a table with what it does, and every register with its bits
+  const tables = (from, to) => chapters.slice(from - 1, to).flatMap((c) => c.lines.filter((l) => l.table).flatMap((l) => l.table.flat())).join(" ");
+  const all = "add adc adiw sub subi sbc sbci sbiw and andi or ori eor com neg sbr cbr inc dec tst clr ser mul muls mulsu fmul fmuls fmulsu rjmp ijmp jmp rcall icall call ret reti cpse cp cpc cpi sbrc sbrs sbic sbis brbs brbc breq brne brcs brcc brsh brlo brmi brpl brge brlt brhs brhc brts brtc brvs brvc brie brid mov movw ldi ld ldd lds st std sts lpm spm in out push pop lsl lsr rol ror asr swap bset bclr sbi cbi bst bld sec clc sen cln sez clz sei cli ses cls sev clv set clt seh clh nop sleep wdr break".split(" "), said = tables(33, 36);
+  assert.deepEqual(all.filter((i) => !new RegExp(`\\b${i}\\b`).test(said)), []);
+  const bits = tables(53, 53); for (const name of "TCCR0A TCCR1B OCR2B ICR1 TIMSK1 PCMSK3 EICRA ADMUX ADCSRB ACSR UCSR0C SPCR0 TWCR EECR WDTCSR CLKPR PRR0 MCUSR WGM13 COM1A1 CS22 ISC21 ADTS2 UPM01 SPR10 TWSTO EEMPE WDP3 JTD".split(" ")) assert.ok(bits.includes(name), name);
   assert.deepEqual([...new Set(chapters.map((c) => c.topic))].sort((a, b) => a - b), topics.map((_, i) => i), "each topic has a chapter");
   assert.deepEqual([...new Set(chapters.map((c) => c.week))].sort((a, b) => a - b), Array.from({ length: 10 }, (_, i) => i + 1));
   assert.ok(tasks.length >= 64 && tasks.every(([t]) => t.why), "each solution in two views"); assert.deepEqual(unused(/^a\d\d/, shown), []);

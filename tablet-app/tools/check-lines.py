@@ -52,6 +52,7 @@ def look(trace, said, regs):
         after = next((s for j, s in enumerate(steps) if j > at and len(s["frames"]) <= depth and s["line"] != line), steps[-1])
         back = next((s for j, s in enumerate(steps) if j > at and s["line"] == line + 1), None) if "call" in trace["code"][line - 1] and trace.get("lang") == "asm" else None
         found = dict(zip(regs, after["regs"])) if regs else {}
+        pointer = found.get("Z")  # Z is a flag and a pointer; an address is written in hex
         if "SREG" in found:
             found |= {f: found["SREG"] >> b & 1 for b, f in enumerate(FLAGS)}
         for f in reversed(after["frames"][:]):
@@ -59,7 +60,9 @@ def look(trace, said, regs):
                 for c in v["c"]:
                     found[v["n"] + (c.get("l", "") if c.get("l", "").startswith("[") else f".{c['l']}" if c.get("l") else "")] = c.get("v", "NULL" if c.get("p") == 0 else c.get("p"))
         for name, value in values:
-            real = found.get(name, "not there")
+            real = pointer if name == "Z" and value.startswith("0x") else found.get(name, "not there")
+            if regs and re.fullmatch(r"'.'", value):
+                value = str(ord(value[1]))
             if back and name in regs and back["regs"][regs.index(name)] == number(value):  # after the procedure has come back
                 continue
             if str(number(str(real))) != str(number(value)):
@@ -82,8 +85,13 @@ def chip(name, body, avr, asm):
     if not said:
         return []
     names = {re.sub(r"\[.*", "", n) for v in said.values() for n, _ in v}
+    # If everything that is said comes before the loop of main, the loop is left empty: inside one may wait for ever
+    rows = text.split("\n")
+    loop = max((i for i, r in enumerate(rows) if r == "    while (1) {"), default=None)
+    if name.endswith(".c") and loop is not None and max(said) <= loop:
+        text = "\n".join(rows[:loop] + ["    while (1) {", "    }", "}"]) + "\n"
     if name.endswith(".asm"):
-        regs = sorted({"SREG" if n in FLAGS and len(n) == 1 else n for n in names if not n.startswith("0x")} | {"SREG"})
+        regs = sorted({"SREG" if n in FLAGS and len(n) == 1 else n for n in names if not n.startswith("0x")} | {"SREG"} | ({"Z"} if any(n == "Z" and x.startswith("0x") for v in said.values() for n, x in v) else set()))
         places = sorted(n for n in names if n.startswith("0x"))
         t = asm.record(";% " + " ".join(regs + [f"{p}:1" for p in places]) + "\n;% steps 1100\n" + text, name)
     else:

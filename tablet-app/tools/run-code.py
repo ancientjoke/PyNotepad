@@ -47,10 +47,17 @@ def joined(text):
 def assembles(text, folder):
     """What avra says about a piece of assembly; registers and labels of the chip are known."""
     file = folder / ".piece.asm"
+    text = text.replace('.include "m324Adef.inc"\n', "")
     file.write_text(f'.include "{Path(__file__).parent / "m324Adef.inc"}"\n.cseg\n' + text + "\n")
     told = subprocess.run(["avra", "-W", "NoRegDef", str(file)], capture_output=True, text=True, cwd=folder)
     wrong = [l for l in (told.stdout + told.stderr).split("\n") if "rror" in l and "no errors" not in l and "0 errors" not in l]
     return "\n".join(wrong) if told.returncode or wrong else None
+
+
+def gas(text):
+    """A file of assembly that stands beside C: avr-gcc translates it."""
+    told = subprocess.run("avr-gcc -mmcu=atmega324a -x assembler-with-cpp -c -o /dev/null -".split(), input=text.encode(), capture_output=True)
+    return told.stderr.decode() if told.returncode else None
 
 
 def clean(text):
@@ -148,7 +155,7 @@ def chapter(path, fill):
             elif inside or label == "bad":
                 pass
             elif avr and (lang == "asm" or (lang == "c" and label)):
-                told = assembles(body, folder) if lang == "asm" else compiles(body, "", True)
+                told = gas(body) if label.endswith(".S") else assembles(body, folder) if lang == "asm" else compiles(body, "", True)
                 if told:
                     wrong.append(f"{path.name}:{line}: does not build\n{told[:900]}")
             elif label and label not in ("keep", "bad"):
