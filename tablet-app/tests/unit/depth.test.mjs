@@ -212,7 +212,7 @@ test("CSSE2310 explained in depth: C in weeks 1 to 4, the system in weeks 5 to 1
 });
 
 test("ELEC2300 and ELEC2400 explained in depth: concept, derivation, working, pictures", () => {
-  for (const [course, count, more, sign, parts] of [["ELEC2300", 17, 20, /^u\d/, [1, 10, 15, 18, 38]], ["ELEC2400", 16, 0, /^v\d/, [1, 10, 14, 17]]]) {
+  for (const [course, count, more, sign, parts] of [["ELEC2300", 17, 20, /^u\d/, [1, 10, 15, 18, 38]], ["ELEC2400", 16, 19, /^v\d/, [1, 10, 14, 17, 36]]]) {
     const shown = new Set(), { chapters, teaches, topics } = chaptersOf(course, shown), taught = chapters.slice(0, count);
     assert.equal(chapters.length, count + more + 1);
     assert.deepEqual([...new Set(taught.map((c) => c.topic))], topics.map((_, i) => i), "each topic has a chapter, in order");
